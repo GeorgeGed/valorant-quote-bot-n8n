@@ -1,0 +1,433 @@
+#!/usr/bin/env python3
+"""One night, one deck, one link. The Cloud Run Job entry point.
+
+The desk used to run a five-minute cycle forever. In the cloud it runs once, at
+05:30 London, and the only thing anyone sees is a link at 09:00. So this module
+does three things and then exits:
+
+  1. one complete orchestration cycle with no settle wait, because every stream
+     it cares about ended hours ago;
+  2. a forced delivery, which builds, verifies and authorizes the deck;
+  3. an upload of that exact deck to Cloud Storage, plus a manifest the n8n
+     morning workflow reads to post the link.
+
+It never decides what a quote says, who said it, or whether it may ship. Those
+gates stay where they are. A failure here leaves the deck unpublished and the
+job exit code non-zero, which is what the morning workflow reports.
+
+  python -m worker.nightly            # the whole night
+  python -m worker.nightly --publish-only   # re-upload the deck already built
+  python -m worker.nightly --cycle    # daytime: process what finished, build nothing
+
+The --cycle runs exist because one run a day was the ceiling on volume. New VODs could only start between
+05:30 and 07:30, about six on a good night, and on 18 September the deck carried three cards. Streams end
+all day; the daytime runs pick them up as they finish and the morning deck reads their batches.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import os
+import sys
+import time
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
+from pathlib import Path
+
+WORKER = Path(__file__).parent
+sys.path.insert(0, str(WORKER))
+
+import live_watch as lw  # noqa: E402
+
+log = logging.getLogger("nightly")
+
+BUCKET = os.environ.get("VQD_DECK_BUCKET", "polymarketval-decks")
+DECK_PREFIX = os.environ.get("VQD_DECK_PREFIX", "decks")
+# The bucket deletes objects after this many days; the manifest says the same date
+# so the morning message can tell the reader when the link dies.
+DECK_TTL_DAYS = int(os.environ.get("VQD_DECK_TTL_DAYS", "7"))
+# No new VOD starts after this London time, so the deck is built and published before the 09:00 link.
+LAST_VOD_START = os.environ.get("VQD_LAST_VOD_START", "07:45")
+
+
+# The job's disk dies with the execution, so the desk's memory lives on a mounted bucket and is
+# copied in and out around the run. SQLite over a network mount is asking for a corrupt database;
+# a copy either side is boring and safe.
+STATE_MIRROR = Path(os.environ.get("VQD_STATE_MIRROR", "/state"))
+# work holds transcripts and card batches. Without it the 05:30 run cannot see cards an evening run made,
+# and it pays to transcribe the same VOD a second time.
+STATE_FILES = ["desk.db", "vqd-data", "work", "vqd-images/cache/photos"]
+# THE PHOTO CACHE IS MEMORY TOO, AND LEAVING IT OUT IS WHAT KEEPS GETTING THE DESK BLOCKED.
+#
+# The Flickr client caches every photo it downloads under $HOME/vqd-images/cache/photos, keyed by
+# photo id, and checks it before fetching (worker/hermes_images/flickr.py). On Cloud Run $HOME is
+# /data, which dies with the execution — and this list, which decides what survives, did not mention
+# it. So every nightly run started with an empty cache and re-downloaded every photo it walked:
+# hundreds, a second apart, from forty candidates per search, all from one shared Cloud Run address.
+# On 29 September that burst earned a CloudFront block on the address that lasted thirteen hours and
+# cost a night's deck. Keeping the cache means the same photo is fetched once ever, not once a night.
+# Pruned by _prune_photo_cache below so the bucket does not grow for ever.
+PHOTO_CACHE = "vqd-images/cache/photos"
+PHOTO_CACHE_DAYS = float(os.environ.get("VQD_PHOTO_CACHE_DAYS", "45"))
+# A daytime run stops starting VODs this long after it begins, so it finishes inside the job's three-hour
+# timeout and before the next scheduled run pulls the state.
+CYCLE_BUDGET_MINUTES = int(os.environ.get("VQD_CYCLE_BUDGET_MINUTES", "120"))
+# Two runs over one state copy is a lost update: each pushes its own desk.db and the second erases the
+# first's VODs. The schedule keeps them apart; this marker covers a run that overruns it.
+CYCLE_LOCK = "cycle.lock"
+# How far back a --deliver-only rebuild looks for batches.
+DELIVER_ONLY_WINDOW_HOURS = float(os.environ.get("VQD_DELIVER_ONLY_HOURS", "24"))
+# Longer than the job's own timeout (3h25m), so a run still working when the next one fires is seen as
+# working: a VOD download alone is allowed an hour.
+CYCLE_LOCK_MAX_AGE = timedelta(minutes=int(os.environ.get("VQD_CYCLE_LOCK_MINUTES", "210")))
+
+# The image's entrypoint makes these folders, but a Cloud Run Job that sets `command` replaces the
+# entrypoint, so in the cloud nothing did. On 15 September that cost a whole night: every chunk of
+# johnqt's VOD transcribed, then the transcript write failed on a missing /data/work, three times.
+RUNTIME_DIRS = [
+    os.environ.get("VQD_WORK_DIR", "/data/work"),
+    os.path.join(os.environ.get("VQD_DATA_DIR", "/data/vqd-data"), "batches"),
+    os.path.join(os.environ.get("VQD_DATA_DIR", "/data/vqd-data"), "orchestrator", "logs"),
+    "/data/vqd-clips",
+    os.path.join(os.environ.get("HOME", "/data"), ".cache", "vqd-audio"),
+]
+
+
+def prepare_dirs() -> None:
+    """Do the entrypoint's job when the entrypoint was skipped. Cloud only: /data is not a Mac path."""
+    if not os.environ.get("VQD_CLOUD"):
+        return
+    for name in RUNTIME_DIRS:
+        Path(name).mkdir(parents=True, exist_ok=True)
+
+
+def _sync(src: Path, dst: Path, *, label: str) -> None:
+    import shutil
+    if not src.exists():
+        log.info("%s: nothing to copy from %s", label, src)
+        return
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    if src.is_dir():
+        shutil.copytree(src, dst, dirs_exist_ok=True)
+    else:
+        shutil.copy2(src, dst)
+    log.info("%s: %s -> %s", label, src, dst)
+
+
+def pull_state() -> None:
+    """Bring last night's memory onto local disk before anything runs."""
+    if not STATE_MIRROR.is_dir():
+        return
+    home = Path(os.environ.get("HOME", "/data"))
+    for name in STATE_FILES:
+        _sync(STATE_MIRROR / name, home / name, label="restore")
+
+
+def _prune_photo_cache() -> None:
+    """Drop cached photos nothing has wanted in PHOTO_CACHE_DAYS, before they are saved."""
+    home = Path(os.environ.get("HOME", "/data"))
+    for folder in (home / PHOTO_CACHE, STATE_MIRROR / PHOTO_CACHE):
+        if not folder.is_dir():
+            continue
+        cutoff = time.time() - PHOTO_CACHE_DAYS * 86400
+        dropped = kept = 0
+        for photo in folder.glob("*.jpg"):
+            try:
+                if photo.stat().st_mtime < cutoff:
+                    photo.unlink()
+                    dropped += 1
+                else:
+                    kept += 1
+            except OSError:
+                continue
+        if dropped or kept:
+            log.info("photo cache %s: kept %d, dropped %d older than %.0f days",
+                     folder, kept, dropped, PHOTO_CACHE_DAYS)
+
+
+def push_state() -> None:
+    """Put it back, so tomorrow knows what tonight did."""
+    if not STATE_MIRROR.is_dir():
+        return
+    _prune_photo_cache()
+    home = Path(os.environ.get("HOME", "/data"))
+    for name in STATE_FILES:
+        _sync(home / name, STATE_MIRROR / name, label="save")
+
+
+def _bucket():
+    from google.cloud import storage  # imported here so local runs need no cloud libs
+
+    return storage.Client().bucket(BUCKET)
+
+
+def publish(deck: Path, *, built_at: datetime) -> dict:
+    """Upload the authorized deck and the manifest. Returns what n8n needs."""
+    day = built_at.astimezone(timezone.utc).strftime("%Y-%m-%d")
+    name = f"{DECK_PREFIX}/{day}.html"
+    bucket = _bucket()
+
+    blob = bucket.blob(name)
+    blob.cache_control = "no-store"
+    blob.upload_from_filename(str(deck), content_type="text/html; charset=utf-8")
+
+    cards, rendered, _ = lw.rendered_deck_counts(deck)
+    manifest = {
+        "date": day,
+        "url": f"https://storage.googleapis.com/{BUCKET}/{name}",
+        "cards": cards,
+        "rendered": rendered,
+        "built_at": built_at.astimezone(timezone.utc).isoformat(timespec="seconds"),
+        "expires_at": (built_at + timedelta(days=DECK_TTL_DAYS)).astimezone(timezone.utc)
+        .isoformat(timespec="seconds"),
+        "fingerprint": lw.deck_fingerprint(deck),
+        "bytes": deck.stat().st_size,
+    }
+    latest = bucket.blob("latest.json")
+    latest.cache_control = "no-store"
+    latest.upload_from_string(json.dumps(manifest, indent=1), content_type="application/json")
+    log.info("published %s (%d cards, %.1f MB)", manifest["url"], cards, manifest["bytes"] / 1e6)
+    return manifest
+
+
+def newest_local_deck() -> Path | None:
+    """The most recent deck this container built, for --publish-only."""
+    decks = sorted(lw.DECK_DIR.glob("*.html"), key=lambda p: p.stat().st_mtime, reverse=True)
+    return decks[0] if decks else None
+
+
+def drain_everything(until: datetime | None = None) -> dict:
+    """Work through every queued and retryable VOD before the deck is built.
+
+    One orchestration cycle gives the queue an hour, a budget written for a laptop that polls again five
+    minutes later. The cloud job has no next poll before 09:00, so an hour meant a busy night processed a
+    couple of streamers and left the rest queued: picking and choosing by accident. This keeps going until
+    the queue is empty, nothing is making progress, or starting another VOD would make the link late.
+    Anything left stays queued and is first in line tomorrow.
+
+    `until` replaces the 07:30 cutoff for a daytime run, which has no link to make but does have a next run.
+    """
+    london = ZoneInfo("Europe/London")
+    hour, minute = (int(part) for part in LAST_VOD_START.split(":"))
+    done: list[str] = []
+    rounds = 0
+    while rounds < 30:
+        state = lw.load_state()
+        before = (len(state.get("queue", [])), len(state.get("failed", [])),
+                  sum(f.get("attempts", 0) for f in state.get("failed", [])))
+        if not before[0] and not before[1]:
+            break
+        now = datetime.now(london)
+        if until is not None:
+            cutoff = until.astimezone(london)
+        else:
+            cutoff = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+        if now >= cutoff:
+            log.info("past %s London: leaving %d queued VOD(s) for the next run",
+                     cutoff.strftime("%H:%M"), before[0])
+            break
+        done += lw.drain_queue(state, budget_seconds=(cutoff - now).total_seconds())
+        # retry_failed does not watch the clock, so it only starts while there is still time for it.
+        if datetime.now(london) < cutoff:
+            done += lw.retry_failed(lw.load_state())
+        rounds += 1
+        state = lw.load_state()
+        after = (len(state.get("queue", [])), len(state.get("failed", [])),
+                 sum(f.get("attempts", 0) for f in state.get("failed", [])))
+        if after == before:
+            break
+    left = lw.load_state()
+    return {"rounds": rounds, "processed": len(done),
+            "still_queued": len(left.get("queue", [])), "failed": len(left.get("failed", []))}
+
+
+def youtube_pass() -> dict:
+    """Clips from the YouTube channels, cut from audio the Mac fetched.
+
+    The live desk runs this at 08:00, an hour before a laptop deck. The cloud job is done by then, so
+    it runs here instead, before the long Twitch queue, where a 20-minute clip gets its turn early.
+    """
+    if not os.environ.get("VQD_YOUTUBE_INBOX"):
+        return {"skipped": "VQD_YOUTUBE_INBOX is not set"}
+    batches = lw.run_clip_prepass(lw.load_state())
+    return {"batches": len(batches or [])}
+
+
+def run(publish_only: bool = False, deliver_only: bool = False) -> dict:
+    started = datetime.now(timezone.utc)
+    summary: dict = {"started_at": started.isoformat(timespec="seconds")}
+    prepare_dirs()
+    pull_state()
+
+    if publish_only:
+        deck = newest_local_deck()
+    elif deliver_only:
+        # Build and publish the deck from what is ALREADY processed, skipping
+        # the night's work. For the morning after a build failure: the cards
+        # exist, the deck is late, and spending an hour transcribing fresh
+        # VODs before publishing them makes it later. The daytime cycles pick
+        # up whatever this skips.
+        summary["mode"] = "deliver-only"
+        # 24 hours of batches, measured from now rather than from the last delivery, so a rebuild after a
+        # deck has already gone out still carries the whole night.
+        deck = lw.deliver(lw.load_state(), force=True, window_hours=DELIVER_ONLY_WINDOW_HOURS)
+    else:
+        client_id = os.getenv("TWITCH_CLIENT_ID")
+        secret = os.getenv("TWITCH_CLIENT_SECRET")
+        if not client_id or not secret:
+            raise SystemExit("TWITCH_CLIENT_ID and TWITCH_CLIENT_SECRET must be set")
+        client = lw.TwitchClient(client_id, secret)
+        state = lw.load_state()
+        # Settle zero: last night's streams are long over, and waiting twenty minutes
+        # for a stream that ended at 3am only shortens the window before 09:00.
+        cycle = lw.run_orchestration_cycle(client, state, 0)
+        summary["cycle"] = {k: (len(v) if isinstance(v, list) else v) for k, v in cycle.items()}
+        summary["youtube"] = youtube_pass()
+        summary["drain"] = drain_everything()
+        deck = lw.deliver(lw.load_state(), force=True)
+
+    if not deck or not Path(deck).exists():
+        push_state()
+        summary["published"] = False
+        summary["reason"] = "no deck was built: nothing passed the gates tonight"
+        return summary
+
+    summary["published"] = True
+    summary["manifest"] = publish(Path(deck), built_at=started)
+    push_state()
+    return summary
+
+
+def _cycle_locked(now: datetime) -> bool:
+    lock = STATE_MIRROR / CYCLE_LOCK
+    if not lock.exists():
+        return False
+    try:
+        taken = datetime.fromisoformat(lock.read_text().strip())
+    except (OSError, ValueError):
+        return False
+    return now - taken < CYCLE_LOCK_MAX_AGE
+
+
+def cycle() -> dict:
+    """Process whatever finished since the last run, and nothing else.
+
+    It never builds, sends or stamps a deck. A deck built here would be seen by nobody, yet it would move
+    the watermark and hide these very cards from the morning. YouTube clips wait for the 05:30 run too,
+    because the morning deck only reads clips cut on its own day.
+    """
+    started = datetime.now(timezone.utc)
+    summary: dict = {"started_at": started.isoformat(timespec="seconds"), "mode": "cycle"}
+    prepare_dirs()
+    if STATE_MIRROR.is_dir() and _cycle_locked(started):
+        summary["skipped"] = "another run is still working on the state"
+        return summary
+    pull_state()
+    lock = STATE_MIRROR / CYCLE_LOCK
+    if STATE_MIRROR.is_dir():
+        lock.write_text(started.isoformat())
+    try:
+        client_id = os.getenv("TWITCH_CLIENT_ID")
+        secret = os.getenv("TWITCH_CLIENT_SECRET")
+        if not client_id or not secret:
+            raise SystemExit("TWITCH_CLIENT_ID and TWITCH_CLIENT_SECRET must be set")
+        lw.deliver = lambda *args, **kwargs: None
+        lw.clip_prepass_due = lambda *args, **kwargs: False
+        client = lw.TwitchClient(client_id, secret)
+        cycle_result = lw.run_orchestration_cycle(client, lw.load_state(), 0)
+        summary["cycle"] = {k: (len(v) if isinstance(v, list) else v) for k, v in cycle_result.items()}
+        summary["drain"] = drain_everything(until=started + timedelta(minutes=CYCLE_BUDGET_MINUTES))
+        # Only a finished cycle is saved. A crashed one leaves the old state, so its VODs are simply
+        # picked up again next time instead of being half-recorded.
+        push_state()
+        summary["ok"] = True
+    finally:
+        if STATE_MIRROR.is_dir():
+            try:
+                lock.unlink()
+            except OSError:
+                pass
+    return summary
+
+
+def preview() -> dict:
+    """Build the deck the 05:30 run would build from what is processed so far, and show it to nobody.
+
+    A normal or forced run in the evening stamps the watermark and hides tonight's cards from the morning,
+    so the only safe way to see tomorrow's deck early is to build it from the same batches without
+    delivering and without saving state. The HTML goes to preview/ in the deck bucket, never to latest.json,
+    so the 09:00 link cannot pick it up. Clips are left out: the morning run cuts them at 05:30.
+    """
+    started = datetime.now(timezone.utc)
+    prepare_dirs()
+    pull_state()
+    state = lw.load_state()
+    clock = datetime.now(ZoneInfo("Europe/London")).replace(tzinfo=None)
+    batches = lw.recent_batches(state, hours=lw.OVERNIGHT_HOURS, now=clock)
+    summary: dict = {"mode": "preview", "started_at": started.isoformat(timespec="seconds"),
+                     "batches": [p.name for p in batches]}
+    if not batches:
+        summary["cards"] = 0
+        return summary
+    stamp = started.astimezone(ZoneInfo("Europe/London")).strftime("%Y-%m-%d-%H%M")
+    out = Path(os.environ.get("HOME", "/data")) / "preview" / f"preview-{stamp}.html"
+    deck = lw.build_deck(f"preview-{stamp}", batches, destination=out)
+    if not deck or not Path(deck).exists():
+        summary["cards"] = 0
+        summary["reason"] = "the build produced no deck; the log above has the failing step and its stderr"
+        return summary
+    cards, suitable, held = lw.rendered_deck_counts(Path(deck))
+    # Which cards the render dropped for want of two images, and why: the whole reason to preview.
+    enriched = Path(os.environ.get("HOME", "/data")) / "vqd-data" / "batches" / f"preview-{stamp}-full.json"
+    try:
+        dropped = [q for q in json.loads(enriched.read_text()).get("quotes", []) if not q.get("imagesComplete")]
+        summary["image_incomplete"] = [
+            {"speaker": q.get("_streamer"), "images": len(q.get("images") or []),
+             "why": list(q.get("imageWarnings") or [])[:6]}
+            for q in dropped]
+    except (OSError, ValueError):
+        pass
+    name = f"preview/{stamp}.html"
+    blob = _bucket().blob(name)
+    blob.cache_control = "no-store"
+    blob.upload_from_filename(str(deck), content_type="text/html; charset=utf-8")
+    summary.update({"cards": cards, "suitable": suitable, "voice_holds": held,
+                    "url": f"https://storage.googleapis.com/{BUCKET}/{name}"})
+    return summary
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--publish-only", action="store_true",
+                        help="upload the deck already on disk, skipping the night's work")
+    parser.add_argument("--cycle", action="store_true",
+                        help="daytime run: process finished VODs, build and send nothing")
+    parser.add_argument("--preview", action="store_true",
+                        help="build tomorrow's deck from what is processed so far; deliver and save nothing")
+    parser.add_argument("--deliver-only", action="store_true",
+                        help="build and publish the deck from what is already processed, skipping the night's work")
+    args = parser.parse_args()
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    try:
+        if args.cycle:
+            summary = cycle()
+            print(json.dumps(summary, indent=1, sort_keys=True))
+            return 0
+        if args.preview:
+            summary = preview()
+            print(json.dumps(summary, indent=1, sort_keys=True))
+            return 0
+        summary = run(publish_only=args.publish_only,
+                      deliver_only=args.deliver_only)
+    except Exception as exc:  # noqa: BLE001 — the job's exit code is the signal
+        log.exception("nightly run failed")
+        print(json.dumps({"published": False, "error": f"{type(exc).__name__}: {exc}"}))
+        return 1
+    print(json.dumps(summary, indent=1, sort_keys=True))
+    return 0 if summary.get("published") else 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

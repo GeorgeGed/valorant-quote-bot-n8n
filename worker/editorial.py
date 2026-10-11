@@ -1,0 +1,2182 @@
+"""Code-enforced editorial rules, per RULES_ANNOTATED.
+
+The governing principle from that document:
+
+    The card is assembled in code, not by the model. The model returns a quote
+    and a lead-in; it never returns a formatted card. This is why the format has
+    never drifted across 320 cards.
+
+So the model's output here is deliberately narrow — `exact_quote`, `lead_in`,
+`reason` — and everything mechanical happens below: speaker, flag, casing,
+paragraph beats, credit, and every hard block.
+
+Assets are read from ~/quotes-pipeline/config (roster.json, lexicon.json,
+credits.json). They are the source of truth for names and flags; nothing here
+guesses either.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+from dataclasses import dataclass, field
+from functools import lru_cache
+from pathlib import Path
+
+# substance.py holds the editorial judgements about whether a quote says
+# anything; editorial.py holds the formatting. Keeping them apart means a
+# rejection rule can be tested without composing a whole card.
+import sys as _sys
+
+_sys.path.insert(0, str(Path(__file__).resolve().parent))
+from substance import (  # noqa: E402
+    VALORANT_TERMS,
+    makes_a_checkable_record_claim,
+    repeated_sentence_note,
+)
+
+# Where the hand-verified assets live. An empty override must not become Path("")
+# and silently trust a roster.json from the process working directory.
+_DEFAULT_CONFIG_DIR = Path.home() / "quotes-pipeline" / "config"
+_config_override = os.environ.get("EDITORIAL_CONFIG_DIR", "").strip()
+CONFIG_DIR = Path(_config_override).expanduser() if _config_override else _DEFAULT_CONFIG_DIR
+
+LEAD_IN_MAX_WORDS = 12
+LEAD_IN_TARGET_WORDS = 6
+MAX_ELISION_TOKENS = 30
+
+# Filler and discourse markers. Removing these is explicitly permitted: they
+# carry no meaning and reading them back slows the quote down.
+FILLER = {
+    "uh", "um", "er", "ah", "erm", "hmm", "mm",
+}
+# NOT filler: "actually", "obviously", "basically", "literally". Those are
+# stance markers that carry meaning — "does anyone ACTUALLY think VARREL is a
+# bad team" is a different sentence without it. Stripping them is rewording,
+# and the approved cards keep them.
+FILLER_PHRASES = [
+    "i mean", "you know", "kind of", "sort of", "like i said",
+]
+
+# Speaker-turn marker in press-conference captions. A quote spanning one has
+# swallowed somebody else's words — usually the interviewer's question.
+SPEAKER_TURN = ">>"
+
+
+@dataclass
+class Person:
+    handle: str
+    flag: str | None
+    flag_verified: bool
+    team: str | None
+    aliases: list[str] = field(default_factory=list)
+
+    def flag_for_card(self) -> str:
+        """A flag is emitted only when that person's nationality was read
+        individually. No flag beats a guessed one."""
+        return self.flag if (self.flag_verified and self.flag) else ""
+
+
+_NON_PLAYER_ROLE = re.compile(
+    r"\b(?:coach|manager|analyst|caster|commentator|staff|owner|observer|"
+    r"director|relations|development|operations)\b",
+    re.I,
+)
+_PLAYER_ROLE = re.compile(
+    r"\b(?:player|igl|duelist|initiator|sentinel|controller|flex|sub(?:stitute)?|"
+    r"stand-in|inactive|loan)\b",
+    re.I,
+)
+
+
+def is_player_entry(entry: dict) -> bool:
+    """True only when trusted metadata denotes a current or former player."""
+    role = str(entry.get("role") or "").strip()
+    if role:
+        if _NON_PLAYER_ROLE.search(role):
+            return False
+        return bool(_PLAYER_ROLE.search(role))
+    source = str(entry.get("source") or "")
+    return bool(re.search(r"\bCategory:[^#\n]*\bPlayers\b", source, re.I))
+
+
+@lru_cache(maxsize=1)
+def load_roster() -> dict:
+    """The roster, with local additions layered underneath.
+
+    config/roster.json is built from active competitive rosters, so retired
+    players and full-time streamers are missing from it — their cards shipped
+    with no flag. roster_supplement.json carries those people, each researched
+    and cited individually. The source asset always wins on a conflict, so a
+    later refresh of the real roster silently supersedes the local entry.
+    """
+    path = CONFIG_DIR / "roster.json"
+    base = (
+        json.loads(path.read_text(encoding="utf-8"))
+        if path.exists()
+        else {"players": [], "teams": {}}
+    )
+
+    supplement = Path(__file__).with_name("roster_supplement.json")
+    if not supplement.exists():
+        return base
+
+    extra = json.loads(supplement.read_text(encoding="utf-8"))
+    by_handle = {p.get("handle", "").lower(): p for p in base.get("players", [])}
+    for person in extra.get("players", []):
+        handle = person.get("handle", "").lower()
+        existing = by_handle.get(handle)
+        if existing is None:
+            base.setdefault("players", []).append(person)
+        else:
+            if (not existing.get("flag_verified")
+                    and person.get("flag_verified")):
+                # The person is known but their nationality was never verified,
+                # so their card ships flagless. A cited supplement entry fills
+                # only that gap; every other source-owned field stays intact.
+                existing["flag"] = person["flag"]
+                existing["flag_verified"] = True
+            if not existing.get("role") and person.get("role"):
+                # Role is editorial trust metadata, not display copy. Keep the
+                # source's value when present; otherwise retain the supplement's
+                # explicit player/non-player classification in slim containers.
+                existing["role"] = person["role"]
+
+    # Team flag corrections. The shared asset stores a region placeholder for
+    # some orgs — Karmine Corp carries country "Europe" and a 🇪🇺 flag — which
+    # renders as "KC 🇪🇺" on a card and reads as wrong to anyone who follows
+    # the team. A cited override replaces the flag only; the org's name,
+    # aliases, and region stay with the source asset.
+    for code, override in extra.get("teams", {}).items():
+        team = base.get("teams", {}).get(code)
+        if team is not None and override.get("flag_verified"):
+            team["flag"] = override["flag"]
+
+    # Nationalities imported from Liquipedia's own category pages. The shared
+    # roster only carries ~350 currently-rostered players, so a card naming
+    # anyone else — a retired player, an academy player, a caster — shipped
+    # flagless. This adds people the roster does not have and fills flags it
+    # left blank; it never overrides a hand-verified entry.
+    flags_file = Path(__file__).with_name("player_flags.json")
+    if flags_file.exists():
+        imported = json.loads(flags_file.read_text(encoding="utf-8"))
+        known = {p.get("handle", "").lower() for p in base.get("players", [])}
+        for key, entry in imported.get("players", {}).items():
+            if key in known:
+                existing = by_handle.get(key)
+                if existing is not None and not existing.get("flag_verified"):
+                    existing["flag"] = entry["flag"]
+                    existing["flag_verified"] = True
+                continue
+            base.setdefault("players", []).append(
+                {
+                    "handle": entry["handle"],
+                    "flag": entry["flag"],
+                    "flag_verified": True,
+                    "team": None,
+                    "aliases": [],
+                    "source": entry.get("source", "liquipedia"),
+                }
+            )
+    # The compact nationality import intentionally carries no role metadata.
+    # Reattach any known role from the bundled image roster so a slim Railway
+    # container does not turn managers/staff/coaches into players merely because
+    # the laptop-only config directory is absent.
+    role_file = Path(__file__).with_name("hermes_images") / "assets" / "roster.json"
+    if role_file.exists():
+        try:
+            role_source = json.loads(role_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            role_source = {"players": []}
+        roles: dict[str, str] = {}
+        for source_entry in role_source.get("players", []):
+            role = (source_entry.get("role") or "").strip()
+            if not role:
+                continue
+            identities = [
+                source_entry.get("handle", ""),
+                *source_entry.get("aliases", []),
+            ]
+            for identity in identities:
+                key = (identity or "").strip().casefold()
+                if key:
+                    roles.setdefault(key, role)
+        for person in base.get("players", []):
+            if person.get("role"):
+                continue
+            role = roles.get((person.get("handle") or "").strip().casefold())
+            if role:
+                person["role"] = role
+    return base
+
+
+@lru_cache(maxsize=1)
+def load_lexicon() -> dict:
+    path = CONFIG_DIR / "lexicon.json"
+    if not path.exists():
+        return {"always": {}, "if_confirmed": {}}
+    data = json.loads(path.read_text(encoding="utf-8"))
+    return {
+        "always": data.get("always", {}),
+        "if_confirmed": data.get("if_confirmed", {}),
+    }
+
+
+@lru_cache(maxsize=1)
+def load_credits() -> dict:
+    path = CONFIG_DIR / "credits.json"
+    if not path.exists():
+        return {"credits": {}, "clip_channels": []}
+    data = json.loads(path.read_text(encoding="utf-8"))
+    # The real list is top-level; _meta.clip_channels is prose documentation.
+    # Only accept an actual list, never the explanatory string.
+    channels = data.get("clip_channels")
+    if not isinstance(channels, list):
+        meta_channels = (data.get("_meta") or {}).get("clip_channels")
+        channels = meta_channels if isinstance(meta_channels, list) else []
+    return {
+        "credits": data.get("credits", {}),
+        "clip_channels": channels,
+    }
+
+
+@lru_cache(maxsize=512)
+def find_person(name: str) -> Person | None:
+    """Resolve a handle or alias to a roster person. Never fuzzy — an unknown
+    name must stay unknown rather than become the nearest match."""
+    if not name:
+        return None
+    needle = name.strip().lower()
+    for entry in load_roster().get("players", []):
+        handle = entry.get("handle", "")
+        candidates = {handle.lower()} | {a.lower() for a in entry.get("aliases", [])}
+        if needle in candidates:
+            return Person(
+                handle=handle,
+                flag=entry.get("flag"),
+                flag_verified=bool(entry.get("flag_verified")),
+                team=entry.get("team") or None,
+                aliases=entry.get("aliases", []),
+            )
+    return None
+
+
+@lru_cache(maxsize=1)
+def team_forms() -> dict[str, str]:
+    """Every accepted spelling of a team -> its canonical display name.
+
+    Used only to CHECK a team reference, never to rewrite one: whether a speaker
+    says PRX or Paper Rex is his wording.
+    """
+    forms: dict[str, str] = {}
+    for code, team in load_roster().get("teams", {}).items():
+        canonical = team.get("name", code)
+        forms[code.lower()] = canonical
+        forms[canonical.lower()] = canonical
+        for alias in team.get("aliases", []):
+            forms[alias.lower()] = canonical
+    return forms
+
+
+@lru_cache(maxsize=1)
+def _team_self_spellings() -> dict[str, str]:
+    """Lowercased team form -> that same form's own correct casing.
+
+    This is what casing uses. Each form maps to ITSELF, properly cased, so
+    "prx" -> "PRX" and "paper rex" -> "Paper Rex", but neither ever becomes the
+    other. Accent-folded so "leviatan" reaches LEVIATÁN.
+
+    The roster code and display name win over aliases: VARREL lists the alias
+    "Varrel", and letting that claim the key would downcase the org's own name.
+    """
+    spellings: dict[str, str] = {}
+    for code, team in load_roster().get("teams", {}).items():
+        canonical = team.get("name", code)
+        # Aliases first, so the authoritative forms overwrite them below.
+        for alias in team.get("aliases", []):
+            if alias:
+                spellings[alias.lower()] = alias
+                spellings.setdefault(_fold_accents(alias.lower()), alias)
+        for form in (code, canonical):
+            if not form:
+                continue
+            spellings[form.lower()] = form
+            spellings[_fold_accents(form.lower())] = form
+    return spellings
+
+
+def _fold_accents(text: str) -> str:
+    """Strip diacritics so LEVIATÁN and KRÜ match their ASCII captions."""
+    import unicodedata
+
+    return "".join(
+        c for c in unicodedata.normalize("NFD", text) if unicodedata.category(c) != "Mn"
+    )
+
+
+@lru_cache(maxsize=512)
+def _canonical_spelling_of(form: str) -> str | None:
+    """The correctly cased version of this exact team form, or None."""
+    return _team_self_spellings().get(form.lower())
+
+
+# Agent, weapon, and role words the captions mangle. These are game vocabulary,
+# not people, so repairing them is unambiguous: "Asteroon B" is never a name, it
+# is Astra. A card that says "doulas players" reads as a transcription failure
+# to anyone who plays the game, which costs more credibility than it saves.
+VOCAB_MANGLINGS = {
+    "asteroon": "Astra",
+    "astro": "Astra",
+    "doulas": "duelists",
+    "doula": "duelist",
+    "dualist": "duelist",
+    "dualists": "duelists",
+    "kayo": "KAY/O",
+    "kay o": "KAY/O",
+    "brimstone's": "Brimstone's",
+    "harbor": "Harbor",
+    "clove": "Clove",
+    "operator": "Operator",
+    "odin": "Odin",
+    "outlaw": "Outlaw",
+    "judge": "Judge",
+    "vandal": "Vandal",
+    "phantom": "Phantom",
+    "sheriff": "Sheriff",
+}
+
+# Homophones the transcriber picks wrong in VALORANT context. Unlike the
+# vocabulary above these change a real English word into a different real
+# English word, so each is bound to a phrase where only one reading makes
+# sense: "lost to some bums" (weak teams) is never "lost to some bombs".
+# Every substitution is declared as a correction and replayed by the auditor.
+HOMOPHONE_FIXES = [
+    (re.compile(r"\b(lost\s+(?:like\s+)?(?:in|to)\s+some\s+)bombs\b", re.I), r"\1bums"),
+]
+
+
+def repair_homophones(text: str) -> tuple[str, list[str]]:
+    """Fix same-sounding words the transcriber chose wrongly.
+
+    Only where the surrounding phrase makes the intended word unambiguous. A
+    bare "bombs" is left alone; "lost to some bombs" is not a sentence anyone
+    says about a VALORANT match.
+    """
+    corrections: list[str] = []
+    out = text
+    for pattern, replacement in HOMOPHONE_FIXES:
+        new = pattern.sub(replacement, out)
+        if new != out:
+            corrections.append("bombs → bums")
+            out = new
+    return out, corrections
+
+
+def repair_vocabulary(text: str) -> tuple[str, list[str]]:
+    """Fix mangled agent, weapon, and role words.
+
+    Unlike player names these need no corroboration: they are fixed game
+    vocabulary with no ambiguity. "Asteroon" is not a person anywhere, so
+    reading it as Astra cannot put a name in someone's mouth.
+
+    Casing-only changes are applied silently — presentation, not word choice —
+    while real word changes are logged so the auditor replays them.
+    """
+    corrections: list[str] = []
+    out = text
+    for wrong, right in sorted(VOCAB_MANGLINGS.items(), key=lambda kv: -len(kv[0])):
+        pattern = re.compile(rf"(?<![\w-]){re.escape(wrong)}(?![\w-])", re.I)
+        if not pattern.search(out):
+            continue
+        new = pattern.sub(right, out)
+        if new != out:
+            # Only log when the letters changed, not merely their case.
+            if new.lower() != out.lower():
+                corrections.append(f"{wrong} → {right}")
+            out = new
+    return out, corrections
+
+
+def team_flag(name: str) -> str:
+    """Confirmed flag for a team form, or empty.
+
+    Same rule as people: a flag is emitted only when the roster verified it.
+    VARREL is a Yokohama org, so it carries 🇯🇵 even with a Korean roster —
+    the flag belongs to the organisation, not the players.
+    """
+    needle = _fold_accents((name or "").strip().lower())
+    for code, team in load_roster().get("teams", {}).items():
+        forms = {code.lower(), (team.get("name") or "").lower()} | {
+            a.lower() for a in team.get("aliases", [])
+        }
+        forms = {_fold_accents(f) for f in forms if f}
+        if needle in forms and team.get("verified"):
+            return team.get("flag") or ""
+    return ""
+
+
+def annotate_players_with_flags(
+    text: str, already_flagged: set[str] | None = None
+) -> tuple[str, list[str], set[str]]:
+    """Append a confirmed flag after each roster player named in the text.
+
+    Team flags were annotated from the start but player flags never were, so a
+    lead-in read "on Verno copying strategies" while the roster had known him
+    as 🇺🇸 all along. Same rules as teams: verified flags only, one flag per
+    person per card, longest form first, and a name already followed by an
+    emoji is left alone.
+
+    Handles that are ordinary English are skipped entirely here — flagging
+    "leaf 🇺🇸" inside "turn over a new leaf" would be worse than no flag.
+    """
+    notes: list[str] = []
+    flagged: set[str] = set(already_flagged or set())
+    out = text
+    flagged_spans: list[tuple[int, int]] = []
+
+    candidates: list[tuple[str, str]] = []
+    word_handles: list[tuple[str, str]] = []
+    for entry in load_roster().get("players", []):
+        handle = entry.get("handle", "")
+        if len(handle) < 3:
+            continue
+        if not entry.get("flag_verified") or not entry.get("flag"):
+            continue
+        if handle.lower() in HANDLES_THAT_ARE_WORDS:
+            word_handles.append((handle, entry["flag"]))
+        else:
+            candidates.append((handle, entry["flag"]))
+
+    # A handle that is also an English word only earns a flag where THIS text
+    # uses it like a name: "leaf is popping off" yes, "turn over a new leaf" no.
+    for handle, flag in word_handles:
+        if re.search(
+            rf"(?<![\w-]){re.escape(handle)}(?![\w-])\s*"
+            rf"(?:['\u2019]s\b|is\b|was\b|has\b|had\b|played\b|went\b|goes\b|"
+            rf"popped\b|plays\b|with\b|and\b|vs\b|versus\b)",
+            text,
+            re.I,
+        ):
+            candidates.append((handle, flag))
+
+    for handle, flag in sorted(candidates, key=lambda hf: -len(hf[0])):
+        if handle in flagged:
+            continue
+        pattern = re.compile(
+            rf"(?<![\w-]){re.escape(handle)}(?![\w-])"
+            rf"(?!\s*['\u2019]?s?\s*[\U0001F1E6-\U0001F1FF])",
+            re.I,
+        )
+        match = pattern.search(out)
+        if not match:
+            continue
+        if any(s <= match.start() < e for s, e in flagged_spans):
+            continue
+
+        start, end = match.span()
+        replacement = f"{match.group(0)} {flag}"
+        out = out[:start] + replacement + out[end:]
+        flagged_spans.append((start, start + len(replacement)))
+        flagged.add(handle)
+
+    return out, notes, flagged
+
+
+def annotate_teams_with_flags(
+    lead_in: str, already_flagged: set[str] | None = None
+) -> tuple[str, list[str], set[str]]:
+    """Append a confirmed flag after each team named in the text.
+
+    "PRX vs VARREL" -> "PRX 🇸🇬 vs VARREL 🇯🇵". Only verified flags are added,
+    a team already followed by an emoji is left alone, and the longest matching
+    form wins so "Gen.G Esports" is flagged once rather than twice.
+
+    Teams in `already_flagged` are skipped — the lead-in flags a team first, and
+    the quote body should not repeat the same flag on the same card. Returns the
+    annotated text, any notes, and the set of teams flagged (including the ones
+    passed in), so a caller can chain lead-in then body.
+    """
+    notes: list[str] = []
+    flagged: set[str] = set(already_flagged or set())
+    # Longest form first so "Gen.G Esports" is considered before "Gen.G", and
+    # the flag lands after the full org name rather than mid-phrase.
+    forms = sorted(_team_self_spellings(), key=len, reverse=True)
+    out = lead_in
+    seen: set[str] = set()
+    flagged_spans: list[tuple[int, int]] = []
+
+    for form in forms:
+        canonical = _canonical_spelling_of(form)
+        if not canonical or canonical in seen:
+            continue
+        pattern = re.compile(
+            rf"\b{re.escape(canonical)}\b(?:\s+(?:Esports|Esport|Gaming|Team))?"
+            rf"(?!\s*[\U0001F1E6-\U0001F1FF])"
+        )
+        match = pattern.search(out)
+        if not match:
+            continue
+        if any(s <= match.start() < e for s, e in flagged_spans):
+            seen.add(canonical)
+            continue
+        if canonical in flagged:
+            seen.add(canonical)
+            continue
+
+        flag = team_flag(canonical)
+        if not flag:
+            notes.append(f"{canonical} has no confirmed flag — none shown")
+            seen.add(canonical)
+            continue
+
+        replacement = f"{match.group(0)} {flag}"
+        out = out[: match.start()] + replacement + out[match.end():]
+        # A flag inserted before punctuation leaves "BBL 🇹🇷." reading as
+        # "BBL . " once the emoji is stripped; keep punctuation attached.
+        out = re.sub(r"([\U0001F1E6-\U0001F1FF]{2})\s+([,.!?;:])", r"\1\2", out)
+        flagged_spans = [
+            (s if s < match.start() else s + len(replacement) - len(match.group(0)),
+             e if e < match.start() else e + len(replacement) - len(match.group(0)))
+            for s, e in flagged_spans
+        ]
+        flagged_spans.append((match.start(), match.start() + len(replacement)))
+        flagged.add(canonical)
+        seen.add(canonical)
+
+    # A flag inserted before punctuation leaves "BBL 🇹🇷." reading as "BBL ."
+    # once the emoji is stripped; keep punctuation attached to the name.
+    out = re.sub(r"\s+([,.!?;:])", r"\1", out)
+    return out, notes, flagged
+
+
+def is_client(team_code_or_name: str) -> bool:
+    """Sentinels and Polymarket are clients; their news gets warm framing."""
+    needle = (team_code_or_name or "").strip().lower()
+    if "polymarket" in needle:
+        return True
+    for code, team in load_roster().get("teams", {}).items():
+        if not team.get("client"):
+            continue
+        names = {code.lower(), team.get("name", "").lower()} | {
+            a.lower() for a in team.get("aliases", [])
+        }
+        if needle in names:
+            return True
+    return False
+
+
+# ---------------------------------------------------------------- lexicon
+
+
+def apply_lexicon(text: str, full_transcript: str = "") -> tuple[str, list[str]]:
+    """Repair VALORANT vocabulary the captions destroyed.
+
+    `always` entries are not English words, so a hit can only be the mangling.
+    `if_confirmed` entries ARE ordinary English, so they only fire when the
+    correct spelling appears elsewhere in the same transcript — the document
+    itself proves the subject. No proof, no rewrite.
+    """
+    lexicon = load_lexicon()
+    corrections: list[str] = []
+    out = text
+
+    for wrong, right in lexicon["always"].items():
+        pattern = re.compile(rf"\b{re.escape(wrong)}\b", re.I)
+        if pattern.search(out):
+            out = pattern.sub(right, out)
+            corrections.append(f"{wrong} → {right}")
+
+    haystack = (full_transcript or "").lower()
+    for wrong, right in lexicon["if_confirmed"].items():
+        pattern = re.compile(rf"\b{re.escape(wrong)}\b", re.I)
+        if not pattern.search(out):
+            continue
+        # Only repair when the correct spelling is proven present elsewhere.
+        if re.search(rf"\b{re.escape(right.lower())}\b", haystack):
+            out = pattern.sub(right, out)
+            corrections.append(f"{wrong} → {right} (confirmed in transcript)")
+
+    return out, corrections
+
+
+# Caption manglings of PLAYER names, measured from real transcripts rather than
+# guessed. Each entry was observed in a VOD, counted, and checked against the
+# roster before being added — see worker/find_name_manglings.py.
+#
+# Split by risk, because the two failure modes are not symmetric:
+#   - Writing a player's name where he said an ordinary word is FABRICATION.
+#     It survives a verbatim check, because every word on the card really was
+#     spoken; only the meaning changed.
+#   - Leaving a mangled name alone is merely untidy, and the Verify note tells
+#     a human to listen.
+# So an ambiguous form is only repaired when the transcript proves that player
+# was under discussion.
+PLAYER_MANGLINGS = {
+    # Unambiguous: not English words, and not any other player's handle.
+    "ospas": "aspas",
+    "aspaz": "aspas",
+    "ospaz": "aspas",
+    "digizine": "dgzin",
+    "digizin": "dgzin",
+    "zekin": "zekken",
+    "zeken": "zekken",
+    "zekkin": "zekken",
+    "mazzino": "Mazino",
+    "zexi": "Zexie",
+    "jogamo": "jawgemo",
+    "sadhak": "saadhak",
+    "sadak": "saadhak",
+    "kanzin": "cauanzin",
+    "cauanzine": "cauanzin",
+    "twoease": "tuyz",
+    "pancata": "pancada",
+    "primmy": "primmie",
+    "monyette": "Monyet",
+    "jing": "Jinggg",
+    "forsaken": "f0rsakeN",
+    "patman": "PatMen",
+    "cinder": "C1ndeR",
+    # Measured in George's deck of 28 September 2026. None of these is an English word or another
+    # player's handle, and each appeared as a name in a real card.
+    "cryosellz": "Cryocells",
+    "cryosells": "Cryocells",
+    "boosteo": "Boostio",
+    "longship": "Nongshim RedForce",
+    "doombro": "d00mbr0s",
+    "doom bro": "d00mbr0s",
+    "nlg": "NRG",
+    "alphier": "Alfajer",
+    "yampy": "Jamppi",
+    # 27 September 2026, ardiis on Vitality: whisper heard Jamppi as "Yampii" and the card named
+    # a player who does not exist. None of these spellings is an English word or another handle.
+    "yampii": "Jamppi",
+    "yampi": "Jamppi",
+    "yamppi": "Jamppi",
+    "jampi": "Jamppi",
+    "jampii": "Jamppi",
+}
+
+# Ambiguous: also ordinary English, or a legitimate short form. Repaired only
+# when the wider transcript mentions the canonical name too.
+AMBIGUOUS_PLAYER_MANGLINGS = {
+    "david": "d4v41",   # "David" is a name in its own right
+    "foxy": "Foxy9",    # a real nickname, and an ordinary adjective
+    "neri": "N4RRATE",  # johnqt listing SEN teammates; "Neri" is also a surname
+    # NOTE: corroboration requires the canonical spelling somewhere in the
+    # transcript. When a name is ALWAYS mangled — whisper never once wrote
+    # "N4RRATE" in this VOD — the gate correctly refuses, and the card ships
+    # with a Verify note instead. That is the right trade: loosening the gate
+    # to catch this would let every ambiguous word through on no evidence.
+    "narrate": "N4RRATE",  # the ordinary verb, so corroboration is required
+    "leif": "leaf",
+    "come": "C0M",
+    "shy": "Shyy",
+    "less": "Less",
+    "heat": "heat",
+    # Also from the 28 September deck, but each is an ordinary word too, so these are only repaired
+    # when the transcript shows the real name as well.
+    "suna": "Asuna",       # "Suna" is a name in its own right
+    "texture": "t3xture",  # the English word
+    "karen": "Karon",      # a common first name
+    "divide": "d4v41",     # the verb
+    "general mates": "Gentle Mates",
+    "reigns": "RieNs",    # the English word, and a wrestler
+    "kiko": "Hiko",       # a name in its own right
+    "nitro": "nitr0",     # the ordinary word
+}
+
+
+def repair_player_names(
+    text: str, full_transcript: str = ""
+) -> tuple[str, list[str]]:
+    """Restore player names the captions destroyed.
+
+    Casing is preserved from the roster's own spelling, so f0rsakeN keeps its
+    form. Ambiguous forms need the canonical name to appear elsewhere in the
+    stream before they are touched.
+    """
+    corrections: list[str] = []
+    out = text
+    evidence = f"{text}\n{full_transcript}"
+
+    for wrong, right in sorted(PLAYER_MANGLINGS.items(), key=lambda kv: -len(kv[0])):
+        pattern = re.compile(rf"\b{re.escape(wrong)}\b", re.I)
+        if pattern.search(out):
+            out = pattern.sub(right, out)
+            corrections.append(f"{wrong} → {right}")
+
+    for wrong, right in sorted(
+        AMBIGUOUS_PLAYER_MANGLINGS.items(), key=lambda kv: -len(kv[0])
+    ):
+        if wrong == right.lower():
+            continue  # already correct; nothing to repair
+        if not re.search(rf"\b{re.escape(right)}\b", evidence, re.I):
+            continue  # no corroboration — the speaker's word stands
+        pattern = re.compile(rf"\b{re.escape(wrong)}\b", re.I)
+        if pattern.search(out):
+            out = pattern.sub(right, out)
+            corrections.append(f"{wrong} → {right} (corroborated)")
+
+    return out, corrections
+
+
+# Caption manglings of team names. These forms are not ordinary English, so a
+# hit can only be the mangling — the same standard as the lexicon's `always`
+# tier. Every substitution is logged and surfaced in the card's corrections.
+TEAM_MANGLINGS = {
+    "paper x": "PRX",
+    "paperx": "PRX",
+    "paper ex": "PRX",
+    "paperex": "PRX",
+    "paper rex's": "PRX",
+    "varyl": "VARREL",
+    "varel": "VARREL",
+    "varrell": "VARREL",
+    "veril": "VARREL",
+    "barrel's": "VARREL's",
+    "varyl's": "VARREL's",
+    "veril's": "VARREL's",
+    "sentinel's": "Sentinels",
+    "gen g": "Gen.G",
+    "geng": "Gen.G",
+    "non shim": "Nongshim RedForce",
+    # Leviatán. The transcriber reliably writes the English sea-monster
+    # spelling, and the accent is dropped by nearly every caption. Both are
+    # impossible spellings of the org, so both are repaired — including in
+    # quote bodies, where "Leviathan" survived until it was noticed in a
+    # published card.
+    "leviathan": "Leviatán",
+    "leviathan's": "Leviatán's",
+    "leviatan": "Leviatán",
+    "leviatan's": "Leviatán's",
+    "levitan": "Leviatán",
+    "leviotan": "Leviatán",
+    "leviot": "Leviatán",
+    # Spoken team shorthand the captions render phonetically. "100 Thieves" is
+    # said "hundred thieves", and whisper writes what it hears.
+    "100thies": "100T",
+    "100 thies": "100T",
+    "hundred thieves": "100T",
+    "a hundred thieves": "100T",
+    "100 thieves'": "100T",
+    "nongshim red force": "Nongshim RedForce",
+    "detonation focus me": "DetonatioN FocusMe",
+    "zeta division": "ZETA DIVISION",
+}
+
+
+def repair_team_names(text: str, full_transcript: str = "") -> tuple[str, list[str]]:
+    """Restore team names the captions destroyed.
+
+    Only mangled forms are repaired. A speaker's own shorthand is never
+    expanded: "PRX" stays PRX and "Paper Rex" stays Paper Rex, because which
+    one he said is his wording.
+
+    `full_transcript` corroborates ambiguous forms: "barrel's" is ordinary
+    English, so it is only read as VARREL when the stream demonstrably talked
+    about VARREL. Without that evidence the speaker's word stands.
+    """
+    corrections: list[str] = []
+    out = text
+    evidence = f"{text}\n{full_transcript}"
+    for wrong, right in sorted(TEAM_MANGLINGS.items(), key=lambda kv: -len(kv[0])):
+        if wrong in AMBIGUOUS_MANGLINGS and not _team_context(evidence, right):
+            continue
+        pattern = re.compile(rf"\b{re.escape(wrong)}\b", re.I)
+        if pattern.search(out):
+            out = pattern.sub(right, out)
+            corrections.append(f"{wrong} → {right}")
+    return out, corrections
+
+
+# Forms that are also ordinary English. Repairing these blindly would put a
+# team name where the speaker used a common word, so they need corroboration.
+#
+# "leviathan" is the sea monster as well as the org. On a VALORANT stream it
+# is almost always the team, but "almost always" is how a quote gets a word
+# its speaker did not say — so it is repaired only when the surrounding
+# transcript also talks about Leviatán.
+AMBIGUOUS_MANGLINGS = {"barrel's", "leviathan", "leviathan's"}
+
+# How many uses of an ambiguous form make it a subject rather than a passing
+# word. Five is comfortably above conversational use of "leviathan" as English
+# and well below mixwell's eleven.
+_REPEAT_IS_EVIDENCE = 5
+
+
+# Handles whose PUBLISHED casing differs from the roster's stored spelling.
+# The roster is scraped and lowercases some handles; the editor's shipped cards
+# are the reference for how a name is written. @PolymarketVAL publishes
+# "JohnQT", not "johnqt".
+DISPLAY_CASING = {
+    "johnqt": "JohnQT",
+    "tenz": "TenZ",
+}
+
+
+def display_handle(handle: str) -> str:
+    """The name as the desk publishes it."""
+    return DISPLAY_CASING.get(handle.lower(), handle)
+
+
+def _team_context(text: str, canonical: str) -> bool:
+    """True when the text elsewhere clearly refers to this team.
+
+    Corroboration cannot look only for the CORRECT spelling: the reason we are
+    here is that the transcriber never produces it. mixwell's Spanish stream
+    said "Leviathan" throughout and "Leviatán" never once, so the check could
+    not fire and three published cards carried the wrong org name — the exact
+    thing the editor corrected by hand.
+
+    So an UNAMBIGUOUS mangling counts as evidence too. "leviotan" or "leviot"
+    cannot be anything but the org, and their presence proves the stream is
+    talking about the team rather than the sea monster. The ambiguous form
+    itself never counts as its own evidence — that would make the check
+    vacuous.
+
+    Repetition also counts. mixwell's transcript says "leviathan" eleven times
+    and no other variant: there is no unambiguous form to corroborate with,
+    but nobody mentions the sea monster eleven times on a VCT watchparty. One
+    or two mentions stay ambiguous; a run of them is a subject.
+    """
+    base = canonical.rstrip("'s")
+    if re.search(rf"\b{re.escape(base)}\b", text, re.I):
+        return True
+
+    for wrong, right in TEAM_MANGLINGS.items():
+        if wrong in AMBIGUOUS_MANGLINGS:
+            continue
+        if right.rstrip("'s") != base:
+            continue
+        if re.search(rf"\b{re.escape(wrong)}\b", text, re.I):
+            return True
+
+    # Repeated use of the ambiguous form itself, but only in bulk.
+    for wrong, right in TEAM_MANGLINGS.items():
+        if wrong not in AMBIGUOUS_MANGLINGS or right.rstrip("'s") != base:
+            continue
+        if len(re.findall(rf"\b{re.escape(wrong)}\b", text, re.I)) >= _REPEAT_IS_EVIDENCE:
+            return True
+    return False
+
+
+# Spoken scorelines. Casters and streamers say "two nil" / "two-o"; esports
+# copy writes 2-0. This is notation, not word choice — the same class as
+# casing — so it does not violate the never-rewrite rule.
+_NUMBER_WORDS = {
+    "zero": "0", "oh": "0", "o": "0", "nil": "0", "nothing": "0",
+    "one": "1", "two": "2", "three": "3", "four": "4", "five": "5",
+}
+_SCORE_WORD = "|".join(_NUMBER_WORDS)
+
+
+def normalize_scorelines(text: str) -> tuple[str, list[str]]:
+    """'two-o' -> '2-0', 'two nil' -> '2-0', '13 11' stays as written."""
+    corrections: list[str] = []
+    out = text
+
+    def replace(match: re.Match) -> str:
+        left = _NUMBER_WORDS[match.group(1).lower()]
+        right = _NUMBER_WORDS[match.group(2).lower()]
+        fixed = f"{left}-{right}"
+        corrections.append(f"{match.group(0).strip()} → {fixed}")
+        return fixed
+
+    # "two-o", "two - o", "two o", "two nil"
+    out = re.sub(
+        rf"\b({_SCORE_WORD})\s*[-–]\s*({_SCORE_WORD})\b", replace, out, flags=re.I
+    )
+    out = re.sub(
+        rf"\b(two|three|one)\s+(nil|nothing|oh|zero)\b", replace, out, flags=re.I
+    )
+    # Digit form with a stray space or missing hyphen: "2 - 0" -> "2-0".
+    out = re.sub(r"\b(\d{1,2})\s*[-–]\s*(\d{1,2})\b", r"\1-\2", out)
+    # A bare "2 0" is only a scoreline in scoreline context — next to a verb of
+    # winning/losing, or before a map/series word. "2 3 things" is not a score.
+    score_context = (
+        r"won|win|winning|lost|lose|losing|beat|up|down|it|"
+        r"take|took|going|go|make|made|led|leading|tied"
+    )
+    out = re.sub(
+        rf"\b({score_context})\s+([0-3])\s+([0-3])\b(?!\s*\d)",
+        r"\1 \2-\3",
+        out,
+        flags=re.I,
+    )
+    out = re.sub(
+        r"\b(1[0-9]|[0-9])\s+(1[0-9]|[0-9])\b(?=\s*(?:on|in|at|map|series)\b)",
+        r"\1-\2",
+        out,
+    )
+    return out, corrections
+
+
+# ------------------------------------------------------------------ casing
+
+
+def _capitalize_sentences(text: str) -> str:
+    """Capitalise the first word of every sentence.
+
+    Casing is presentation, not word choice, so this does not violate the
+    never-rewrite rule.
+    """
+    def fix(match: re.Match) -> str:
+        return match.group(1) + match.group(2).upper()
+
+    out = re.sub(r"(^|[.!?]\s+)([a-z])", fix, text)
+    return out
+
+
+# Player handles that are also ordinary English words. Casing one of these on
+# sight turns "he played less matches" into "he played Less matches", which
+# reads as a player reference the speaker never made. They are only cased when
+# the surrounding text shows that player was actually under discussion.
+# Handles that are also ordinary English. Hand-maintaining this list missed 65
+# of 81 real collisions — Boaster, Happy, Neon, Chronicle, Cloud, Autumn — so it
+# is derived from the system dictionary against the live roster instead, with
+# these kept as a floor for handles a dictionary would not carry.
+_MANUAL_WORD_HANDLES = {
+    "less", "something", "heat", "shy", "boo", "nats", "may", "will",
+    "chore", "mag", "art", "life", "purp", "rain", "sky", "text",
+    "leaf", "derke", "crashies", "victor",
+    # python:3.11-slim has no system dictionary. These all appeared in one
+    # production deck as ordinary words rewritten into stylised player handles:
+    # you→YoU, soon→SoOn, ever→EveR, never→NeveR, armor→ArMor,
+    # sick→SicK, dark→DarK.
+    "you", "who", "soon", "ever", "never", "armor", "esport", "sick", "dark",
+    # 19 September: the root cause was the missing dictionary (wamerican is now installed in the image), but
+    # these are pinned here too. Each is a roster handle that is an everyday VALORANT word, and the first three
+    # are in no dictionary at all. A deck shipped "CrosshaiR", "people think you're Real", "spam is King",
+    # "anything can Happen" and "having a Duo".
+    "crosshair", "fragger", "nerf", "real", "king", "happen", "duo", "gold", "flash", "spike", "drone",
+    "outlaw", "bot",
+}
+
+
+_FUNCTION_WORD_HANDLES = {
+    "you", "who", "ever", "never", "soon", "will", "may", "something",
+}
+
+
+@lru_cache(maxsize=1)
+def _handles_that_are_words() -> frozenset[str]:
+    """Roster handles that collide with ordinary English.
+
+    Casing or flagging one of these on sight invents a player reference the
+    speaker never made: "turn over a new leaf 🇺🇸". Both operations require
+    name-like context for anything in this set.
+    """
+    found = set(_MANUAL_WORD_HANDLES)
+    for path in ("/usr/share/dict/words", "/usr/dict/words"):
+        try:
+            with open(path, encoding="utf-8", errors="ignore") as fh:
+                english = {line.strip().lower() for line in fh if len(line.strip()) >= 3}
+            break
+        except OSError:
+            continue
+    else:
+        # No dictionary on this host: the manual floor still applies, so the
+        # behaviour degrades to the old hand-list rather than to nothing.
+        return frozenset(found)
+
+    for entry in load_roster().get("players", []):
+        handle = entry.get("handle", "")
+        if len(handle) >= 3 and handle.lower() in english:
+            found.add(handle.lower())
+
+    # The system dictionary carries base forms only: "feel" is in it, "feels"
+    # is not. A player is handled "Feels", so an ordinary sentence — "every map
+    # feels bad" — was cased to "every map Feels bad" and shipped, reading as a
+    # reference to a Mexican player who was never mentioned.
+    #
+    # So a handle also counts as an English word when stripping a regular
+    # inflection leaves one.
+    for entry in load_roster().get("players", []):
+        handle = entry.get("handle", "").lower()
+        if len(handle) < 4 or handle in found:
+            continue
+        stems = set()
+        if handle.endswith("s"):
+            stems.add(handle[:-1])
+        if handle.endswith("es"):
+            stems.add(handle[:-2])
+        if handle.endswith("ed"):
+            stems.update({handle[:-1], handle[:-2]})
+        if handle.endswith("ing"):
+            stems.update({handle[:-3], handle[:-3] + "e"})
+        if stems & english:
+            found.add(handle)
+    return frozenset(found)
+
+
+class _WordHandles:
+    """Lazy set so module import does not read the dictionary."""
+
+    def __contains__(self, item: object) -> bool:
+        return str(item).lower() in _handles_that_are_words()
+
+    def __iter__(self):
+        return iter(_handles_that_are_words())
+
+
+HANDLES_THAT_ARE_WORDS = _WordHandles()
+
+
+def _word_handle_plays_like_name(handle: str, entry: dict, text: str) -> bool:
+    """Apply the same high-signal grammar used by player-handle casing."""
+    preceded_by_determiner = re.search(
+        rf"\b(?:my|your|his|her|its|our|their|the|a|an|this|that|"
+        rf"these|those|every|each|some|any|no)\s+{re.escape(handle)}\b",
+        text,
+        re.I,
+    )
+    if preceded_by_determiner:
+        return False
+    used_as_plain_english = re.search(
+        rf"\b(?:to|at|from|into|onto|about|with|for|go|goes|going|"
+        rf"went|come|comes|came|get|gets|got|stay|stays|stayed|"
+        rf"back|inside|outside)\s+{re.escape(handle)}\b",
+        text,
+        re.I,
+    )
+    if used_as_plain_english:
+        return False
+    roster_team = (entry.get("team") or "").strip()
+    explicit_person = re.search(
+        rf"\b(?:player|teammate|coach)\s+{re.escape(handle)}\b", text, re.I
+    )
+    explicitly_named_person = re.search(
+        rf"\b(?:player|teammate|coach)\s+(?:named|called)\s+"
+        rf"{re.escape(handle)}\b",
+        text,
+        re.I,
+    )
+    roster_team_context = roster_team and re.search(
+        rf"\b{re.escape(handle)}\b.{{0,40}}\b(?:for|on|with)\s+"
+        rf"{re.escape(roster_team)}\b",
+        text,
+        re.I,
+    )
+    if (
+        handle.lower() in _FUNCTION_WORD_HANDLES
+        and not explicitly_named_person
+        and not roster_team_context
+    ):
+        return False
+    return bool(
+        any(
+            (
+                re.search(
+                    rf"\b{re.escape(handle)}\b\s*(?:'s\b|joined\b|signed\b|"
+                    rf"benched\b|retired\b|left\b|clutched\b|top[- ]?fragged\b|"
+                    rf"popped off\b)",
+                    text,
+                    re.I,
+                ),
+                re.search(
+                    rf"\b{re.escape(handle)}\b.{{0,40}}\b(?:valuable|important|"
+                    rf"essential|critical)\b.{{0,24}}\b(?:team|roster)\b",
+                    text,
+                    re.I,
+                ),
+                explicit_person,
+                explicitly_named_person,
+                roster_team_context,
+            )
+        )
+    )
+
+
+def apply_casing(text: str, full_transcript: str = "") -> str:
+    """Sentence casing, then restore roster and vocabulary spellings.
+
+    The roster's own spelling wins over sentence casing: f0rsakeN keeps its
+    lowercase f at the start of a sentence, and prx becomes PRX.
+
+    Teams are CASED, never EXPANDED. "everyone is a prx fan" becomes
+    "everyone is a PRX fan", never "a Paper Rex fan" — whether a speaker says
+    PRX or Paper Rex is his wording, not ours.
+    """
+    out = _capitalize_sentences(text)
+
+    # Case each team form to its own canonical spelling. A form only ever maps
+    # to itself, so no shorthand is ever swapped for a longer name.
+    for form in sorted(team_forms(), key=len, reverse=True):
+        canonical_self = _canonical_spelling_of(form)
+        if canonical_self is None:
+            continue
+        # A hyphen is a word boundary to \b, so "low-key" matched the team KEY
+        # and shipped as "low-KEY". Require a real gap on both sides: a team
+        # abbreviation is its own word, never half a hyphenated one.
+        out = re.sub(
+            rf"(?<![\w-]){re.escape(form)}(?![\w-])",
+            canonical_self,
+            out,
+            flags=re.I,
+        )
+
+    # Player handles exactly as the roster spells them — applied last so a
+    # stylised handle survives sentence casing.
+    #
+    # Only handles that actually APPEAR in this text are considered. The loop
+    # used to run two regexes against every one of 3,732 roster entries on
+    # every call, which cost 331 ms per card — minutes across a deck, and the
+    # single hottest thing in the pipeline. Tokenising the text first turns
+    # 3,732 regex passes into a set lookup over the ~40 words present.
+    present = {w.lower() for w in re.findall(r"[A-Za-z0-9_]+", out)}
+    for entry in load_roster().get("players", []):
+        handle = entry.get("handle", "")
+        if len(handle) < 3 or handle.lower() not in present:
+            continue
+        if (
+            handle.lower() in HANDLES_THAT_ARE_WORDS
+            and not _word_handle_plays_like_name(handle, entry, out)
+        ):
+            continue
+        # Same hyphen problem as team forms: \b treats "-" as a boundary, so
+        # the BBL player KEY matched inside "low-key" and shipped "low-KEY".
+        out = re.sub(
+            rf"(?<![\w-]){re.escape(handle)}(?![\w-])", handle, out, flags=re.I
+        )
+
+    # Event and map vocabulary. "Split" is also an ordinary word ("this split",
+    # "split the site"), so it is only cased when it reads as the map.
+    for term in ("Champs", "Champions", "Masters", "Icebox", "Ascent", "Haven",
+                 "Bind", "Lotus", "Sunset", "Abyss", "Breeze", "Fracture",
+                 "Pearl", "Corrode", "VCT", "Valorant"):
+        out = re.sub(rf"\b{re.escape(term)}\b", term, out, flags=re.I)
+
+    out = re.sub(r"\b(on|at|played)\s+split\b", lambda m: f"{m.group(1)} Split", out, flags=re.I)
+
+    return out
+
+
+def named_player_handles(text: str) -> set[str]:
+    """Return player handles actually used as names in card text.
+
+    Casing runs first, then ordinary-word handles must satisfy the same context
+    rule as the casing pass. This keeps grammar such as ``who joined the team``
+    out of the external player-name verifier.
+    """
+    cased = apply_casing(text or "")
+    present = {word.lower() for word in re.findall(r"[A-Za-z0-9_]+", cased)}
+    found: set[str] = set()
+    for entry in load_roster().get("players", []):
+        if not is_player_entry(entry):
+            continue
+        handle = (entry.get("handle") or "").strip()
+        if len(handle) < 3 or handle.lower() not in present:
+            continue
+        if not re.search(rf"(?<![\w-]){re.escape(handle)}(?![\w-])", cased):
+            continue
+        if (
+            handle.lower() in HANDLES_THAT_ARE_WORDS
+            and not _word_handle_plays_like_name(handle, entry, cased)
+        ):
+            continue
+        found.add(handle)
+    return found
+
+
+# ------------------------------------------------------------------ filler
+
+
+def strip_filler(text: str) -> str:
+    """Remove discourse markers and stutters. Everything that survives is
+    exactly what was said, in the order it was said."""
+    out = text
+
+    for phrase in FILLER_PHRASES:
+        out = re.sub(rf"\b{re.escape(phrase)}\b,?\s*", "", out, flags=re.I)
+
+    words = out.split()
+    kept: list[str] = []
+    for word in words:
+        bare = re.sub(r"[^a-z']", "", word.lower())
+        if bare in FILLER:
+            continue
+        # Single-word stutters: "the the", "I I".
+        if kept and re.sub(r"[^a-z']", "", kept[-1].lower()) == bare and bare:
+            continue
+        kept.append(word)
+
+    out = " ".join(kept)
+    out = re.sub(r"\s+([,.!?;:])", r"\1", out)
+    out = re.sub(r",\s*,", ",", out)
+    # Whisper writes "two -o" and "2 - 0"; close the gap around a hyphen so the
+    # card does not show a floating dash. Spacing only — no word is changed.
+    out = re.sub(r"\s+-\s*(?=[a-z0-9])", "-", out)
+    out = re.sub(r"(?<=[a-z0-9])\s+-\s+", "-", out)
+    out = re.sub(r"\s{2,}", " ", out)
+    return out.strip().strip(",").strip()
+
+
+# ------------------------------------------------------------ safety blocks
+
+
+HARD_BLOCKS: list[tuple[str, re.Pattern]] = [
+    ("minor", re.compile(r"\b(?:under-?age|minor|he'?s only (?:1[0-7]|[0-9])\b|she'?s only (?:1[0-7]|[0-9])\b)", re.I)),
+    ("mental_health", re.compile(r"\b(?:depress(?:ed|ion)|therapy|therapist|suicid|self[- ]harm|breakdown|mentally (?:ill|broken)|i'?ve (?:already )?cried|crying)\b", re.I)),
+    ("self_harm", re.compile(r"\b(?:kill myself|end it all|hurt myself)\b", re.I)),
+    ("family_faith_health", re.compile(
+        # Widened when TenZ's lifestyle content was allowed through the
+        # topicality gate. A "life updates" stream is exactly where family and
+        # illness come up, and the old pattern missed "my mom", "my sister",
+        # "my grandma" — it caught "my mother" and stopped there. That block
+        # was previously doing nothing on those quotes; the topicality filter
+        # happened to catch them, which is luck rather than a rule.
+        r"\b(?:my (?:girlfriend|gf|wife|husband|fianc\w*|partner|"
+        r"mother|father|mum|mom|momma|dad|papa|parents?|"
+        r"sister|brother|sibling|son|daughter|kid|kids|child|children|"
+        r"grandma|grandpa|grandmother|grandfather|nan|family)"
+        r"|hospitalis\w*|hospitaliz\w*|in hospital|the hospital|"
+        r"my faith|praying|prayers|church|"
+        r"had (?:the )?flu|was sick|been sick|cancer|diagnos\w*|surgery)\b",
+        re.I)),
+    ("appearance", re.compile(r"\b(?:so fat|ugly as|looks like a (?:pig|rat)|fat ass)\b", re.I)),
+    ("censored_midsentence", re.compile(r"\[\s*__\s*\]")),
+    ("scrim", re.compile(r"\b(?:in scrims?|during scrims?|our scrims?|scrim (?:server|block))\b", re.I)),
+    ("medication_punchline", re.compile(r"\b(?:off (?:their|his|her) (?:adhd )?medication|adderall)\b", re.I)),
+    ("own_chat_insult", re.compile(r"\b(?:brain ?dead(?:ery)?|coma status|chat is (?:so )?(?:stupid|dumb|braindead))\b", re.I)),
+]
+
+
+def scan_hard_blocks(text: str) -> list[str]:
+    """Independent lexical scan. Runs whether or not the model flagged anything."""
+    return [name for name, pattern in HARD_BLOCKS if pattern.search(text)]
+
+
+def crosses_speaker_turn(text: str) -> bool:
+    """A quote spanning a >> marker has absorbed another speaker's words.
+    The verbatim guard cannot see this, because every word really is present."""
+    return SPEAKER_TURN in text
+
+
+# Caption manglings of team names that are NOT in the roster or lexicon.
+# These are detected and flagged, never rewritten: whether a speaker says PRX or
+# Paper Rex is his wording, so a repair here would put a word in his mouth.
+SUSPECT_TEAM_MANGLINGS = [
+    (re.compile(r"\bpaper\s+(?:x|ex|rec|rex's)\b", re.I), "Paper Rex"),
+    (re.compile(r"\bsentinel\s+(?:s)?\b(?!\w)", re.I), "Sentinels"),
+    (re.compile(r"\bnon\s?shim\b", re.I), "Nongshim RedForce"),
+    (re.compile(r"\bfun\s?plus\b", re.I), "FunPlus Phoenix"),
+    (re.compile(r"\bgen\s?g\b", re.I), "Gen.G"),
+    (re.compile(r"\bt\s?one\b", re.I), "T1"),
+    (re.compile(r"\bdrx's\b", re.I), "DRX"),
+    # Measured in George's deck of 28 September 2026. Each one shipped on a card as a
+    # team that does not exist, which is the failure a reader notices first.
+    (re.compile(r"\bpip\s?rek\b|\bpiper\s?rex\b", re.I), "Paper Rex"),
+    # Case-sensitive: the transcriber writes the mishearing of EDG in capitals, and
+    # "add" the verb is in every other quote. "I think this is ADD's best shot for a
+    # CN team to win a series here" — Sliggy, on EDward Gaming.
+    (re.compile(r"\bADD(?:'s)?\b"), "EDward Gaming"),
+    # "So basically foot can only beat up on bottom two teams at the tournament" —
+    # Sideshow, on FUT. Not football: the word is followed by a verb, not a ball.
+    (re.compile(r"\bfoot\b(?!\s*(?:ball|ed|ing))", re.I), "FUT Esports"),
+]
+
+
+def detect_name_manglings(text: str) -> list[str]:
+    """Names that look mangled by the captions.
+
+    Returned as Verify notes for a human. Nothing is rewritten: the failure that
+    matters is not the missed correction, it is rewriting ordinary English into
+    a name, which puts a word in someone's mouth and still passes verbatim.
+    """
+    notes: list[str] = []
+    for pattern, likely in SUSPECT_TEAM_MANGLINGS:
+        match = pattern.search(text)
+        if match:
+            notes.append(
+                f"captions may have mangled '{match.group(0).strip()}' "
+                f"— likely '{likely}'. Listen before posting; do not edit the quote."
+            )
+    return notes
+
+
+@lru_cache(maxsize=1)
+def roster_name_forms() -> frozenset[str]:
+    """Every spelling the roster knows for a person or a team, lowercased.
+
+    Deliberately permissive, and separate from the trust rules that decide
+    whether a flag may be printed: the question here is only "is this a real
+    name", and a player whose nationality was never verified is still a player.
+
+    Single words of a team's name count too. "100 Thieves" is in the roster and
+    "Thieves" is not, so seventeen cards on George's deck of 28 September 2026
+    carried "'Thieves' is not in roster.json".
+    """
+    forms: set[str] = set()
+    for form in team_forms():
+        forms.add(form)
+        for token in re.findall(r"[^\W_]+", form, re.UNICODE):
+            if len(token) >= 3:
+                forms.add(token.lower())
+    for entry in load_roster().get("players", []):
+        handle = (entry.get("handle") or "").strip().lower()
+        if handle:
+            forms.add(handle)
+        for alias in entry.get("aliases", []) or []:
+            if alias:
+                forms.add(str(alias).strip().lower())
+    return frozenset(forms)
+
+
+# Words that are not names, however Whisper capitalises them. The transcriber ends
+# a "sentence" wherever the speaker pauses, so ordinary words arrive capitalised in
+# mid-line constantly: George's deck of 28 September 2026 carried 87 "is not in
+# roster.json" notes, and Bro, Tier, Holy, Act, Period, Spike and Rookie were among
+# them. A note that is on everything hides the ones that matter.
+NOT_A_NAME_VOCABULARY = frozenset({
+        # ORDINARY WORDS THAT OPEN A SENTENCE.
+        #
+        # unknown_capitalised_names skips a capital that follows ".!?" because that
+        # is grammar rather than a name. Transcripts frequently arrive with no
+        # punctuation at all, so a genuine sentence start reads as mid-sentence and
+        # gets flagged. George's deck of 2 October carried "'Evidently' is not in
+        # roster.json", and also Until, Alright, Not, Are, Guaranteed, Grand and
+        # Finals — seven false alarms that buried the three real ones on the same
+        # deck (Simon, Vic, Eric). A flag nobody can trust is worse than no flag.
+        "evidently", "until", "alright", "not", "are", "guaranteed", "grand",
+        "finals", "double", "honestly", "obviously", "literally", "basically",
+        "actually", "genuinely", "truly", "clearly", "apparently", "personally",
+        "everyone", "everybody", "someone", "somebody", "nobody", "anyone",
+        "because", "before", "after", "since", "while", "though", "although",
+        "whether", "unless", "maybe", "probably", "definitely", "certainly",
+        "sometimes", "always", "never", "every", "either", "neither", "both",
+        "there", "their", "these", "those", "then", "than", "when", "where",
+        "what", "which", "who", "how", "why", "yeah", "yes", "no", "okay",
+        "like", "just", "even", "also", "still", "already", "again", "once",
+        "mate", "bro", "chat", "guys", "man", "dude",
+        "i", "we", "he", "she", "they", "it", "the", "a", "an", "this", "that",
+        # Maps.
+        "champs", "champions", "masters", "vct", "valorant", "icebox", "ascent",
+        "haven", "bind", "split", "lotus", "sunset", "abyss", "breeze",
+        "fracture", "pearl", "corrode",
+        # Agents. These are game characters, not people, so they belong in the
+        # vocabulary rather than the roster — flagging them buried the real
+        # name warnings in noise.
+        "kay/o", "kayo", "clove", "skye", "raze", "sova", "jett", "phoenix",
+        "sage", "cypher", "viper", "omen", "brimstone", "breach", "reyna",
+        "killjoy", "astra", "yoru", "chamber", "neon", "fade", "harbor",
+        "gekko", "deadlock", "iso", "clove", "vyse", "tejo", "waylay",
+        "sentinel", "sentinels", "duelist", "duelists", "controller",
+        "initiator", "lurker", "lurkers", "senti",
+        # Regions, events, and scene vocabulary.
+        "emea", "ema", "americas", "pacific", "china", "apac", "na", "eu",
+        "kr", "br", "latam", "sea", "oce", "japan", "korea", "brazil",
+        "playoffs", "groups", "bracket", "split", "stage", "franchise",
+        "radiant", "immortal", "ascendant", "ranked", "scrim", "scrims",
+        # Days and months. "when only 10 people turn up on a Wednesday at 3pm"
+        # flagged Wednesday as a possible mangled player name, which buries the
+        # warnings that matter.
+        "monday", "tuesday", "wednesday", "thursday", "friday", "saturday",
+        "sunday", "january", "february", "march", "april", "may", "june",
+        "july", "august", "september", "october", "november", "december",
+        # Nationalities and demonyms. "most Turkish teams have a fault" flagged
+        # Turkish as a name to verify; these are adjectives, not players.
+        "turkish", "korean", "japanese", "chinese", "brazilian", "american",
+        "canadian", "french", "british", "english", "german", "spanish",
+        "italian", "polish", "swedish", "danish", "russian", "indian",
+        "filipino", "indonesian", "thai", "singaporean", "malaysian",
+        "australian", "mexican", "argentinian", "chilean", "dutch", "belgian",
+        "portuguese", "turkish", "latvian", "moroccan", "european", "asian",
+        "north", "south", "east", "west",
+        # Weapons and equipment. "the Odin", "an Outlaw" are guns, not players.
+        "odin", "outlaw", "vandal", "phantom", "operator", "op", "judge",
+        "bulldog", "guardian", "marshal", "sheriff", "ghost", "classic",
+        "spectre", "stinger", "frenzy", "shorty", "bucky", "ares", "shield",
+        # Game and platform names that read as unknown handles.
+        "csgo", "cs", "cs2", "counterstrike", "lol", "dota", "ow",
+        "overwatch", "apex", "fortnite", "twitch", "youtube", "kick",
+        "discord", "faceit", "riot", "vlr", "liquipedia",
+        # Sentence openers and ordinary words that are frequently capitalised.
+        "why", "what", "when", "where", "who", "how", "like", "you", "honestly",
+        "but", "and", "so", "then", "there", "here", "just", "also", "even",
+        "our", "his", "her", "their", "its", "my", "your", "if", "because",
+        "yeah", "okay", "well", "right", "now", "still", "maybe", "look",
+        "credit", "obviously", "literally", "actually", "basically", "every",
+        "these", "those", "some", "any", "all", "one", "two", "three",
+        # Measured in George's deck of 28 September 2026, every one of them a
+        # capitalised ordinary word that was flagged as a possible player.
+        "bro", "dude", "man", "guys", "period", "end", "story", "play", "out",
+        "for", "too", "really", "which", "assuming", "group", "god", "holy",
+        "tier", "rookie", "add", "very", "pretty", "bad", "good", "better",
+        "worse", "big", "small", "sure", "nice", "fine", "same", "such",
+        "both", "each", "than", "make", "made", "take", "took", "give",
+        "gave", "get", "got", "put", "know", "knew", "think", "thought",
+        "said", "saw", "going", "gonna", "wanna", "dunno", "anyway",
+        "anyways", "exactly", "genuinely", "definitely", "probably",
+        "honest", "truly", "kinda", "sorta", "whatever", "nothing",
+        "everybody", "everyone", "somebody", "nobody",
+        # VALORANT's own vocabulary, which is not a person either. "Act" and
+        # "Spike" are the game's words; "Summit" is a map.
+        "act", "spike", "summit", "ult", "ults", "ulting", "flash", "flashes",
+        "smokes", "wall", "molly", "mollies", "dart", "recon", "orb", "defuse",
+        "spawn", "eco", "bonus", "pistol", "overtime", "timeout", "clutch",
+        # Countries and cities that come up in scene talk, which are places,
+        # not handles. "you would think it was fucking Rwanda" flagged Rwanda.
+        "rwanda", "berlin", "germany", "france", "poland", "turkey", "sweden",
+        "iceland", "london", "paris", "madrid", "tokyo", "seoul", "shanghai",
+        "toronto", "america", "canada", "england", "europe", "asia",
+    })
+
+
+def unknown_capitalised_names(text: str) -> list[str]:
+    """Capitalised words that are neither roster names nor ordinary vocabulary.
+
+    Treat every name as unverified until checked against the roster. Words that
+    are capitalised only because they start a sentence are skipped — they are
+    grammar, not names.
+    """
+    known = roster_name_forms()
+    common = NOT_A_NAME_VOCABULARY
+
+    # A word is only suspicious if it appears capitalised somewhere OTHER than
+    # the start of a sentence.
+    mid_sentence: set[str] = set()
+    for match in re.finditer(r"(?<![.!?]\s)(?<!^)\b([A-Z][a-zA-Z0-9]{2,})\b", text, re.M):
+        mid_sentence.add(match.group(1))
+
+    found: list[str] = []
+    for word in mid_sentence:
+        low = word.lower()
+        if low in known or low in common or word in found:
+            continue
+        found.append(word)
+    return sorted(found)
+
+
+
+# A quote is read on its own. The lead-in is the account's voice, not the
+# speaker's, so a quote whose subject lives only in the lead-in is about nothing
+# once it is lifted onto a timeline. George's deck of 2 October:
+#
+#   Lead-in: on Abyss in the map pool
+#   Quote:   "I just think of this as a horrible map and should never be played"
+#
+# He went back to the transcript and published a version that named Abyss and ran
+# to nearly twice the length. This is a note rather than a block: he kept "I don't
+# know how this region has gotten worse" on the same deck, because a complaint
+# about a region still reads. The human decides; the deck only has to point.
+# ---------------------------------------------------------------- dangling refs
+#
+# A card is read on its own. The lead-in is the desk's voice, not the speaker's,
+# so a quote whose subject exists only in the lead-in is about nothing once it is
+# lifted onto a timeline. George, 4 October, on a deck where this had happened
+# repeatedly: "feels like some of these fns quotes are still losing context".
+#
+# Three of that morning's cards show the three shapes it takes:
+#
+#   "They're the best shift holders in the game"        <- pronoun, KC only in the lead-in
+#   "I am mentioning the two teams that I think are      <- a counted noun phrase,
+#    most likely to win the whole thing"                    neither team named
+#   "But you still need a bankroll to be able to pay     <- opens mid-argument on "But"
+#    players a decent amount of money"
+#
+# Resolution is TYPE MATCHED, which the first version of this check got wrong.
+# "When they face a Neon who's better than them they can't complain" names an
+# agent, and an agent name does not tell you who "they" are. A reference to
+# people needs a person, team or region; a reference to a thing needs a map,
+# agent or weapon.
+_REF_PEOPLE = re.compile(
+    r"\b(?:"
+    r"they|them|their|theirs|he|him|his|she|her|hers|"
+    r"(?:this|that|these|those)\s+(?:teams?|rosters?|squads?|orgs?|lineups?|players?|guys?|regions?)|"
+    r"(?:the|those|these)\s+(?:two|three|four|five|other|best|worst|top|same)\s+(?:teams?|players?|guys?|rosters?)|"
+    r"(?:two|three|four|five)\s+(?:teams?|players?)"
+    r")\b",
+    re.I,
+)
+_REF_THING = re.compile(
+    r"\b(?:this|that|these|those)\s+"
+    # "this patch", "this meta", "this game", "this event" all mean the current
+    # one and read fine on a timeline — only the references a reader genuinely
+    # cannot fill in are listed. "best team in the world on this patch" was
+    # being flagged, which is a perfectly postable card.
+    r"(?:maps?|agents?|comps?|guns?)\b",
+    re.I,
+)
+# A demonstrative used as a bare pronoun: "think of THIS as a horrible map".
+# Only the function words that force a pronoun reading count, so "takes that 8
+# out of 10 times" and "I think that teams are scared" stay clear.
+_REF_BARE = re.compile(
+    r"\b(?:this|that|these|those)\s*"
+    r"(?:'s|’s|\s(?:is|was|were|are|as|would|will|does|did|has|had|can|could|"
+    r"might|felt|looked|seemed|sounds?|sucks|works|happened|being))\b",
+    re.I,
+)
+# A quote that opens on a continuation word began one sentence too late.
+_REF_MID_ARGUMENT = re.compile(r"^[^A-Za-z0-9]*(?:but|and|so|because|which|also|plus|therefore)\b", re.I)
+
+# "I think that teams are scared of Icebox" — there "that" is a conjunction
+# introducing a clause, not a demonstrative pointing at a team. Reading it as a
+# reference fired on general claims all over the deck.
+_THAT_IS_A_CONJUNCTION = re.compile(
+    r"\b(?:think|thinks|thought|say|says|said|know|knows|knew|feel|feels|felt|"
+    r"believe|believes|believed|mean|means|meant|hope|hopes|guess|reckon|"
+    r"realise|realize|realised|realized|sure|clear|obvious|fact|agree|agreed|"
+    r"bet|notice|noticed|forget|forgot|hear|heard|see|saw|seen)\s+$",
+    re.I,
+)
+
+
+# A bare demonstrative only points at something when it opens a clause. In "an
+# agent that has a much worse win rate" the same word is a relative pronoun
+# attached to the noun before it, and reading that as a dangling reference
+# flagged a perfectly clear card about Omen's win rate.
+_CLAUSE_START = re.compile(
+    r"(?:^|[.!?,;:—-]\s*|\b(?:and|but|so|because|or|then|yet)\s+"
+    r"|\b(?:of|about|like|with|at|on|in|for|than|as)\s+)$",
+    re.I,
+)
+
+
+def _is_real_reference(text: str, match: "re.Match[str]", bare: bool = False) -> bool:
+    """False when the match is a conjunction or a relative pronoun, not a pointer."""
+    before = text[: match.start()]
+    if bare and before.strip() and not _CLAUSE_START.search(before):
+        return False
+    if not match.group(0).lower().lstrip().startswith("that"):
+        return True
+    return not _THAT_IS_A_CONJUNCTION.search(before)
+
+
+def _first_reference(pattern: "re.Pattern[str]", text: str, bare: bool = False):
+    for match in pattern.finditer(text):
+        if _is_real_reference(text, match, bare=bare):
+            return match
+    return None
+
+# Nouns that ARE the reference. Counting one of these as the thing it refers to
+# makes the check vacuous — and "team" is a real roster handle, so the roster
+# test resolved almost every quote in the deck until this list existed.
+_NEVER_A_REFERENT_NOUN = frozenset({
+    "team", "teams", "map", "maps", "game", "games", "player", "players",
+    "region", "regions", "round", "rounds", "agent", "agents", "meta", "metas",
+    "patch", "patches", "comp", "comps", "roster", "rosters", "org", "orgs",
+    "squad", "squads", "guy", "guys", "event", "events", "tournament",
+    "tournaments", "split", "splits", "series", "lineup", "lineups",
+})
+
+# Words that cannot resolve anything because they ARE the reference, plus the
+# grammar around them. Without this "He's the best player" counts "He's" as a
+# name and the note never fires.
+_NOT_A_REFERENT = frozenset({
+    "i", "i'm", "im", "ive", "i've", "id", "i'd", "ill", "i'll", "me", "my", "mine",
+    "we", "we're", "were", "our", "ours", "us", "you", "you're", "your", "yours",
+    "he", "he's", "hes", "she", "she's", "shes", "it", "it's", "its",
+    "they", "they're", "theyre", "them", "their", "theirs", "him", "her", "hers", "his",
+    "this", "that", "these", "those", "there", "then", "and", "but", "so",
+    "a", "an", "the", "if", "when", "what", "who", "how", "why", "well", "like",
+})
+
+# Regions and scenes — the only place-level referent the desk talks about.
+WEAK_REFERENT_PLACES = frozenset({
+    "china", "chinese", "korea", "korean", "japan", "japanese", "brazil",
+    "brazilian", "emea", "americas", "pacific", "apac", "na", "eu", "kr", "br",
+    "cn", "sea", "turkey", "turkish", "india", "indian", "europe", "european",
+    "america", "american",
+})
+
+
+def _tokens_of(text: str) -> list[str]:
+    return re.findall(r"[A-Za-z][A-Za-z0-9'’./-]*", str(text or ""))
+
+
+def _names_a_person_or_team(text: str) -> bool:
+    """Does the quote name a player, a team, an org or a region?"""
+    known = roster_name_forms()
+    word_handles = _handles_that_are_words()
+    for raw in _tokens_of(text):
+        word = raw.rstrip(".,!?").lower()
+        bare = re.sub(r"['’]s$", "", word)
+        if not bare or bare in _NOT_A_REFERENT or bare in _NEVER_A_REFERENT_NOUN:
+            continue
+        if bare in WEAK_REFERENT_PLACES:
+            return True
+        # 796 roster handles are also ordinary English ("never", "life"). A
+        # lowercase one in running prose is the English word.
+        if (bare in known or word in known) and bare not in word_handles:
+            return True
+        # A capitalised word that is not ordinary English is a name of some
+        # kind — an org, an event, a country the roster has never heard of.
+        if raw[:1].isupper() and bare not in NOT_A_NAME_VOCABULARY:
+            return True
+    return False
+
+
+def _names_a_thing(text: str) -> bool:
+    """Does the quote name a map, an agent or a weapon?"""
+    for raw in _tokens_of(text):
+        bare = re.sub(r"['’]s$", "", raw.rstrip(".,!?").lower())
+        if bare and VALORANT_TERMS.fullmatch(bare):
+            return True
+    return False
+
+
+def dangling_reference(body: str) -> tuple[str, str] | None:
+    """The unresolved reference in this quote, as (phrase, what_it_needs)."""
+    text = str(body or "").strip()
+    if not text:
+        return None
+
+    people = _first_reference(_REF_PEOPLE, text)
+    if people and not _names_a_person_or_team(text):
+        return (" ".join(people.group(0).split()), "a player, team or region")
+
+    thing = _first_reference(_REF_THING, text)
+    if thing and not _names_a_thing(text):
+        return (" ".join(thing.group(0).split()), "a map, agent or weapon")
+
+    bare = _first_reference(_REF_BARE, text, bare=True)
+    if bare and not (_names_a_person_or_team(text) or _names_a_thing(text)):
+        return (" ".join(bare.group(0).split()), "whatever it refers to")
+
+    mid = _REF_MID_ARGUMENT.search(text)
+    if mid and not (_names_a_person_or_team(text) or _names_a_thing(text)):
+        return (mid.group(0).strip(), "the subject it opened on")
+
+    return None
+
+
+def dangling_subject_note(body: str, lead_in: str = "") -> str:
+    """A reference with no referent inside the quote: the card cannot stand alone."""
+    found = dangling_reference(body)
+    if not found:
+        return ""
+    phrase, needs = found
+    where = f" (the lead-in carries it: '{lead_in.strip()}')" if str(lead_in or "").strip() else ""
+    return (
+        f"SUBJECT ONLY IN THE LEAD-IN: '{phrase}' refers to something the quote never "
+        f"names{where} — it needs {needs} inside the quote. Pull in the neighbouring "
+        f"sentence so the card reads on its own."
+    )
+
+
+# ------------------------------------------------------------------ lead-in
+
+
+def validate_closer(closer: str) -> tuple[bool, str]:
+    """The closing line is the account's own voice, so it is held to a rule.
+
+    From the two approved examples ("Will they bounce back for Champions 🏆?"
+    and "Poor Secret...") a closer is short, and it either asks the timeline a
+    question or lands a dry aside. It must never assert a fact the quote does
+    not support — the account can wonder, but it cannot claim.
+    """
+    text = closer.strip()
+    if not text:
+        return True, ""  # a closer is optional
+    words = text.split()
+    if len(words) > 14:
+        return False, f"closer is {len(words)} words, max 14"
+    # The account must not make a factual claim of its own.
+    if re.search(r"\b(?:confirmed|announced|reportedly|sources say|has signed|will sign)\b", text, re.I):
+        return False, "closer states news the quote does not support"
+    if scan_hard_blocks(text):
+        return False, "closer trips a hard block"
+    return True, ""
+
+
+def normalize_closer(closer: str) -> str:
+    """Tidy the closer without rewriting it."""
+    text = re.sub(r"\s+", " ", closer.strip())
+    text = re.sub(r"\s+([,.!?;:])", r"\1", text)
+    return text
+
+
+def annotate_quote_teams(
+    body: str, already_flagged: set[str] | None = None
+) -> tuple[str, list[str], set[str]]:
+    """Flag teams named INSIDE the quote body.
+
+    The approved example flags VARREL inside the quote itself:
+        "Does anyone actually think VARREL 🇯🇵 is a bad team?"
+
+    Only the first mention of each team is flagged, and any team the lead-in
+    already flagged is skipped, so one card never shows the same flag twice.
+    The speaker's words are untouched; a flag is an annotation sitting beside
+    the name, exactly as in the approved cards.
+    """
+    return annotate_teams_with_flags(body, already_flagged=already_flagged)
+
+
+def validate_lead_in(lead_in: str) -> tuple[bool, str]:
+    """Lead-in names what the quote is about, in twelve words or fewer."""
+    cleaned = normalize_lead_in(lead_in)
+    if not cleaned:
+        return False, "empty lead-in"
+    words = cleaned.split()
+    if len(words) > LEAD_IN_MAX_WORDS:
+        return False, f"lead-in is {len(words)} words, ceiling is {LEAD_IN_MAX_WORDS}"
+    if cleaned.lower().startswith(("talks about", "discusses", "on the season")):
+        return False, "lead-in is vague; name the specific thing"
+    return True, ""
+
+
+def normalize_lead_in(lead_in: str) -> str:
+    """Strip a leading 'on ' and trailing colon.
+
+    The card template already supplies "on", so a model-written lead-in of
+    "on his habit of glazing" must not render as "on on his habit of glazing".
+    """
+    cleaned = lead_in.strip().rstrip(":").strip()
+    cleaned = re.sub(r"^on\s+", "", cleaned, flags=re.I)
+    return cleaned.strip()
+
+
+# ------------------------------------------------------------------- beats
+
+
+# SPLITTING SPEECH THAT THE TRANSCRIBER NEVER PUNCTUATED.
+#
+# George, 4 October: "we should NEVER be uploading a quote with just one line of
+# text, there needs to be 3 average each time". On that morning's deck 51 of 66
+# cards were a single line — and 48 of those 51 contained no ".", "!" or "?" at
+# all. They were not short thoughts, they were several thoughts with no
+# punctuation to break on, so `split_into_beats` had nothing to cut at:
+#
+#   "I've never seen anything like this The most clutches I've ever seen ever
+#    It's the maddest game I've ever watched"
+#
+# Three sentences, one line. The words are already there; only the layout was
+# missing. Nothing here changes a word — it only decides where the line breaks.
+#
+# The signal is that the transcriber capitalises the start of a sentence even
+# when it omits the full stop ("...their main duelist So It's just very one
+# dimensional"). Two things make that unusable on its own:
+#
+#   * "I" and its contractions are ALWAYS capitalised, so their case says
+#     nothing about position. They get their own rule below.
+#   * agent and map names are capitalised and are ordinary vocabulary to this
+#     desk — "Neon", "Abyss" — so a capitalised word is only a sentence start
+#     when it is not a name of anything.
+# Words that cannot END a sentence, so the next word cannot START one. Without
+# this the capitalisation signal cut "a massive gap in | Valorant analysis"
+# straight through a noun phrase.
+# Only words that genuinely cannot end an English sentence. Demonstratives are
+# NOT here: "I've never seen anything like this" ends on one, and listing
+# "this" blocked the split after it.
+_CANNOT_END_A_SENTENCE = frozenset({
+    "a", "an", "the",
+    "in", "on", "at", "to", "of", "for", "from", "by", "with", "without",
+    "than", "about", "into", "onto", "over", "under", "as",
+    "is", "was", "are", "were", "be", "been", "being",
+    "my", "your", "his", "her", "their", "our", "its",
+    "very", "more", "most",
+})
+
+# Proper nouns of this scene. They are capitalised everywhere and are ordinary
+# vocabulary here, so their case says nothing about sentence position.
+_DOMAIN_NOUNS = frozenset({
+    "valorant", "vct", "riot", "champions", "champs", "masters", "twitch",
+    "youtube", "x", "ascendant", "immortal", "radiant", "esports", "igl",
+    "emea", "americas", "pacific", "apac", "china", "korea", "brazil",
+})
+
+_SPOKEN_OPENERS = frozenset({
+    "super", "in", "tomorrow", "most", "damn", "sorry", "last", "oh", "yeah",
+    "honestly", "obviously", "basically", "anyway", "also", "right", "well",
+    "maybe", "actually", "literally", "genuinely", "apparently", "clearly",
+})
+
+# Starting a new clause mid-utterance. "I think" twice in a row is two thoughts.
+# Deliberately NOT "i've" / "i'd" / "i was": those sit mid-clause as often as
+# they open one ("the maddest game I've ever watched"), and breaking there left
+# "I've ever watched" alone on a line.
+_I_OPENERS = (
+    "i think", "i mean", "i feel", "i guess", "i reckon", "i don't", "i dont",
+    "i just", "i love", "i hate", "i need", "i said", "i can't", "i cant",
+    "i would say", "i gotta", "i'm not gonna", "im not gonna",
+)
+
+# Below this a "sentence" is a fragment, and breaking there shreds the card.
+_MIN_BEAT_WORDS = 4
+
+
+def _starts_a_spoken_sentence(word: str, following: str = "") -> bool:
+    """Is this token the start of a new sentence in unpunctuated speech?"""
+    bare = re.sub(r"[^A-Za-z0-9'\u2019]", "", word)
+    if not bare or not bare[:1].isupper():
+        return False
+    folded = bare.lower()
+    # A name is not a sentence start, whatever its case.
+    if folded in roster_name_forms() or VALORANT_TERMS.fullmatch(folded):
+        return False
+    if folded in _DOMAIN_NOUNS:
+        return False
+    # The vocabulary holds "it", not "it's", so test the stem of a contraction
+    # too — otherwise every "It's" and "That's" is missed, which is most of the
+    # sentence starts in spoken English.
+    stem = re.sub(r"['\u2019](?:s|re|ve|ll|d|m)$", "", folded)
+    for form in (folded, stem):
+        if form in _SPOKEN_OPENERS:
+            return True
+        if form in NOT_A_NAME_VOCABULARY:
+            return True
+    return False
+
+
+def split_unpunctuated(quote: str, max_beats: int = 4) -> list[str]:
+    """Break unpunctuated speech into beats without altering a single word."""
+    words = str(quote or "").split()
+    if len(words) < _MIN_BEAT_WORDS * 2:
+        return [" ".join(words)] if words else []
+
+    beats: list[list[str]] = [[]]
+    for i, word in enumerate(words):
+        pair = " ".join(words[i : i + 2]).lower().strip(".,!?")
+        starts_i = any(pair.startswith(opener) for opener in _I_OPENERS)
+        # "I" tells us nothing by its case, so it only opens a beat when the
+        # phrase it begins is one of the discourse openers above.
+        previous = re.sub(r"[^A-Za-z0-9'\u2019]", "", words[i - 1]).lower() if i else ""
+        new_beat = (
+            i > 0
+            and len(beats[-1]) >= _MIN_BEAT_WORDS
+            and previous not in _CANNOT_END_A_SENTENCE
+            and (starts_i or _starts_a_spoken_sentence(word))
+        )
+        if new_beat:
+            beats.append([])
+        beats[-1].append(word)
+
+    # A trailing fragment reads as a mistake, so anything under the minimum is
+    # folded back into the line before it.
+    merged: list[list[str]] = []
+    for beat in beats:
+        if not beat:
+            continue
+        if merged and len(beat) < _MIN_BEAT_WORDS:
+            merged[-1].extend(beat)
+        else:
+            merged.append(beat)
+    beats = merged
+
+    out = [" ".join(b) for b in beats if b]
+    if len(out) > max_beats:
+        head = out[: max_beats - 1]
+        head.append(" ".join(out[max_beats - 1 :]))
+        out = head
+    return out
+
+
+def beat_budget(quote: str) -> int:
+    """How many paragraphs a quote of this length should break into."""
+    length = len(str(quote or ""))
+    if length <= 240:
+        return 4
+    if length <= 400:
+        return 5
+    return 6
+
+
+def split_into_beats(quote: str, max_beats: int = 4) -> list[str]:
+    """Break the quote at every beat. Each paragraph is one thought."""
+    parts = re.split(r"(?<=[.!?])\s+", quote.strip())
+    beats = [p.strip() for p in parts if p.strip()]
+
+    if len(beats) == 1:
+        # No sentence breaks — split on a strong internal boundary instead.
+        single = beats[0]
+        pieces = re.split(r",\s+(?=(?:but|and then|so|because|like if)\b)", single, maxsplit=1)
+        beats = [p.strip() for p in pieces if p.strip()]
+    if len(beats) == 1 and not re.search(r"[.!?]", beats[0]):
+        # Still one block, and the transcriber punctuated none of it. The
+        # sentence boundaries are in the capitalisation instead.
+        spoken = split_unpunctuated(beats[0], max_beats=max_beats)
+        if len(spoken) > 1:
+            beats = spoken
+
+    if len(beats) > max_beats:
+        head = beats[: max_beats - 1]
+        head.append(" ".join(beats[max_beats - 1:]))
+        beats = head
+    return beats
+
+
+# ------------------------------------------------------------------- credit
+
+
+def credit_for(source_name: str, is_own_stream: bool = False) -> str | None:
+    """The credit belongs to whoever did the interview.
+
+    A clip channel re-cut a broadcast the speaker was already making himself, so
+    there is nobody to credit. A streamer's own VOD is the same case.
+    Returns None for no credit block, or a placeholder for an unmapped outlet so
+    the credit is a thing to fill in, not forget.
+    """
+    if is_own_stream:
+        return None
+    data = load_credits()
+    name = (source_name or "").strip()
+    if not name:
+        return None
+    for channel in data["clip_channels"]:
+        if channel.lower() == name.lower():
+            return None
+    for outlet, handle in data["credits"].items():
+        if outlet.lower() == name.lower():
+            return handle
+    return f"[CREDIT NEEDED: {name}]"
+
+
+# --------------------------------------------------------------- the card
+
+
+@dataclass
+class Card:
+    text: str
+    speaker: str
+    flag: str
+    lead_in: str
+    quote: str
+    beats: list[str]
+    credit: str | None
+    corrections: list[str]
+    blocks: list[str]
+    verify: list[str]
+    closer: str = ""
+
+    @property
+    def postable(self) -> bool:
+        return not self.blocks
+
+    def __str__(self) -> str:
+        return self.text
+
+
+def compose_card(
+    speaker: str,
+    lead_in: str,
+    quote: str,
+    source_name: str = "",
+    is_own_stream: bool = False,
+    full_transcript: str = "",
+    speaker_confident: bool = True,
+    closer: str = "",
+    allow_closer: bool = False,
+    stream_credit: str = "",
+) -> Card:
+    """Assemble the card mechanically. The model never does this.
+
+    Layout:
+        🎙️ <player> <flag> on <specific thing>:
+
+        "<the hit>
+
+        <the next beat>
+
+        <the last beat>"
+
+        [@credit]
+
+    A card ends on the speaker's words. Closing lines in the account's voice are
+    off by default (`allow_closer=False`) — the editor asked for quotes only.
+    """
+    verify: list[str] = []
+    corrections: list[str] = []
+
+    # Speaker: never guessed. An unknown name is marked, not invented.
+    #
+    # The speaker often arrives as a Twitch LOGIN (johnqtcs, gofns, tck10)
+    # rather than a handle. Failing to resolve it produced cards bylined
+    # "🎙️ johnqtcs" carrying a VERIFY note that johnqtcs is not a real handle —
+    # true, useless, and hiding a person the roster knew with a verified flag.
+    person = find_person(speaker)
+    if person is None:
+        from image_roster import HANDLE_ALIASES
+
+        alias = HANDLE_ALIASES.get(speaker.lower())
+        if alias:
+            person = find_person(alias)
+    if person is None:
+        display = speaker if speaker_confident else "UNKNOWN"
+        flag = ""
+        verify.append(f"'{speaker}' is not in roster.json — confirm the handle and nationality")
+    else:
+        display = display_handle(person.handle)
+        flag = person.flag_for_card()
+        if not flag:
+            verify.append(f"{display} has no confirmed flag — card ships without one")
+
+    if not speaker_confident:
+        display = "UNKNOWN"
+        flag = ""
+        verify.append("speaker not established — do not post until confirmed")
+
+    # Quote: repair vocabulary and names, normalise notation, strip filler,
+    # fix casing. Never reword.
+    body, corrections = apply_lexicon(quote, full_transcript)
+    body, team_fixes = repair_team_names(body, full_transcript)
+    corrections.extend(team_fixes)
+    body, player_fixes = repair_player_names(body, full_transcript)
+    corrections.extend(player_fixes)
+    # Mangled agent, weapon, and role words. "doulas players" and "Asteroon B"
+    # read as transcription failures to anyone who plays the game.
+    body, vocab_fixes = repair_vocabulary(body)
+    corrections.extend(vocab_fixes)
+    body, homophone_fixes = repair_homophones(body)
+    corrections.extend(homophone_fixes)
+    # Words the transcriber demonstrably lost, each corroborated elsewhere in
+    # the same transcript: "outload" -> Outlaw, "the all" -> the ult,
+    # "Brock" -> brawk, "Casey" -> KC. Four cards in one deck carried these.
+    from substance import repair_quote_words
+
+    body, quote_fixes = repair_quote_words(body, full_transcript)
+    corrections.extend(quote_fixes)
+    body, score_fixes = normalize_scorelines(body)
+    corrections.extend(score_fixes)
+    body = strip_filler(body)
+    body = apply_casing(body, full_transcript)
+    # Stray marks the transcriber leaves behind. "we beat them,?" is a comma
+    # the speaker never paused on colliding with an inferred question mark:
+    # the words are right, the punctuation is an artifact, and a card must not
+    # ship visible transcription debris.
+    body = re.sub(r",\s*([?!.])", r"\1", body)
+    body = re.sub(r"([?!.])\s*,", r"\1", body)
+    # A decimal split by the transcriber: "6 .5 calories" is one number said
+    # once. Only joins digit-dot-digit, so a sentence boundary is untouched.
+    body = re.sub(r"(\d)\s+\.\s*(\d)", r"\1.\2", body)
+    # A hyphenated term split the same way: "A -Pack", "T -One". The space
+    # belongs to neither side of the hyphen.
+    body = re.sub(r"(\w)\s+-\s*(\w)", r"\1-\2", body)
+    body = re.sub(r"\s+([,.?!;:])", r"\1", body)
+    body = body.rstrip(" ,;:")
+
+    lead = normalize_lead_in(lead_in)
+    # The template already supplies both the speaker and "on". Models still
+    # occasionally return "Ardiis on ...", which rendered as
+    # "ardiis on Ardiis on ..." in the live deck. Strip only that exact leading
+    # identity pattern; names elsewhere in the subject remain untouched.
+    speaker_labels = {speaker, display}
+    if person is not None:
+        speaker_labels.add(person.handle)
+    for label in sorted((item for item in speaker_labels if item), key=len,
+                        reverse=True):
+        lead = re.sub(rf"^{re.escape(label)}\s+on\s+", "", lead,
+                      count=1, flags=re.I)
+
+    lead_ok, lead_reason = validate_lead_in(lead)
+    if not lead_ok:
+        verify.append(f"lead-in rejected: {lead_reason}")
+    # Repair mangled team names in the lead-in too, then flag each team.
+    lead, lead_fixes = repair_team_names(lead)
+    corrections.extend(lead_fixes)
+    lead, lead_player_fixes = repair_player_names(lead, full_transcript)
+    corrections.extend(lead_player_fixes)
+
+    # NO FLAGS IN THE LEAD-IN.
+    #
+    # Both of the editor's published cards keep it plain prose:
+    #
+    #     🎙️ FNS 🇨🇦 on who wins Champions 🏆:
+    #     🎙️ Shanks 🇨🇦 on pro players retiring from ranked:
+    #
+    # The flag belongs to the BYLINE (whose words these are) and to names
+    # inside the QUOTE (who is being talked about). The lead-in is the desk's
+    # own sentence, and flagging it produced "on whether players hesitate to
+    # join Sentinels 🇺🇸" — 23 of 34 clip cards — against a house style that
+    # has never done that in 320 cards.
+    #
+    # It also removes a whole bug class. "who" is a real roster handle, so
+    # annotate_players_with_flags turned "on who's responsible for MIBR's
+    # season" into "on who 🇺🇸's responsible" — the Life/Feels/HomE collision
+    # again, on a path the determiner rule never covered. Names in the
+    # lead-in are still REPAIRED (Zbroza -> Subroza) and still cased
+    # correctly; they are simply not decorated.
+    lead_teams: set[str] = set()
+    lead_players: set[str] = set()
+
+    # Flag teams named inside the quote, as the approved cards do:
+    #   "Does anyone actually think VARREL 🇯🇵 is a bad team?"
+    # Teams already flagged in the lead-in are skipped so the same flag does
+    # not appear twice on one card.
+    body, body_flag_notes, _ = annotate_quote_teams(body, already_flagged=lead_teams)
+    verify.extend(body_flag_notes)
+
+    blocks = scan_hard_blocks(body)
+    if crosses_speaker_turn(quote):
+        blocks.append("crosses_speaker_turn")
+
+    # Four paragraphs suit a card of ordinary length — the 2 October deck ran a
+    # median of 161 characters. A longer quote folded into four leaves the last
+    # paragraph holding three or four sentences, which reads as a wall. The
+    # budget now grows with the quote so a stitched or full-context card breaks
+    # where the speaker breathed.
+    beats = split_into_beats(body, max_beats=beat_budget(body))
+    quoted = "\n\n".join(beats)
+
+    header = f"🎙️ {display} {flag} on {lead}:".replace("  ", " ")
+    card_text = f"{header}\n\n\"{quoted}\""
+
+    # Closing line in the account's own voice. OFF by default — the editor
+    # asked for quotes only, so a card ends on the speaker's words. The
+    # machinery is kept behind a flag rather than deleted.
+    closing = ""
+    if allow_closer:
+        closing = normalize_closer(closer)
+        if closing:
+            ok, why = validate_closer(closing)
+            if ok:
+                card_text += f"\n\n{closing}"
+            else:
+                verify.append(f"closer rejected: {why}")
+                closing = ""
+
+    credit = credit_for(source_name, is_own_stream=is_own_stream)
+    if credit:
+        card_text += f"\n\n[{credit}]" if not credit.startswith("[") else f"\n\n{credit}"
+
+    # The stream credit — "[FNS Stream, Aug 29]" — is the reader's route back
+    # to the source. It carries the date the words were said, in Pacific, not
+    # the date this card was built. Composed upstream in source_credit.py so
+    # this function stays free of network calls.
+    if stream_credit:
+        card_text += f"\n\n{stream_credit}"
+
+    # Any claim a reader could look up goes to Verify, always. The word list this
+    # used to be — first|most|only|record — flagged thirteen cards on George's deck
+    # of 28 September 2026 and only three of them claimed anything: "I was happy in
+    # the first half", "On most maps, they play double duelist" and "that's the only
+    # copium I got" are ordinary speech. substance carries the one rule, so a card
+    # cannot come out of the two paths with two differently worded notes about the
+    # same sentence.
+    claim, why = makes_a_checkable_record_claim(body)
+    if claim and not any("claims a record" in note for note in verify):
+        verify.append(why)
+
+    # Mangled names are flagged for a human, never silently repaired.
+    verify.extend(detect_name_manglings(body))
+    repeat_note = repeated_sentence_note(body)
+    if repeat_note:
+        verify.append(repeat_note)
+    for name in unknown_capitalised_names(body):
+        verify.append(f"'{name}' is not in roster.json — confirm it is a real name")
+
+    dangling = dangling_subject_note(body, lead_in if isinstance(lead_in, str) else "")
+    if dangling:
+        verify.append(dangling)
+
+    # Corrections are collected from the quote and the lead-in separately, so
+    # the same repair can be logged twice. Dedupe while preserving order.
+    seen_fix: set[str] = set()
+    corrections = [
+        fix for fix in corrections
+        if not (fix in seen_fix or seen_fix.add(fix))
+    ]
+
+    return Card(
+        text=card_text,
+        speaker=display,
+        flag=flag,
+        lead_in=lead,
+        quote=body,
+        beats=beats,
+        credit=credit,
+        corrections=corrections,
+        blocks=blocks,
+        verify=verify,
+        closer=closing,
+    )

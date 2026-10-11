@@ -1,0 +1,141 @@
+{
+  "id": "c73537b5-8db4-5da0-b75c-df631659a094",
+  "name": "VQD | 11 Operator Coverage",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "vqd/operator/coverage",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "cc40156c-4495-5d20-92fc-3e7258db1342",
+      "name": "Authenticated operator request",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "43c34022-7b2c-5cff-ba70-4aff3a4c04f6",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "1f096f4e-d08d-5c16-b79a-24330b340aa6",
+          "name": "VQD Operator Header"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const body = $json.body || {};\nconst requestId = String(body.requestId || '');\nif (!/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(requestId)) throw new Error('requestId must be a UUID');\nreturn [{json:{operation:'coverage',args:{},idempotencyKey:'operator:'+requestId.toLowerCase()}}];"
+      },
+      "id": "7d390625-9cac-51bd-ae08-ec24187ed352",
+      "name": "Validate operator request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        280,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.VQD_BRIDGE_URL + '/v1/jobs' }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 30000
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ JSON.stringify($json) }}"
+      },
+      "id": "277cefbe-a165-5f85-a9c6-029b6cf7537f",
+      "name": "Submit quote-core job",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        560,
+        0
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "08b93fde-72a4-5fab-8a06-539aed887e40",
+          "name": "VQD Bridge Internal"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {
+          "responseCode": 202
+        }
+      },
+      "id": "f55ed758-c1c5-5ac7-844a-d029ae744ff4",
+      "name": "Return response",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        840,
+        0
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Authenticated operator request": {
+      "main": [
+        [
+          {
+            "node": "Validate operator request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate operator request": {
+      "main": [
+        [
+          {
+            "node": "Submit quote-core job",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Submit quote-core job": {
+      "main": [
+        [
+          {
+            "node": "Return response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/London",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "none",
+    "saveExecutionProgress": true,
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner",
+    "errorWorkflow": "04da0a50-7836-534e-bf7e-f7a8b08974e7"
+  },
+  "versionId": "f0d95b76-0b40-5038-937a-96c8be0a9874",
+  "tags": []
+}

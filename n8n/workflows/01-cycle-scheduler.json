@@ -1,0 +1,153 @@
+{
+  "id": "b69d86bd-ded1-547e-93d1-3f95655c452b",
+  "name": "VQD | 01 Five Minute Quote Cycle",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 5
+            }
+          ]
+        }
+      },
+      "id": "2c4ec74d-d744-5500-8788-1d0358832512",
+      "name": "Every five minutes",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        -100
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "a722005d-35e1-53f5-883a-85e48a9af408",
+      "name": "Manual test trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const bucket = Math.floor(Date.now() / 300000);\nreturn [{json:{operation:'cycle',args:{settleMinutes:20},idempotencyKey:`cycle:${bucket}`}}];"
+      },
+      "id": "f26f86e5-6927-579a-8f37-273ba724d6a8",
+      "name": "Compose immutable job request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        280,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.VQD_BRIDGE_URL + '/v1/jobs' }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 30000
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ JSON.stringify($json) }}"
+      },
+      "id": "6a40b2b1-d008-5b1d-8238-fbd63f4a7149",
+      "name": "Submit quote-core job",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        560,
+        0
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "08b93fde-72a4-5fab-8a06-539aed887e40",
+          "name": "VQD Bridge Internal"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {},
+      "id": "7ec829db-6260-5aa2-b471-2e610fe5a840",
+      "name": "Submission recorded",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        840,
+        0
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Every five minutes": {
+      "main": [
+        [
+          {
+            "node": "Compose immutable job request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Manual test trigger": {
+      "main": [
+        [
+          {
+            "node": "Compose immutable job request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compose immutable job request": {
+      "main": [
+        [
+          {
+            "node": "Submit quote-core job",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Submit quote-core job": {
+      "main": [
+        [
+          {
+            "node": "Submission recorded",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/London",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "none",
+    "saveExecutionProgress": true,
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner",
+    "errorWorkflow": "04da0a50-7836-534e-bf7e-f7a8b08974e7"
+  },
+  "versionId": "69b37aa6-944e-5f08-9328-775f0718608f",
+  "tags": []
+}

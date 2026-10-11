@@ -1,0 +1,81 @@
+{
+  "_meta": {
+    "purpose": "Running storylines. Every new source is checked against these. The pipeline outputs the specific prior quote a new one pairs with, not a general theme.",
+    "how_to_use": "Add a thread when three independent sources land on the same point (rules.md). Keep `quotes` small and specific — these are pairing candidates, not an archive. Retire a thread by setting status to `closed`; closed threads are still read for cross-reference but are never proposed as new pairings.",
+    "status_values": ["open", "watching", "closed"],
+    "seeded": true,
+    "note": "These three are worked examples showing the shape. Replace them with your real storylines — the quotes are illustrative placeholders, not real statements, and are marked as such."
+  },
+
+  "threads": [
+    {
+      "id": "example-igl-churn",
+      "title": "EXAMPLE — Teams cycling IGLs mid-season",
+      "status": "open",
+      "opened": "2026-01-15",
+      "summary": "Multiple teams have moved the IGL role off a star player and onto a support. Watch for coaches explaining the swap and for the displaced player's own framing.",
+      "watch_for": [
+        "a coach naming the swap as his own call",
+        "the displaced player contradicting the coach's public reason",
+        "any specific claim about how long the change was planned"
+      ],
+      "quotes": [
+        {
+          "id": "example-igl-churn-1",
+          "speaker": "PLACEHOLDER",
+          "team": "PLACEHOLDER",
+          "date": "2026-01-15",
+          "quote": "PLACEHOLDER — replace with a real prior quote. This entry exists to show the shape the pipeline reads.",
+          "source": "https://example.invalid/placeholder",
+          "is_placeholder": true
+        }
+      ]
+    },
+    {
+      "id": "example-meta-confidence",
+      "title": "EXAMPLE — Who claims to understand the meta best",
+      "status": "open",
+      "opened": "2026-02-02",
+      "summary": "Falsifiable meta-superiority claims. rules.md ranks these second because they can be proven wrong within a week.",
+      "watch_for": [
+        "a named comparison against a specific rival",
+        "the same person walking the claim back after a loss",
+        "a rival responding directly"
+      ],
+      "quotes": [
+        {
+          "id": "example-meta-confidence-1",
+          "speaker": "PLACEHOLDER",
+          "team": "PLACEHOLDER",
+          "date": "2026-02-02",
+          "quote": "PLACEHOLDER — replace with a real prior quote.",
+          "source": "https://example.invalid/placeholder",
+          "is_placeholder": true
+        }
+      ]
+    },
+    {
+      "id": "example-schedule-load",
+      "title": "EXAMPLE — Player workload and the international calendar",
+      "status": "watching",
+      "opened": "2026-03-10",
+      "summary": "Complaints about travel and match density. Handle carefully: this thread runs adjacent to the mental-health hard block in rules.md. Workload-as-logistics is postable; workload-as-distress is not.",
+      "watch_for": [
+        "a specific number of days on the road or matches in a window",
+        "a coach conceding the schedule cost them a result"
+      ],
+      "hard_block_adjacent": true,
+      "quotes": [
+        {
+          "id": "example-schedule-load-1",
+          "speaker": "PLACEHOLDER",
+          "team": "PLACEHOLDER",
+          "date": "2026-03-10",
+          "quote": "PLACEHOLDER — replace with a real prior quote.",
+          "source": "https://example.invalid/placeholder",
+          "is_placeholder": true
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,119 @@
+{
+  "id": "1b3f8335-b15c-55c2-90e3-7bb376d214bf",
+  "name": "VQD | 03 Public Health",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 5
+            }
+          ]
+        }
+      },
+      "id": "1a3cba6b-165a-5d88-ba73-d5fcd3900196",
+      "name": "Every five minutes",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        -100
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "0cc31581-0c94-569f-9177-dca6f6093e92",
+      "name": "Manual test trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $env.VQD_PUBLIC_URL + '/status.json' }}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "aec511d1-2fd2-553e-b83a-3e9695b271cf",
+      "name": "Read Public quote status",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        280,
+        0
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "jsCode": "if ($json.ok !== true) {\n  const missing=Array.isArray($json.missingConfig)?$json.missingConfig.map(String).slice(0,20):[];\n  throw new Error(`quote-public unhealthy; missing=${missing.join(',')}; storageOk=${String($json.storageOk)}; volumeStatus=${String($json.volumeStatus||'unknown')}`.slice(0,500));\n}\nreturn [{json:{checkedAt:new Date().toISOString(),ok:true,heartbeat:$json.heartbeat||null,lastPoll:$json.lastPoll||null,queue:Number($json.queue||0),liveCount:Array.isArray($json.live)?$json.live.length:0,storageOk:$json.storageOk===true,volumeCountsValid:$json.volumeCountsValid===true,volumeStatus:String($json.volumeStatus||'unknown'),suitableCards:Number($json.suitableCards||0),heldCards:Number($json.heldCards||0),latestDeck:$json.latestDeck||null}}];"
+      },
+      "id": "112d9454-9f7f-55f5-b347-a8ba6ce7a831",
+      "name": "Validate public health",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        560,
+        0
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Every five minutes": {
+      "main": [
+        [
+          {
+            "node": "Read Public quote status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Manual test trigger": {
+      "main": [
+        [
+          {
+            "node": "Read Public quote status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Public quote status": {
+      "main": [
+        [
+          {
+            "node": "Validate public health",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/London",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "saveExecutionProgress": true,
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner",
+    "errorWorkflow": "04da0a50-7836-534e-bf7e-f7a8b08974e7"
+  },
+  "versionId": "6bebeefd-b9ca-59a8-b563-99eefc1e9245",
+  "tags": []
+}

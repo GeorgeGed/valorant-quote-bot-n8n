@@ -1,0 +1,127 @@
+{
+  "id": "ba72e364-6a13-59c1-b8a3-408f7bd3e1f1",
+  "name": "VQD | 02 Job Monitor",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 1
+            }
+          ]
+        }
+      },
+      "id": "9ac5d4ae-3ac4-5254-8b2f-852bad91abd0",
+      "name": "Every minute",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        -100
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "24db205d-e145-5699-867e-92266af7250a",
+      "name": "Manual test trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $env.VQD_BRIDGE_URL + '/v1/jobs?limit=20' }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "3a7f02e4-a697-56e7-ad44-35f23e260903",
+      "name": "Read private job ledger",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        280,
+        0
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "08b93fde-72a4-5fab-8a06-539aed887e40",
+          "name": "VQD Bridge Internal"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "jsCode": "const jobs = Array.isArray($json.jobs) ? $json.jobs : [];\nconst count = s => jobs.filter(j => j.status === s).length;\nreturn [{json:{checkedAt:new Date().toISOString(),queued:count('queued'),running:count('running'),succeeded:count('succeeded'),failed:count('failed'),interrupted:count('interrupted'),latest:jobs.slice(0,5).map(j=>({id:j.id,operation:j.operation,status:j.status,createdAt:j.createdAt,finishedAt:j.finishedAt,exitCode:j.exitCode}))}}];"
+      },
+      "id": "f034c993-ca39-5e71-b258-1649a96c0e32",
+      "name": "Summarize jobs without payloads",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        560,
+        0
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Every minute": {
+      "main": [
+        [
+          {
+            "node": "Read private job ledger",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Manual test trigger": {
+      "main": [
+        [
+          {
+            "node": "Read private job ledger",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read private job ledger": {
+      "main": [
+        [
+          {
+            "node": "Summarize jobs without payloads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/London",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "saveExecutionProgress": true,
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner",
+    "errorWorkflow": "04da0a50-7836-534e-bf7e-f7a8b08974e7"
+  },
+  "versionId": "ce4921f2-3f9b-5934-a0a7-3cec24672342",
+  "tags": []
+}

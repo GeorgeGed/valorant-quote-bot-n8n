@@ -1,0 +1,47 @@
+{
+  "streamers": [
+    { "twitchLogin": "gofns", "xHandle": "@FNS", "priority": "high" },
+    { "twitchLogin": "tenz", "xHandle": "@TenZ", "priority": "high" },
+    { "twitchLogin": "tarik", "xHandle": "@tarik", "priority": "high" }
+  ],
+
+  "tweetTemplate": "REPLACE ME. Describe the exact shape of a post, e.g.:\n\n🎙️ {NAME} {FLAG} on {topic}:\n\n\"{quote}\"",
+
+  "examples": [
+    "REPLACE ME with a real post you have published.",
+    "REPLACE ME with a second real post.",
+    "REPLACE ME with a third real post."
+  ],
+
+  "attributionRules": "Always name the streamer. Never attribute a caster's or co-streamer's line to the channel owner.",
+
+  "priorityTopics": [
+    "predictions about upcoming matches",
+    "strong opinions on teams and players",
+    "roster and meta takes",
+    "reactions tied to an active market"
+  ],
+
+  "avoidTopics": [
+    "personal drama",
+    "health or family matters",
+    "anything about a minor",
+    "unverified transfer rumours"
+  ],
+
+  "bannedTerms": [],
+  "requiredTerms": [],
+
+  "emojiRules": "REPLACE ME. e.g. one 🎙️ in the byline, nothing else.",
+  "hashtagRules": "REPLACE ME. e.g. no hashtags.",
+
+  "profanityAllowed": false,
+  "shorteningAllowed": false,
+
+  "candidatesPerVod": 12,
+
+  "scheduleTime": "23:00",
+  "scheduleTimezone": "Europe/London",
+  "deliveryDestination": "dashboard",
+  "scheduleEnabled": false
+}

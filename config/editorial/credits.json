@@ -1,0 +1,36 @@
+{
+ "_meta": {
+  "purpose": "Outlet or channel name -> the social handle that gets credited on the card.",
+  "how_it_works": "The transcript header records the YouTube channel or article outlet. If it matches a key here (case-insensitive), the card ends with a credit block. If it does not match, the card ends with a placeholder naming the outlet so you can fill it in — the credit is never silently dropped.",
+  "why": "rules.md: another outlet's story gets a named credit in the first tweet, not the last.",
+  "clip_channels": "Channels that re-cut somebody else's public stream rather than conducting an interview. They get no credit block — the words came from the streamer's own broadcast, so there is no outlet whose story it is. Listed by the same outlet name the transcript header records.",
+  "bylines": "Credit the publication, not the journalist. A byline maps to the outlet it was written for — readers know the masthead, not the reporter."
+ },
+ "clip_channels": [
+  "AloneVal",
+  "ValoCook",
+  "News Valorant"
+ ],
+ "credits": {
+  "Andre Hopkins": "@EntreeInterview",
+  "Entreview": "@EntreeInterview",
+  "VALO2ASIA": "@VALO2ASIA",
+  "vlr.gg": "@valorantgg",
+  "Dot Esports": "@DotEsports",
+  "Sheep Esports": "@SheepEsports",
+  "The Spike": "@TheSpike_gg",
+  "thespike.gg": "@TheSpike_gg",
+  "THESPIKE.GG": "@TheSpike_gg",
+  "Riot Games": "@ValorantEsports",
+  "VALORANT Champions Tour": "@ValorantEsports",
+  "alo | Esports Content Creator": "@alotalksesports",
+  "Kaustavmani Choudhury": "@TheSpike_gg",
+  "Zahk": "@Hotspawn",
+  "Pedro Romero": "@PayTheRow",
+  "VLR": "@valorantgg",
+  "nAts": "@nAts__ss",
+  "Paper Rex": "@pprxteam",
+  "Sentinels": "@Sentinels",
+  "AloneVal": "@AloneVal"
+ }
+}

@@ -1,0 +1,1645 @@
+{
+  "_meta": {
+    "purpose": "Cards already posted to @PolymarketVAL. Never show these again.",
+    "why": "Authenticated timeline audit covers every standard microphone post in the audited month; manual exceptions preserve published non-microphone posts that the audit query did not capture.",
+    "matching": "Exact normalized wording, corpus-unique eight-word overlap, or a same-speaker short boundary re-cut.",
+    "authenticated_corpus_sha256": "eb7a8cec6248bd942f2bbba65ef119d5dccc3c058c2aaef2efc61ac3d225a930",
+    "audit_rows_sha256": "7a2e7d6326afc302e480cb67ac74ffa0303aa2b8a03e77fb5633e6e6053ee810",
+    "updated": "2026-09-10",
+    "audit_window": "2026-08-10/2026-09-10",
+    "audit_count": 203,
+    "manual_exception_count": 1
+  },
+  "posted": [
+    {
+      "speaker": "100T assistant coach d00mbr0s",
+      "date": "2026-08-10",
+      "quote": "Hot take, I think the Bandit is a fine weapon. \n\nThey should really focus on the Odin. \n\nEven as a spectator watching VALORANT games, the Odin gameplay is just really boring. \n\nIt's not beautiful VALORANT. Look at the Odin first, then go to the Bandit.",
+      "status_id": "2086617525446746124",
+      "url": "https://x.com/PolymarketVAL/status/2086617525446746124",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "FNS",
+      "date": "2026-08-10",
+      "quote": "LEV have way more protocols than anyone. \n\nThey're just hive mind to a point I haven't seen ever. \n\nThey're crazy hive mind. They always know what their teammates are doing.\n\nNRG and LEV are going to go at it for so long, if they keep their course and their lineups. That rivalry in Americas is going to be huge.",
+      "status_id": "2086663578980114677",
+      "url": "https://x.com/PolymarketVAL/status/2086663578980114677",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "FNS",
+      "date": "2026-08-10",
+      "quote": "It's dire over there. What did this guy do to deserve this?",
+      "status_id": "2086739831812767765",
+      "url": "https://x.com/PolymarketVAL/status/2086739831812767765",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "FNS",
+      "date": "2026-08-10",
+      "quote": "He's been a prisoner for a long time. \n\nAt this point he owns the jail. He knows he's not getting out. He's the warden.",
+      "status_id": "2086770785826550211",
+      "url": "https://x.com/PolymarketVAL/status/2086770785826550211",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "G2 leaf",
+      "date": "2026-08-10",
+      "quote": "It was an easy decision. G2 have been there for me even when I was sick last year. \n\nThe coaching staff is great. There's no real other org I could see competing with it. \n\nYou like to have that security. It's really nice because I know no matter what happens next year, I'm going to be at home in a sense.",
+      "status_id": "2086845528713654363",
+      "url": "https://x.com/PolymarketVAL/status/2086845528713654363",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "FNS",
+      "date": "2026-08-11",
+      "quote": "Some pro players don't give a shit about ranked and that's fine. \n\nThey're just gaming as a duo, only talking to each other, playing to play. But I'm not playing a game unless I'm trying to win. It's a difference in mentality.",
+      "status_id": "2086967330890977429",
+      "url": "https://x.com/PolymarketVAL/status/2086967330890977429",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "G2 babybay",
+      "date": "2026-08-11",
+      "quote": "It was tough... \n\nI was telling them that I was really stressed out. It was really hard. I didn't get signed to the team as a duelist player.\n\nMaybe we did a little bit too much overcorrecting after London. We hit the panic button a little too hard.",
+      "status_id": "2087006337519812773",
+      "url": "https://x.com/PolymarketVAL/status/2087006337519812773",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "Skuba",
+      "date": "2026-08-11",
+      "quote": "Our roles didn't make sense for the things that everyone's good at in the team.\n\nWe've had a very slow start where the energy in the server and the comms are very low.\n\nIt's like we're warming up into the game instead of just being there from the start.",
+      "status_id": "2087055410834612731",
+      "url": "https://x.com/PolymarketVAL/status/2087055410834612731",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "FNS",
+      "date": "2026-08-11",
+      "quote": "I think NRG mid-rounds are absolutely filthy...\n\nI think mid-round is where you see if an IGL is good or not.\n\nNRG when they get into these weird scrappy 3v3s have some of the greatest overall chem and mid-rounding out of like any team basically, almost anyone.",
+      "status_id": "2087072020613808261",
+      "url": "https://x.com/PolymarketVAL/status/2087072020613808261",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "FNS",
+      "date": "2026-08-11",
+      "quote": "If I'm not going to see Fnatic, which is likely not going to happen now, 99% chance that Fnatic doesn't qualify anymore...\n\nIdeal world, we get 100 Thieves and MIBR and no G2.\n\n[On G2] I've just seen them a lot. I want to see someone else.",
+      "status_id": "2087133425107148948",
+      "url": "https://x.com/PolymarketVAL/status/2087133425107148948",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "keznit",
+      "date": "2026-08-11",
+      "quote": "I think our practices were bad...\n\nThat's why we started 0-3, and we were the worst team in Americas in my opinion, even though the statistics showed it. \n\nBut in my opinion I also felt it that way because we were doing everything very ugly.",
+      "status_id": "2087164378890350639",
+      "url": "https://x.com/PolymarketVAL/status/2087164378890350639",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "brawk",
+      "date": "2026-08-12",
+      "quote": "The biggest thing right now is our map pool isn't the greatest.\n\nI think we can beat any team on selected maps...\n\nBut I think as long as we keep advancing our map pool and getting a better understanding how we want to play, I think we're good.",
+      "status_id": "2087342301341257930",
+      "url": "https://x.com/PolymarketVAL/status/2087342301341257930",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "Timotino",
+      "date": "2026-08-12",
+      "quote": "You think there's a lot of rules when you're switching from tier two to tier one... \n\nYou have to do this, you have to play this certain way, but at the end of the day it doesn't matter.\n\nYou can play legit however you want and as long as you're confident, it's going to work.",
+      "status_id": "2087408235829477583",
+      "url": "https://x.com/PolymarketVAL/status/2087408235829477583",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "benjyfishy",
+      "date": "2026-08-12",
+      "quote": "I would love to continue with the guys [Heretics]. \n\nVCT is changing next year and I have no idea what's going to happen. I consider this my second family.",
+      "status_id": "2087463097170829512",
+      "url": "https://x.com/PolymarketVAL/status/2087463097170829512",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "Onur",
+      "date": "2026-08-12",
+      "quote": "I think that we are playing against other VCT teams that are like copying a lot of from us.\n\nSometimes it's like playing against a mirror. \n\nThey are not only copying compositions. They are also copying the strat book, the playbook itself.",
+      "status_id": "2087514436151996743",
+      "url": "https://x.com/PolymarketVAL/status/2087514436151996743",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "Darker",
+      "date": "2026-08-12",
+      "quote": "To get to go to Brazil would be huge because in my opinion, the US fans are kind of dry.\n\nThe Brazil fans got that hype.",
+      "status_id": "2087544886589259972",
+      "url": "https://x.com/PolymarketVAL/status/2087544886589259972",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "brawk",
+      "date": "2026-08-12",
+      "quote": "I do not like it.\n\nI do not like TikTok unless it's VALORANT related.",
+      "status_id": "2087560382382473534",
+      "url": "https://x.com/PolymarketVAL/status/2087560382382473534",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "M80 coach Kaplan",
+      "date": "2026-08-12",
+      "quote": "I don't envy the Sentinels guys...\n\nIf anyone knows about Sentinels pressure first hand, it's me. \n\nThese poor guys. They have their own internal pressure, they have the narrative, they have a very passionate and large fan base. That's some more pressure.",
+      "status_id": "2087670113856016887",
+      "url": "https://x.com/PolymarketVAL/status/2087670113856016887",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "bao",
+      "date": "2026-08-13",
+      "quote": "That would be euphoric.\n\nI can't lie... I'm ready to take that little kid down, bro.",
+      "status_id": "2087732371441307730",
+      "url": "https://x.com/PolymarketVAL/status/2087732371441307730",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "FNS",
+      "date": "2026-08-13",
+      "quote": "If Envy lose to M80, you think anyone on Envy is keeping their job minus maybe one or two players? \n\nAt least three people are getting cut.",
+      "status_id": "2087778676611973406",
+      "url": "https://x.com/PolymarketVAL/status/2087778676611973406",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "FNS",
+      "date": "2026-08-13",
+      "quote": "Every team has lives...\n\nYou have three lives, you die, you have two lives, one life, and then you have to restart.\n\nThe top top teams have like eight lives left. AKA, if you lose eight games in a row, there's going to be a change that's made.\n\nTeams like Sentinels, EG...the bottom six teams, you have one life left.",
+      "status_id": "2087884876724715743",
+      "url": "https://x.com/PolymarketVAL/status/2087884876724715743",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "Tuyz",
+      "date": "2026-08-13",
+      "quote": "I never won against OXY, so it's going to be my revenge.\n\nHe won against me once in the past, and I really want this revenge.",
+      "status_id": "2087915327183339771",
+      "url": "https://x.com/PolymarketVAL/status/2087915327183339771",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "Fnatic Boaster",
+      "date": "2026-08-13",
+      "quote": "We're doing it for OhnePixel... \n\nWho's believing in the lower bracket run? I am. What are we doing it for? OhnePixel. \n\nHe's believing in us; we have to do it",
+      "status_id": "2087966413621440953",
+      "url": "https://x.com/PolymarketVAL/status/2087966413621440953",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "100T bang",
+      "date": "2026-08-13",
+      "quote": "I knew back then that all three of us could do a lot, we could win. \n\nI don't feel like we accomplished everything we wanted to accomplish together. \n\n2024 ended on not the best note, we didn't make Champions.",
+      "status_id": "2088019765365276779",
+      "url": "https://x.com/PolymarketVAL/status/2088019765365276779",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "FNS",
+      "date": "2026-08-13",
+      "quote": "I don't know if there's anyone other than M80 that actually stands a chance",
+      "status_id": "2088034864725410246",
+      "url": "https://x.com/PolymarketVAL/status/2088034864725410246",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "FNS",
+      "date": "2026-08-14",
+      "quote": "Gen.G went 5- 0; what is happening?\n\nI still have doubts about Gen.G, but I really hope they make it to Shanghai [Champions]",
+      "status_id": "2088165726930497666",
+      "url": "https://x.com/PolymarketVAL/status/2088165726930497666",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "Fnatic Boaster",
+      "date": "2026-08-14",
+      "quote": "We're going to make this comeback; that's what I believe... \n\nI know we're better than any team in EMEA when we show up on the day",
+      "status_id": "2088259595810885795",
+      "url": "https://x.com/PolymarketVAL/status/2088259595810885795",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "Fnatic crashies",
+      "date": "2026-08-14",
+      "quote": "Every game we play we know we can go home and it could be our last. \n\nBut that pressure is kind of what makes us thrive. \n\nUs four played in the Champions final, we played in the Toronto final. \n\nWe've had probably the maximum pressure we could ever have playing together. This is just another roadblock.",
+      "status_id": "2088261357301080529",
+      "url": "https://x.com/PolymarketVAL/status/2088261357301080529",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "FNS",
+      "date": "2026-08-14",
+      "quote": "You just need to find a good duo, man. You just have to find a good duo or a good trio.\n\nThe people that you vibe with, people that calm, people that are trying to win, people that have the same mentality you do when you're playing.",
+      "status_id": "2088332073153290489",
+      "url": "https://x.com/PolymarketVAL/status/2088332073153290489",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "OhnePixel",
+      "date": "2026-08-14",
+      "quote": "When I said yes to China [co-streaming Champions 🏆], I didn't even know that he wasn't in...\n\nI thought it would be a given.",
+      "status_id": "2088379651546665036",
+      "url": "https://x.com/PolymarketVAL/status/2088379651546665036",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "100T Zikz",
+      "date": "2026-08-14",
+      "quote": "At some point, I think he should work on his own micro, individually... \n\nIf he was much more critical in his own micro in the same way that he's critical of his macro and duties as an IGL, I think he'd improve a lot \n\nThe more he doesn't dive into that topic, the more it'll cap him over time",
+      "status_id": "2088410842278834292",
+      "url": "https://x.com/PolymarketVAL/status/2088410842278834292",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "ENVY Demon1",
+      "date": "2026-08-15",
+      "quote": "Honestly, there just weren't that many options in free agency, so we went with the obvious answer.",
+      "status_id": "2088441292799762811",
+      "url": "https://x.com/PolymarketVAL/status/2088441292799762811",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "FNS",
+      "date": "2026-08-15",
+      "quote": "Sentinels lose to this ENVY...an ENVY with a good keznit, a solid keznit...\n\nSentinels are still 70-30 favorites. Maybe even 75-25 favorites, but they can lose. \n\nIt's definitely not 50-50",
+      "status_id": "2088474259844943932",
+      "url": "https://x.com/PolymarketVAL/status/2088474259844943932",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "nightz",
+      "date": "2026-08-15",
+      "quote": "I feel like there's more pressure on them. I feel like we're just chilling.\n\nI feel good going into that game of how we've just showed up and improved",
+      "status_id": "2088491121408098776",
+      "url": "https://x.com/PolymarketVAL/status/2088491121408098776",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "PCIFIC qpert",
+      "date": "2026-08-15",
+      "quote": "We had tryouts for ten days. We built the whole roster in ten days. \n\nNo core, no experience with each other. \n\nWe went with the coin flip of skill, which is very high on my team, but we didn't have time to check personalities, views on the game, the way people like to work, agreement on the vision. \n\nI think that's one of the reasons we failed so badly.",
+      "status_id": "2088547492635750508",
+      "url": "https://x.com/PolymarketVAL/status/2088547492635750508",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "FNS",
+      "date": "2026-08-15",
+      "quote": "They literally lost the entire BBL roster, which was their roster.\n\nThey have to come up with a new roster in time to play VCT.\n\nThat's so sad.",
+      "status_id": "2088580963223601255",
+      "url": "https://x.com/PolymarketVAL/status/2088580963223601255",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "Former G2 coach Anderzz",
+      "date": "2026-08-15",
+      "quote": "I think that his aim is so unbelievably disgusting that it overshadows the other positive aspects of his play \n\nListen to his comms and tell me that's not a phenomenal player",
+      "status_id": "2088755111841636813",
+      "url": "https://x.com/PolymarketVAL/status/2088755111841636813",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "TenZ",
+      "date": "2026-08-16",
+      "quote": "Playing ranked is pretty fucking boring... \n\nIt's already cooked; you can't really do anything about it.\n\nMy biggest issue was ult layering; it's too easy to just layer ults and win a round",
+      "status_id": "2088779773103251725",
+      "url": "https://x.com/PolymarketVAL/status/2088779773103251725",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "C0M",
+      "date": "2026-08-16",
+      "quote": "My time on FURIA is more than likely short-lived, to be honest, just because of them potentially moving to Brazil. \n\nMaybe not, I don't know, I'm not really involved in those conversations. I'm just here.",
+      "status_id": "2088815510163218919",
+      "url": "https://x.com/PolymarketVAL/status/2088815510163218919",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "FNS",
+      "date": "2026-08-16",
+      "quote": "EDG 🇨🇳 probably, the EDG grand final when they won.\n\nThat was probably the most fun I've had co-streaming a match.",
+      "status_id": "2088851243913576521",
+      "url": "https://x.com/PolymarketVAL/status/2088851243913576521",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "Envy Rossy",
+      "date": "2026-08-16",
+      "quote": "Expected win",
+      "status_id": "2089020107750080845",
+      "url": "https://x.com/PolymarketVAL/status/2089020107750080845",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "Sliggy",
+      "date": "2026-08-16",
+      "quote": "They crumbled when they went to London, they brought in FrosT, and they overcomplicated it so much... \n\nIf I look at how FS lost in London, it's because they didn't play fundamentally well together \n\nThen they come out with new comps...but that was never your issue",
+      "status_id": "2089071193424859283",
+      "url": "https://x.com/PolymarketVAL/status/2089071193424859283",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "C9 Zellsis",
+      "date": "2026-08-16",
+      "quote": "IF WE DON'T FIX OUR SHIT I'M REFUNDING MY SEN SOCIETY SUBSCRIPTION",
+      "status_id": "2089075219738861651",
+      "url": "https://x.com/PolymarketVAL/status/2089075219738861651",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "FNS",
+      "date": "2026-08-16",
+      "quote": "This is the hardest split that I've had to watch... \n\nJust hard in terms of how interesting it's been.\n\nIt's not been that interesting to be, to tell you the truth.",
+      "status_id": "2089105670683447322",
+      "url": "https://x.com/PolymarketVAL/status/2089105670683447322",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "TenZ",
+      "date": "2026-08-17",
+      "quote": "Clove is just really self-sufficient and you're able to play as a duelist and as a controller at the exact same time.\n\nBut in terms of actual utility... There's a reason why you never see Clove in pro play. Clove doesn't have any util.",
+      "status_id": "2089152730602283402",
+      "url": "https://x.com/PolymarketVAL/status/2089152730602283402",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "FNS",
+      "date": "2026-08-17",
+      "quote": "I think they're going to try and get a superstar duelist... \n\nI think they will keep Cortezia, Reduxx, and JohnQT... \n\n\"If [Zekken] is a free agent, then anything goes",
+      "status_id": "2089182678138425772",
+      "url": "https://x.com/PolymarketVAL/status/2089182678138425772",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "Jackk",
+      "date": "2026-08-17",
+      "quote": "At the start can't lie it was very hard for me in practice.\n\nI wasn't performing very well.\n\nWe're in the mud before we got our first win and I feel like our team's definitely revived and we realized how good we can actually be",
+      "status_id": "2089213632118653259",
+      "url": "https://x.com/PolymarketVAL/status/2089213632118653259",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "Zellsis",
+      "date": "2026-08-17",
+      "quote": "I think the biggest misconception is that OXY is in prison and just hard carrying.\n\nHe is hard carrying, don't get me wrong. \n\nHe's a really good player, but I think that discredits everyone else on the team.",
+      "status_id": "2089276296010379332",
+      "url": "https://x.com/PolymarketVAL/status/2089276296010379332",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "FNS",
+      "date": "2026-08-17",
+      "quote": "I do think he's going to take at least the first part of the year off...\n\nBut I have not talked to him... So, this is just purely speculation\n\nI have a hard time believing he'll fully retire from the game",
+      "status_id": "2089428296698368322",
+      "url": "https://x.com/PolymarketVAL/status/2089428296698368322",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "FNS",
+      "date": "2026-08-17",
+      "quote": "It's brain dead for me to think Envy is going to qualify for champs. \n\nThat's absurd. This is just absurd blind faith.\n\nOf course, there's a world where it happens, but it's so unrealistic. They have to get through so many top teams.\n\nI will believe in Envy if they can beat MIBR.",
+      "status_id": "2089475859845673227",
+      "url": "https://x.com/PolymarketVAL/status/2089475859845673227",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "nightz",
+      "date": "2026-08-17",
+      "quote": "Since these past two matches I've never seen Rossy stand up in our life in my life. \n\nSo since he's standing up I'm like bro, we're about to make this run.\n\nThere's just so much energy in this team and passion.",
+      "status_id": "2089493979188662686",
+      "url": "https://x.com/PolymarketVAL/status/2089493979188662686",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "FNS",
+      "date": "2026-08-18",
+      "quote": "FURIA legit played S tier VALORANT....\n\nAny team that played FURIA today would have struggled. Anyone, not just G2 by the way.\n\n...I did not think they were capable of that level of play with this roster. I didn't.\n\nI thought that team was going to die after everything that happened.",
+      "status_id": "2089509330433224760",
+      "url": "https://x.com/PolymarketVAL/status/2089509330433224760",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "NiSMO",
+      "date": "2026-08-18",
+      "quote": "I don't think I was meant to be a coach right now, not to say I'll never coach again, but I always wanted to be a player...\n\nI think I pulled the trigger on switching a bit too fast, and it ended up paying off for me to come back.\n\nI think I proved to the world I'm still not done yet",
+      "status_id": "2089525436653113465",
+      "url": "https://x.com/PolymarketVAL/status/2089525436653113465",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "BABYBAY",
+      "date": "2026-08-18",
+      "quote": "It just wasn't coming together for me. So it's tough performance from me.\n\nSucks that it's happening towards the end of the year because I feel like I've been very consistent all year long in terms of how I play.\n\nIt's pretty annoying, but there's nothing I can do about it.",
+      "status_id": "2089578284996595725",
+      "url": "https://x.com/PolymarketVAL/status/2089578284996595725",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "FrosT",
+      "date": "2026-08-18",
+      "quote": "I keep seeing something that I do not like...\n\nIt's dramatically affecting our games, and I will be making a change that...is long overdue.",
+      "status_id": "2089652524118622602",
+      "url": "https://x.com/PolymarketVAL/status/2089652524118622602",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "FNS",
+      "date": "2026-08-18",
+      "quote": "It depends on how old you are....\n\nIf you're a young guy and you're silver two or whatever...\n\nPlay all day if you're able to. Got a good support system. Play all day if you enjoy playing and see where you get.",
+      "status_id": "2089682722910323085",
+      "url": "https://x.com/PolymarketVAL/status/2089682722910323085",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "valyn",
+      "date": "2026-08-18",
+      "quote": "I think for us, it's a combination of us not being as good as we used to be in some moments and other teams getting better.\n\nThat's why we're not as dominant as before.",
+      "status_id": "2089744631441379634",
+      "url": "https://x.com/PolymarketVAL/status/2089744631441379634",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "Johnqt",
+      "date": "2026-08-18",
+      "quote": "I know it is very difficult being a Sentinels fan these days.\n\nI feel like sometimes we don't deserve your support, but you guys keep cheering us on, sending us nice messages...\n\nSome people may give up on us, but we're not going to give up on ourselves.",
+      "status_id": "2089774830254194873",
+      "url": "https://x.com/PolymarketVAL/status/2089774830254194873",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "AC Faded",
+      "date": "2026-08-19",
+      "quote": "MIBR, NRG and LEVIATÁN...\n\nI think those are the three teams that I really want us to beat... They're very very strong teams.\n\nDefinitely training to be able to beat the upper echelon.",
+      "status_id": "2089874738017423794",
+      "url": "https://x.com/PolymarketVAL/status/2089874738017423794",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "GLYPH",
+      "date": "2026-08-19",
+      "quote": "We didn't prepare too hard or over analyze the teams when it comes to our practice...\n\nWe had a lot of hard conversations because a lot of it just came down to a mindset, a mentality, a culture shift that we really needed within our team when it comes to how we approach practice.",
+      "status_id": "2089907705729454110",
+      "url": "https://x.com/PolymarketVAL/status/2089907705729454110",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "FireBallOps",
+      "date": "2026-08-19",
+      "quote": "There's no excuse there that we had a really bad turnaround or anything like that.\n\nWe had a good turnaround. And it just didn't work out against EG.",
+      "status_id": "2089934884227944613",
+      "url": "https://x.com/PolymarketVAL/status/2089934884227944613",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "G2 Jawgemo",
+      "date": "2026-08-20",
+      "quote": "We’re becoming more locked in with each other than we were before...\n\nBecause of that, the trust, the strats, and the communication within the team are all becoming way better than they were. \n\nI’m excited about this process JoshRT has us on; he’s been on our case, but we need it right now. \n\nWe can’t keep going out like this, no more overtime scares.",
+      "status_id": "2090526029718650995",
+      "url": "https://x.com/PolymarketVAL/status/2090526029718650995",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "FNS",
+      "date": "2026-08-21",
+      "quote": "No, I'm definitely not playing next year, guys.\n\nI'm just playing ranks because I just love playing right now.",
+      "status_id": "2090612096706732492",
+      "url": "https://x.com/PolymarketVAL/status/2090612096706732492",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "Veer",
+      "date": "2026-08-21",
+      "quote": "After the G2 game, we were very nearly a dead team and we revived ourselves in a lot of ways.\n\nWe renewed our confidence, our faith, our positivity.",
+      "status_id": "2090643554301284669",
+      "url": "https://x.com/PolymarketVAL/status/2090643554301284669",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "Inspire",
+      "date": "2026-08-21",
+      "quote": "I know where my value was after or during Ascension; I had really good offers...\n\nNo one's talked to me about being on their team because no one's made the changes for a Sentinel.",
+      "status_id": "2090674004835401883",
+      "url": "https://x.com/PolymarketVAL/status/2090674004835401883",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "M80 NiSMO",
+      "date": "2026-08-21",
+      "quote": "This season only made me hungrier. I'll keep improving, keep competing, and keep pushing until I earn my opportunity on the international stage.\"\n\n\"I don't see a world where my team doesn't get scouted.",
+      "status_id": "2090736667808203033",
+      "url": "https://x.com/PolymarketVAL/status/2090736667808203033",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "FNS",
+      "date": "2026-08-21",
+      "quote": "JohnQT on that Phoenix...I wanna see it VS a top team\n\n2G was doing a lot of things right...they just couldn't get the kills\n\nIt was just a guy diff",
+      "status_id": "2090864574849290281",
+      "url": "https://x.com/PolymarketVAL/status/2090864574849290281",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "Zellsis",
+      "date": "2026-08-21",
+      "quote": "I don't think this year was as much of a failure as probably everyone else thinks.\n\nObviously that could be cope, but yeah, I'm very grateful for the experiences this year and what I've gone through to be stronger.",
+      "status_id": "2090910311952122353",
+      "url": "https://x.com/PolymarketVAL/status/2090910311952122353",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "leaf",
+      "date": "2026-08-21",
+      "quote": "I'd say we always struggled with our true identity this whole year.\n\nWe've kind of a lot of roles on a lot of maps and a lot of comps on a lot of maps. Even dating back to kickoff.",
+      "status_id": "2090941517481259506",
+      "url": "https://x.com/PolymarketVAL/status/2090941517481259506",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "johnqt",
+      "date": "2026-08-22",
+      "quote": "If you're going to look at the mountain, you're going to be, 'Oh my, there's no way I'm going to get at the top.'\"\n\nYou're just going to go step by step, brick by brick, and try to get there.",
+      "status_id": "2090971968061501658",
+      "url": "https://x.com/PolymarketVAL/status/2090971968061501658",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "Senntinels coach Ewok",
+      "date": "2026-08-22",
+      "quote": "At times we were a little too passive, so what if we put our IGL on the most fighting agent there is\" \n\nReduxx is really comfortable on smokes, so we thought, what if this is what we need to be a little more aggro and more active on the map",
+      "status_id": "2091003928800641415",
+      "url": "https://x.com/PolymarketVAL/status/2091003928800641415",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "Team Liquid Kicks",
+      "date": "2026-08-22",
+      "quote": "I did not expect Tier 2 teams to go this far...\n\nI think it comes down to the level of EMEA as a region this year. \n\nSo it is a combination of EMEA being weaker this year overall and the fact that we have some very strong Tier 2 teams.",
+      "status_id": "2091082194613596648",
+      "url": "https://x.com/PolymarketVAL/status/2091082194613596648",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "SEN Jerrwin",
+      "date": "2026-08-22",
+      "quote": "Even on stage today you can see everyone laughing, having fun, the vibes are always good with this group.\n\nIt's definitely taken more time than we wanted to find our form.",
+      "status_id": "2091173043309793291",
+      "url": "https://x.com/PolymarketVAL/status/2091173043309793291",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "FNS",
+      "date": "2026-08-22",
+      "quote": "If you're going to replace a player that talented, I feel like it only makes sense to do it if that player has something truly horribly wrong with them.\n\nAnd I don't know that Dan [eeiu] is that... I don't think he's replaceable",
+      "status_id": "2091249547032801535",
+      "url": "https://x.com/PolymarketVAL/status/2091249547032801535",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "tex",
+      "date": "2026-08-22",
+      "quote": "I think this is the best we've been playing consistently...\n\nAnd not just running around randomly killing everyone.\n\nWe had those games where we do that, and then we had those games where we try to do that, and we just get demolished.",
+      "status_id": "2091294845641867646",
+      "url": "https://x.com/PolymarketVAL/status/2091294845641867646",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "FNS",
+      "date": "2026-08-23",
+      "quote": "Whatever top team gets OXY next season will be the best team in America, record-wise. I'm guaranteeing...\n\nOXY to SEN 🔴 would break the internet...",
+      "status_id": "2091327309571899653",
+      "url": "https://x.com/PolymarketVAL/status/2091327309571899653",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "JonahP",
+      "date": "2026-08-23",
+      "quote": "Last year I feel like I was pretty privileged to be winning all the regionals. \n\nThis year I think every team has just upgraded in some sort of way.\n\nLast year North America was not really that competitive. This year there are so many good teams. LEV, NRG, MIBR, 100 Thieves too. \n\nThe differences are just massive.",
+      "status_id": "2091355243527151962",
+      "url": "https://x.com/PolymarketVAL/status/2091355243527151962",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "Trent",
+      "date": "2026-08-23",
+      "quote": "All of these consecutive losses were just like minor hiccups that we usually don't do, and we're kind of just like tripping over ourselves...\n\nIt was like very tough to come back from those mistakes",
+      "status_id": "2091385442629251493",
+      "url": "https://x.com/PolymarketVAL/status/2091385442629251493",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "Ardiis",
+      "date": "2026-08-23",
+      "quote": "I don't think I deserved it, to be honest...\n\nI don't think I deserved the ban...but you know we come back reformed",
+      "status_id": "2091477297765171693",
+      "url": "https://x.com/PolymarketVAL/status/2091477297765171693",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "FNS",
+      "date": "2026-08-23",
+      "quote": "So many teams are going to make changes. So it's completely dependent on him and what people he talks to and then they'll go somewhere together.\n\nHe has so many options that it's impossible to say where he's going to go.",
+      "status_id": "2091540716509884431",
+      "url": "https://x.com/PolymarketVAL/status/2091540716509884431",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "Cortezia",
+      "date": "2026-08-23",
+      "quote": "These guys became my family, and I can assure you guys that we gave everything we could, every single day. \n\nPlaying in front of the Sentinels fans made me happier than I can put into words.",
+      "status_id": "2091654213541511195",
+      "url": "https://x.com/PolymarketVAL/status/2091654213541511195",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "Zellsis",
+      "date": "2026-08-24",
+      "quote": "Sentinels will be back. They always do.\n\nThat's the one thing that at least Sentinels can look forward to: Sentinels will always be back, bro. \n\nAlways.",
+      "status_id": "2091687180682817615",
+      "url": "https://x.com/PolymarketVAL/status/2091687180682817615",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "Zellsis",
+      "date": "2026-08-24",
+      "quote": "I'm basically jobless.\n\nI'm not jobless. I'm still contracted to C9, but you know, everything's up in the air.\n\nI plan on playing next year, and I still want to IGL cuz I think the start of my year was really good.",
+      "status_id": "2091702280231817576",
+      "url": "https://x.com/PolymarketVAL/status/2091702280231817576",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "FNS",
+      "date": "2026-08-24",
+      "quote": "f0rsakeN will NEVER be replaced on Paper Rex... \n\nWhoever said that, you're out of your mind.",
+      "status_id": "2091870891604914204",
+      "url": "https://x.com/PolymarketVAL/status/2091870891604914204",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "FNS",
+      "date": "2026-08-24",
+      "quote": "Maybe LEV 🇦🇷 will stay together as the same roster.\n\nMaybe Paper Rex. And then that is it.\n\nEveryone else is changing rosters.",
+      "status_id": "2091930786383515774",
+      "url": "https://x.com/PolymarketVAL/status/2091930786383515774",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "ENVY Demon1",
+      "date": "2026-08-24",
+      "quote": "I haven't changed anything in my routine. \n\nI've been the same for the last three years. Individual performance depends on the team. \n\nIf you're on a better team, you're gonna get to shine more as an individual. If you're playing on a bad team overall, everyone's gonna play bad.",
+      "status_id": "2091997727219662880",
+      "url": "https://x.com/PolymarketVAL/status/2091997727219662880",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "FNS",
+      "date": "2026-08-24",
+      "quote": "The obvious candidates are crashies and eeiu..\n\nNo matter what, those two are getting at least a trial.",
+      "status_id": "2092022389668298875",
+      "url": "https://x.com/PolymarketVAL/status/2092022389668298875",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "FNS",
+      "date": "2026-08-25",
+      "quote": "You see so many teams just suck towards the end to the point where it's almost like they've given up.\n\nIt did not. This did not give me that vibe.\n\nThey were fighting till the end.",
+      "status_id": "2092053595218681986",
+      "url": "https://x.com/PolymarketVAL/status/2092053595218681986",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "Potter",
+      "date": "2026-08-25",
+      "quote": "Everyone wants a team made of Tier 2 players, developing players, players on the rise, and not established players. \n\nThat's been EG's identity since day one, not because we want to be, but because we haven't always had the biggest budget to buy out the biggest stars.",
+      "status_id": "2092084045991891025",
+      "url": "https://x.com/PolymarketVAL/status/2092084045991891025",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "Riot's head of VCT Pacific",
+      "date": "2026-08-25",
+      "quote": "We've admittedly created an unintentional imbalance over the last few years in exchange for operational stability...\n\nI will be on a mission to address [this]",
+      "status_id": "2092150483670761938",
+      "url": "https://x.com/PolymarketVAL/status/2092150483670761938",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "FNS",
+      "date": "2026-08-25",
+      "quote": "I was talking to Austin [crashies] the other day, and he said this kid in UNREAL...\n\nThey're fucking owning",
+      "status_id": "2092182698169131416",
+      "url": "https://x.com/PolymarketVAL/status/2092182698169131416",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "Cortezia",
+      "date": "2026-08-25",
+      "quote": "If you told Cortez from the start of the year when we were building the team...\n\nWe have JohnQT you have JonahP we have insane rookies like Reduxx and Jerrwin, we have me, the coaches; we're going to win at least one tournament, we're going to qualify.\n\nBut at the end of the day, it wasn't like that. It just didn't fit. I would say it didn't match.",
+      "status_id": "2092264737077915957",
+      "url": "https://x.com/PolymarketVAL/status/2092264737077915957",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "BABYBAY",
+      "date": "2026-08-25",
+      "quote": "This is a different G2 because we're a lot more humble now...\n\nAnd I think that's the scary part. \n\nWe're going to be a nightmare for any team that drops down from that upper, and they're not going to know what hits them.",
+      "status_id": "2092295187376836920",
+      "url": "https://x.com/PolymarketVAL/status/2092295187376836920",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "Coach Veer",
+      "date": "2026-08-25",
+      "quote": "When I took over, things weren't going very well.\n\nWe were trending more towards being a dead team after the G2 match, and we were pretty much at an all-time low at that point.",
+      "status_id": "2092368167947706712",
+      "url": "https://x.com/PolymarketVAL/status/2092368167947706712",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "JonahP",
+      "date": "2026-08-26",
+      "quote": "The start of the year was hard for me. I definitely didn't live up to my own expectations... I'm just pretty disappointed.\n\nI felt I had so much more to give and so much more to show.\n\nI definitely didn't play up to expectations for myself and for my teammates.",
+      "status_id": "2092417996778344579",
+      "url": "https://x.com/PolymarketVAL/status/2092417996778344579",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "JoshRT",
+      "date": "2026-08-26",
+      "quote": "I guarantee you there's going to be an upset somewhere in the upper bracket. And they're going to come meet us down here.\n\nAnd we've been here the whole time.",
+      "status_id": "2092432341021204585",
+      "url": "https://x.com/PolymarketVAL/status/2092432341021204585",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "zekken",
+      "date": "2026-08-26",
+      "quote": "We want very badly to play in Brazil 🇧🇷 in the final stages of the playoffs.\n\nWe haven't had a home crowd yet this year, and we want to be able to hear the MIBR fans and see the passion of everyone there.",
+      "status_id": "2092448195939012630",
+      "url": "https://x.com/PolymarketVAL/status/2092448195939012630",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "Rossy",
+      "date": "2026-08-26",
+      "quote": "I'm still not anywhere close to where I was in the individual level for me this year. I played horrible...\n\nMy mechanics have dropped to a level that's so bad...\n\nMechanically I used to just destroy these guys at one point.",
+      "status_id": "2092599693981470907",
+      "url": "https://x.com/PolymarketVAL/status/2092599693981470907",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "Demon1",
+      "date": "2026-08-26",
+      "quote": "I’m going to continue grinding even harder to prepare for next year.\n\nI'm not satisfied with what I was able to show this year and I'll be ready to do even more.",
+      "status_id": "2092630647794020577",
+      "url": "https://x.com/PolymarketVAL/status/2092630647794020577",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "Verno",
+      "date": "2026-08-26",
+      "quote": "I also been feeling more comfortable in the more tense scenarios...\n\nI just have more space to focus on myself and how I'm playing",
+      "status_id": "2092646753929502932",
+      "url": "https://x.com/PolymarketVAL/status/2092646753929502932",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "CEO Rob Moore on Sentinels'",
+      "date": "2026-08-26",
+      "quote": "There's no question we all had a bad year...\n\nAnd we came in 11th [in the rankings]. So, nobody had a good year out of all this.",
+      "status_id": "2092719734898999519",
+      "url": "https://x.com/PolymarketVAL/status/2092719734898999519",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "GLYPH",
+      "date": "2026-08-26",
+      "quote": "I think I could have done a lot more in that series. \n\nWhen it comes to what I should have been calling or certain rounds that I let slip away through my decisions or my own decision-making.\n\nI think I'm disappointed in myself just because I know I could have done so much better for the guys because they're a talented group of individuals.",
+      "status_id": "2092736092562723105",
+      "url": "https://x.com/PolymarketVAL/status/2092736092562723105",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "Sideshow",
+      "date": "2026-08-27",
+      "quote": "If you have one lesson to take away from this entire year of competition, it is that roles are mega important.\n\nYou cannot just throw random players, good players, onto different roles and expect them to be amazing.\n\nAnd you also cannot expect teams to be good, even if they used to be good, when they move all of their roles around.",
+      "status_id": "2092766794847060450",
+      "url": "https://x.com/PolymarketVAL/status/2092766794847060450",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "something",
+      "date": "2026-08-27",
+      "quote": "Since we've gone to grand finals so much, we're all tired of playing Valorant, watching Valorant.\n\nSometimes you need to take a break. That's what we're doing now, taking more breaks when we can.",
+      "status_id": "2092780635853337013",
+      "url": "https://x.com/PolymarketVAL/status/2092780635853337013",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "Dambi",
+      "date": "2026-08-27",
+      "quote": "If you think about the greatest Duelists of all time in VCT, you think of aspas, t3xture, BuZz. \n\nWhen you look at those players, you think of them as truly great Duelists, not just a one-trick who's only skilled on one agent.\n\nSo personally, I want to be remembered as a player who can play all kinds of Duelists, an overall great player, a great Duelist, not just remembered for one single agent.",
+      "status_id": "2092825431275950127",
+      "url": "https://x.com/PolymarketVAL/status/2092825431275950127",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "Vitality Derke",
+      "date": "2026-08-27",
+      "quote": "Ever since London, a lot of things have been going wrong, and you cannot point out why for some reason. \n\nI cannot find a way to fix it...",
+      "status_id": "2092897405268099578",
+      "url": "https://x.com/PolymarketVAL/status/2092897405268099578",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "JoshRT",
+      "date": "2026-08-27",
+      "quote": "There's a phrase where you just burned your ships, meaning you have no retreat.\n\nAnd there's something to that where you have no choice but to go forward, and that's the way we see it.",
+      "status_id": "2093107036515181037",
+      "url": "https://x.com/PolymarketVAL/status/2093107036515181037",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "Sports psyc Michelle Pain on 100T's",
+      "date": "2026-08-28",
+      "quote": "I haven't heard anyone do comms as good as us, to be honest, with any team.\n\nSo I'm very proud of that actually. I'm very proud.",
+      "status_id": "2093127672767619516",
+      "url": "https://x.com/PolymarketVAL/status/2093127672767619516",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "FNS",
+      "date": "2026-08-28",
+      "quote": "I think I revived the NA VALORANT ranked scene single-handedly just by returning. \n\nI really believe I did cuz I've never seen some of these names and I've never seen these kids play like this before.\n\nThese guys are all playing like they are playing a VCT match to qualify for Champions. Every time they play against me. I know that sounds egotistical, but I swear to god.",
+      "status_id": "2093137235596189767",
+      "url": "https://x.com/PolymarketVAL/status/2093137235596189767",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "Boaster",
+      "date": "2026-08-28",
+      "quote": "I just wish sometimes you could hold time a little bit more... \n\nBut that's what makes time so precious and the time we spend together. The laughs we had, the memories...\n\nIt was amazing memories. Definitely will be telling somebody about it in an old people's home...\n\nI'm not one for speeches, just crying",
+      "status_id": "2093250481896169645",
+      "url": "https://x.com/PolymarketVAL/status/2093250481896169645",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "Zellsis",
+      "date": "2026-08-28",
+      "quote": "My [only] blunder was not keeping Demon1",
+      "status_id": "2093352655615934674",
+      "url": "https://x.com/PolymarketVAL/status/2093352655615934674",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "FNS",
+      "date": "2026-08-28",
+      "quote": "SEN had two good years. PRX has had like five. I don't know what this guy is talking about.\n\nMost consistent team in the world, by the way.",
+      "status_id": "2093401728284803315",
+      "url": "https://x.com/PolymarketVAL/status/2093401728284803315",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "FNS",
+      "date": "2026-08-28",
+      "quote": "It's been so long since I saw them play badly...\n\nTheir floor is just higher than most teams' ceilings right now.",
+      "status_id": "2093432430581453090",
+      "url": "https://x.com/PolymarketVAL/status/2093432430581453090",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "Zellsis",
+      "date": "2026-08-29",
+      "quote": "I'm watching FUT, everybody says they're an insane team, bro they played walk around simulator for 24 rounds\" \n\nFNS 🇨🇦 said: \"I can NEVER be asked to watch a region that is NEVER going to win...\" \n\nJohnQT 🇲🇦 said \"I can name you 8 teams in Americas that should qualify for Champs",
+      "status_id": "2093493835535949921",
+      "url": "https://x.com/PolymarketVAL/status/2093493835535949921",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "FNS",
+      "date": "2026-08-29",
+      "quote": "Yay was so far ahead of the next player when he was the best player in the world... \n\nIn terms of overall skill at this current time, current Neon would DESTROY that version of Yay.\n\nBecause the game has just progressed to that level.",
+      "status_id": "2093508179908784301",
+      "url": "https://x.com/PolymarketVAL/status/2093508179908784301",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "FNS",
+      "date": "2026-08-29",
+      "quote": "I think that the orgs, the teams that are partnered, will move their teams to Texas. \n\nThose teams will play from a centralized area so they can play every single region with good ping.\n\nBut the teams that aren't partnered, the players that don't have a salary coming in every month, they can't just move to Texas if they don't already live there. \n\nThey're going to still be at home",
+      "status_id": "2093532842471129517",
+      "url": "https://x.com/PolymarketVAL/status/2093532842471129517",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "FNS",
+      "date": "2026-08-29",
+      "quote": "That's the difference between your [chat's] brains and the brains of high-tier professional players that have been there time and time again...\n\nEnd of the day, he knows when he pulls that way out when it matters most, he's going to be better than every other way in that tournament.",
+      "status_id": "2093593995498717270",
+      "url": "https://x.com/PolymarketVAL/status/2093593995498717270",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "Sliggy",
+      "date": "2026-08-29",
+      "quote": "This year I think I've had the most fun watching EMEA...\n\nEven though I know they're not as good as the other regions.",
+      "status_id": "2093613373023764654",
+      "url": "https://x.com/PolymarketVAL/status/2093613373023764654",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "FNS",
+      "date": "2026-08-29",
+      "quote": "Does anyone actually think VARREL 🇯🇵 is a bad team?\n\nNow, if they were playing like Team Secret and lost like this, I can understand concern.",
+      "status_id": "2093677236402491685",
+      "url": "https://x.com/PolymarketVAL/status/2093677236402491685",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "nAts",
+      "date": "2026-08-29",
+      "quote": "I think through everything we went through, we deserve to be at Champions. \n\nBut we need a lot of hard work to make sure we show up well. \n\nThere is a lot of work to be done from the team and from the individuals to make sure that we're actually at the level to be a good competitor.",
+      "status_id": "2093709506765308096",
+      "url": "https://x.com/PolymarketVAL/status/2093709506765308096",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "Foxy9",
+      "date": "2026-08-29",
+      "quote": "When we play with Klaus, there's a real sense of pushing forward aggressively in terms of firepower...\n\nBut since he's still a younger player, the calling doesn't get organized as cleanly.\n\nBut when C1ndeR comes in, there's some drop-off in firepower ... C1ndeR is better at organizing and cleaning up calls between us",
+      "status_id": "2093725361557110827",
+      "url": "https://x.com/PolymarketVAL/status/2093725361557110827",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "erde",
+      "date": "2026-08-29",
+      "quote": "I think our team is like the maybe top one.\n\nMaybe we're fighting for the top one, top two America right now.",
+      "status_id": "2093770156044619974",
+      "url": "https://x.com/PolymarketVAL/status/2093770156044619974",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "FNS",
+      "date": "2026-08-29",
+      "quote": "They haven't shown like they're at a level where they did belong at Champs, right?...\n\nThere [hasn't] been enough significant improvement in their play to warrant a Champs spot.",
+      "status_id": "2093813692983120273",
+      "url": "https://x.com/PolymarketVAL/status/2093813692983120273",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "jawgemo",
+      "date": "2026-08-30",
+      "quote": "We did earn another life, but we can't be just slacking. We can't slack. We're here for a reason.\n\nIt would be nice to hit another trophy in Americas. If it's the last year of franchising, I'll be down.",
+      "status_id": "2093871322556436823",
+      "url": "https://x.com/PolymarketVAL/status/2093871322556436823",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "Neon",
+      "date": "2026-08-30",
+      "quote": "We didn't try to play to win, we were always very scared to play the rounds...\n\nSo it conditioned us a lot that we ended up going in to play more than anything their game and we forgot a lot about what we had to do ourselves.",
+      "status_id": "2093877362538459588",
+      "url": "https://x.com/PolymarketVAL/status/2093877362538459588",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "FNS",
+      "date": "2026-08-30",
+      "quote": "I've never hate watched Boaster in my whole life. That's the one guy I've never hate watched.\n\nBecause the same things you guys criticize him for, you criticize me for.\n\nSo, if I'm hate watching him, I'm essentially myself as well.",
+      "status_id": "2093907813143593019",
+      "url": "https://x.com/PolymarketVAL/status/2093907813143593019",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "Karon",
+      "date": "2026-08-30",
+      "quote": "Since I didn't perform well this year, I'm not sure if any team will even want me.\n\nGiven the current situation, I think there's even a chance I might not be able to find a team [next year].\n\nSo because of that, I think I'll focus even more on Valorant during this remaining time.",
+      "status_id": "2093937508761686397",
+      "url": "https://x.com/PolymarketVAL/status/2093937508761686397",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "FNS",
+      "date": "2026-08-30",
+      "quote": "You just get humbled sometimes.\n\nIt's a good thing to get humbled now. Better to do it now.",
+      "status_id": "2093979535545188393",
+      "url": "https://x.com/PolymarketVAL/status/2093979535545188393",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "FNS",
+      "date": "2026-08-30",
+      "quote": "The mid-round responsibility is yours and that doesn't just mean you call a strat in the mid-round and that's it. \n\nYou stop talking after that. It's the post plant. \n\nThe micro fights that you take in the bomb site... The retake. You're calming these things constantly.\n\nEverything is on you. So it's all of those things accumulated that kind of hurts the mechanics a little bit sometimes.",
+      "status_id": "2094071391092113514",
+      "url": "https://x.com/PolymarketVAL/status/2094071391092113514",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "spike",
+      "date": "2026-08-30",
+      "quote": "It was really a different day.\n\nWe were not there at all... If there is one thing that we can take from today to never have a day like this day again",
+      "status_id": "2094116940931559906",
+      "url": "https://x.com/PolymarketVAL/status/2094116940931559906",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "FNS",
+      "date": "2026-08-30",
+      "quote": "They're playing better for 70% of the rounds and the other 30% is abysmal.\n\nThey've had the same issue this entire time. But they get away with it because they can out-skill the opponent.",
+      "status_id": "2094156702996434991",
+      "url": "https://x.com/PolymarketVAL/status/2094156702996434991",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "FNS",
+      "date": "2026-08-30",
+      "quote": "If you're going -28, you've done a lot wrong in the game. He had a bad game.\n\nHe wouldn't defend it. He would say, \"Yeah, I had a terrible game overall.\"\n\nBut there are a lot of other reasons they lost that game, is what I'm trying to say. So, highlighting just one is a little ignorant.",
+      "status_id": "2094172054723715453",
+      "url": "https://x.com/PolymarketVAL/status/2094172054723715453",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "jawgemo",
+      "date": "2026-08-30",
+      "quote": "It's probably my most struggled season I've had since franchising started, I would say.\n\nThere were a lot of changes this year and a lot of different things that had to be done to get our roles perfected... So it's a little bit harder for me to shine.\n\nI'm not really worried about the frags especially. I think it's more what I do for the team.",
+      "status_id": "2094186902211420488",
+      "url": "https://x.com/PolymarketVAL/status/2094186902211420488",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "FNS",
+      "date": "2026-08-30",
+      "quote": "I think it's a pressure issue...\n\nI think that for some reason they start feeling the pressure when things get a little close.\n\nI think they are trying to outplay their opponents a little too much.\n\nThey're trying to do too much in situations where very few things are actually necessary to win the round.",
+      "status_id": "2094189670464696422",
+      "url": "https://x.com/PolymarketVAL/status/2094189670464696422",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "FNS",
+      "date": "2026-08-31",
+      "quote": "They are all to blame for this absolute disaster of a year. Each and every single player and the coach are to blame for this disaster of a year.\n\nYou guys are crazy to blame one or two people when they've had the chances that they've had.",
+      "status_id": "2094343322290520182",
+      "url": "https://x.com/PolymarketVAL/status/2094343322290520182",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "FNS",
+      "date": "2026-08-31",
+      "quote": "I will always glaze nAts.\n\nThink he is the closest thing to, for me at least, when it comes to looking up to a player or idolizing a player in Valorant, I think he is the perfect example of that for me.",
+      "status_id": "2094388480797516039",
+      "url": "https://x.com/PolymarketVAL/status/2094388480797516039",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "solo",
+      "date": "2026-08-31",
+      "quote": "I don't think any player can play every agent...\n\nExcept maybe f0rsakeN.\n\nHe might be able to play every agent in the game, but I don't think most players can do that.",
+      "status_id": "2094433276068860366",
+      "url": "https://x.com/PolymarketVAL/status/2094433276068860366",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "FNS",
+      "date": "2026-08-31",
+      "quote": "G2, if we're being honest, has been playing at 40% level regionally [compared] to what they normally play.\n\n[Against LEV] They were close to 100%... They beat the best team in Americas or up there with the best.",
+      "status_id": "2094494679924662501",
+      "url": "https://x.com/PolymarketVAL/status/2094494679924662501",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "Zellsis",
+      "date": "2026-08-31",
+      "quote": "I couldn't be a coach, because if I saw my players fucking up, I'd just get on the stage.\n\n[I'd tell them] to move over. Let me show you how it's done.",
+      "status_id": "2094510031370678648",
+      "url": "https://x.com/PolymarketVAL/status/2094510031370678648",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "ardiis",
+      "date": "2026-08-31",
+      "quote": "Most players in Game Changers are BRILLIANT players.",
+      "status_id": "2094525382384873951",
+      "url": "https://x.com/PolymarketVAL/status/2094525382384873951",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "FNS on G2",
+      "date": "2026-08-31",
+      "quote": "I am tired of them having a good performance and still getting hated on.\n\nI'm tired of it.\n\nIf they play bad, by all means, talk shit. All right? But when they play well, at least say they're doing well.",
+      "status_id": "2094540985267351884",
+      "url": "https://x.com/PolymarketVAL/status/2094540985267351884",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "Zellsis",
+      "date": "2026-08-31",
+      "quote": "I actually think Oxy would fit more on NRG for Keiko 🇬🇧 than he would anywhere else.\n\nBecause Keiko legit runs it down and just does whatever the fuck he wants to do.",
+      "status_id": "2094571184197365919",
+      "url": "https://x.com/PolymarketVAL/status/2094571184197365919",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "JohnQT",
+      "date": "2026-09-01",
+      "quote": "I think NRG are gonna do good.\n\nThey are just a well-rounded team. And Nongshim.\n\nI think Nongshim is peaking again, and I think it's a good meta for them.",
+      "status_id": "2094586535387545786",
+      "url": "https://x.com/PolymarketVAL/status/2094586535387545786",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "ardiis",
+      "date": "2026-09-01",
+      "quote": "Need Champs 🏆 to be a success.\n\nRiot Games needs Champs to have like an all-time viewership, or like break a few records viewership-wise\n\nI think VALORANT, like, slowly has been declining in viewership for like year on year.",
+      "status_id": "2094603144886136916",
+      "url": "https://x.com/PolymarketVAL/status/2094603144886136916",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "Foxy9",
+      "date": "2026-09-01",
+      "quote": "By advancing as the first seed in our group, we had a bit of a break, so it's true that we stumbled a bit in the beginning.\n\nHowever, despite that, I feel like we lost in terms of pure skill, so it's very disappointing.",
+      "status_id": "2094780060981174513",
+      "url": "https://x.com/PolymarketVAL/status/2094780060981174513",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "FNS",
+      "date": "2026-09-01",
+      "quote": "Masters and Champs games are way more fun to watch.\n\nThey're way more hype, but getting insight on how these teams play and stuff, it's fun to learn.",
+      "status_id": "2094787862634147869",
+      "url": "https://x.com/PolymarketVAL/status/2094787862634147869",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "FNS",
+      "date": "2026-09-01",
+      "quote": "I think LEV 🇦🇷 are probably clear favorites to win the tournament.\n\nYou can't say otherwise, I don't think, from an objective point of view.",
+      "status_id": "2094818061161480440",
+      "url": "https://x.com/PolymarketVAL/status/2094818061161480440",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "dgzin",
+      "date": "2026-09-01",
+      "quote": "I learned a new language under a lot of pressure, in a game where things have to be spoken quickly...\n\nI woke up at 7 in the morning to study English after two hours of tactics. I stayed strong.",
+      "status_id": "2094871161012199687",
+      "url": "https://x.com/PolymarketVAL/status/2094871161012199687",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "Zellsis",
+      "date": "2026-09-01",
+      "quote": "If you think Zekken is staying on MIBR 🇧🇷 after this year, you're drunk\n\nI could see Rob [Moore] (Sentinels CEO) throwing an absurd amount of money at Zekken",
+      "status_id": "2094882233819500666",
+      "url": "https://x.com/PolymarketVAL/status/2094882233819500666",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "fRoD",
+      "date": "2026-09-02",
+      "quote": "I can't say much, but it's a lot of ego, thinking a lot about what I want to do, what I think is going to work out for me, but that doesn't help the team.\n\nThere's a saying here in NA that there's no 'I' in team.\n\nIf you don't do everything for the team, every second, outside and inside the server, you're not a team.",
+      "status_id": "2094944896826462237",
+      "url": "https://x.com/PolymarketVAL/status/2094944896826462237",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "termi",
+      "date": "2026-09-02",
+      "quote": "At the time, there was no one on the team that could really become an IGL.\n\nSo we just had to pick whoever fit the criteria the most, which happened to be MaKo.",
+      "status_id": "2094975347355725902",
+      "url": "https://x.com/PolymarketVAL/status/2094975347355725902",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "Onur",
+      "date": "2026-09-02",
+      "quote": "It happened that we didn't deserve at least [part of] the direct qualification.\n\nSo, if we ended [up] not playing [at] Champions, it's going to be fair",
+      "status_id": "2095006049673822507",
+      "url": "https://x.com/PolymarketVAL/status/2095006049673822507",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "s0pp",
+      "date": "2026-09-02",
+      "quote": "I don't think I need to improve my game. [I didn't] do anything wrong when I think about it right now.\n\nI think I'm just doing fine.",
+      "status_id": "2095036752155013257",
+      "url": "https://x.com/PolymarketVAL/status/2095036752155013257",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "valyn",
+      "date": "2026-09-02",
+      "quote": "I think the fandom might be a little shifted because when we go...\n\nWe're going to be playing against LOUD first game...that's their house, right?\n\nSo I think I'll be on the other side of the coin. \n\nLast time I was there, they were really cheering for me...this time I got to be the bad guy.",
+      "status_id": "2095142700743852492",
+      "url": "https://x.com/PolymarketVAL/status/2095142700743852492",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "Potter",
+      "date": "2026-09-02",
+      "quote": "This year is a failure, and I would rate myself harshly.\n\nThe buck stops with me, and it definitely was a lot of failing at the beginning of the year, straight up.",
+      "status_id": "2095159058428838220",
+      "url": "https://x.com/PolymarketVAL/status/2095159058428838220",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "Jerrwin",
+      "date": "2026-09-02",
+      "quote": "I can say confidently that I put in a lot of work to improve as a player this year.\n\nI think I can at least have some things to take away, not be totally upset with how the year went, despite the ups and downs.",
+      "status_id": "2095173906944385293",
+      "url": "https://x.com/PolymarketVAL/status/2095173906944385293",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "N4RRATE",
+      "date": "2026-09-02",
+      "quote": "After I got kicked, I didn't know if I wanted to keep competing that season...\n\nI wasn't surprised, and I don't know if I would have continued competing if I didn't get kicked anyways. I might have just benched myself...\n\nI was planning on benching myself before we even played LEV last game because I felt like I wasn't impactful for the team, and I wanted the team to succeed.",
+      "status_id": "2095189256998166845",
+      "url": "https://x.com/PolymarketVAL/status/2095189256998166845",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "Sacy",
+      "date": "2026-09-02",
+      "quote": "Can I talk about each player here and point fingers?\n\nI can. I'm going to do that now. No, I'm not going to do that now, because... I know about my influence.\n\nIt was just a team that we had a very high expectation for, except sometimes it seems like they forgot to work on the collective and we kept depending on individual plays.",
+      "status_id": "2095219707678744642",
+      "url": "https://x.com/PolymarketVAL/status/2095219707678744642",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "Zellsis",
+      "date": "2026-09-02",
+      "quote": "Only way OXY stays on C9 is if they get partnered... \n\nOr they pay him $30k per month",
+      "status_id": "2095228012145049972",
+      "url": "https://x.com/PolymarketVAL/status/2095228012145049972",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "TenZ",
+      "date": "2026-09-03",
+      "quote": "This character was actually so broken during its peak.\n\nI would've actually would have loved this meta, for sure.\n\nThis definitely would have been one of my favorite metas.",
+      "status_id": "2095320874144440409",
+      "url": "https://x.com/PolymarketVAL/status/2095320874144440409",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "ardiis",
+      "date": "2026-09-03",
+      "quote": "This is the worst map pool ever, bro.\n\nLike every map feels bad.",
+      "status_id": "2095336225091498300",
+      "url": "https://x.com/PolymarketVAL/status/2095336225091498300",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "bang",
+      "date": "2026-09-03",
+      "quote": "I kind of put pressure on myself in the past to perform. I felt like if I didn't perform, things wouldn't go well. But I realized that it's a team game. That's not the case.\n\nI can have a horrible performance, and this team is so good that it does not matter.\n\nIf I have a good day, that's great. It will help. If I don't have a good day, I think we'll still win.",
+      "status_id": "2095450729922052573",
+      "url": "https://x.com/PolymarketVAL/status/2095450729922052573",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "Platoon",
+      "date": "2026-09-03",
+      "quote": "All I'm saying is we're not done yet...\n\nI think we really want to try to lift the Pacific Trophy as well first and focus on that as the goal.",
+      "status_id": "2095493008779096515",
+      "url": "https://x.com/PolymarketVAL/status/2095493008779096515",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "JohnQT",
+      "date": "2026-09-03",
+      "quote": "[This is] the most broken Agent ever",
+      "status_id": "2095615565876302299",
+      "url": "https://x.com/PolymarketVAL/status/2095615565876302299",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "JohnQT",
+      "date": "2026-09-03",
+      "quote": "Seems like he needed a change of environment...\n\nAnd for whatever reason, Europe suits him pretty good, so good for him. I'm happy for him. \n\nSometimes things just don't work out, and that's okay",
+      "status_id": "2095646268114735557",
+      "url": "https://x.com/PolymarketVAL/status/2095646268114735557",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "TenZ",
+      "date": "2026-09-04",
+      "quote": "I think Neon would finally be fully balanced if they removed the movement speed on the [ultimate]... \n\nThat shit does a lot of damage, and that movement speed is pretty broken\n\nIt's literally S-tier in Pro",
+      "status_id": "2095669420672929855",
+      "url": "https://x.com/PolymarketVAL/status/2095669420672929855",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "bonkar",
+      "date": "2026-09-04",
+      "quote": "The problem is there, and the problem is always going to be there.\n\nThe problem we have is never ever, ever going to disappear.",
+      "status_id": "2095676467183047116",
+      "url": "https://x.com/PolymarketVAL/status/2095676467183047116",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "Mada",
+      "date": "2026-09-04",
+      "quote": "Raze. I don't think it's very close.\n\nI don't want to sound super cocky, but I feel like, besides Jinggg 🇸🇬, I don't know who else is up there on Raze.",
+      "status_id": "2095707421326954548",
+      "url": "https://x.com/PolymarketVAL/status/2095707421326954548",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "ZE1SH",
+      "date": "2026-09-04",
+      "quote": "I'd told the team day 1, I told them it's either you listen to me, or I do nothing.\n\nI told them it's either you listen to me from A to Z everything I say...\n\nThere's no negotiation, because there's a lot of that in teams like \"Ah but why do I have to do that?\"",
+      "status_id": "2095798521932681496",
+      "url": "https://x.com/PolymarketVAL/status/2095798521932681496",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "vora",
+      "date": "2026-09-04",
+      "quote": "We are very hungry to go to Shanghai.\n\nLet me tell you, we want to go really bad. And it doesn't matter who's in front of us. We are going to tear anybody to get there.",
+      "status_id": "2095915290978877824",
+      "url": "https://x.com/PolymarketVAL/status/2095915290978877824",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "Shanks",
+      "date": "2026-09-04",
+      "quote": "Two years ago when we used to play ranked, every single game we would play against Asuna 🇺🇸 or Zander 🇨🇦.\n\nWe would play against Subroza 🇨🇦🇲🇦. We'd play against Marved 🇨🇦...\n\nWe'd play against everyone. But now everyone RETIRED.",
+      "status_id": "2095954298047979681",
+      "url": "https://x.com/PolymarketVAL/status/2095954298047979681",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "Zellsis",
+      "date": "2026-09-05",
+      "quote": "We wanted to keep the storyline the same... \n\nWe didn't want to ruin the story that C9 don't make internationals. \n\nCope.",
+      "status_id": "2096038603415601599",
+      "url": "https://x.com/PolymarketVAL/status/2096038603415601599",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "Zellsis",
+      "date": "2026-09-05",
+      "quote": "LOUD is looking too good. Like, they've peaked.\n\nThey peaked at the right time",
+      "status_id": "2096069054020907095",
+      "url": "https://x.com/PolymarketVAL/status/2096069054020907095",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "JohnQT",
+      "date": "2026-09-05",
+      "quote": "I'm telling you, the outlaws should not be a fucking gun.\n\nI'm telling you, this gun legit brings nothing good.\n\nNothing good.",
+      "status_id": "2096100762925347142",
+      "url": "https://x.com/PolymarketVAL/status/2096100762925347142",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "FNS",
+      "date": "2026-09-05",
+      "quote": "It's fucking insane that 15 years ago I would have never expected to have a career that I had.\n\nAnd then now, after how things with NRG ended, I had never expected to be here as a streamer.\n\nIt's fucking crazy how lucky my life has been. I must've been Gandhi in my past life",
+      "status_id": "2096253520370356393",
+      "url": "https://x.com/PolymarketVAL/status/2096253520370356393",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "FNS",
+      "date": "2026-09-05",
+      "quote": "The fact that people pay for boosting services for a radiant fucking gun buddy is pathetic.\n\nYou should re-evaluate everything in your life since the day you were born.",
+      "status_id": "2096268619478978996",
+      "url": "https://x.com/PolymarketVAL/status/2096268619478978996",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "Sliggy",
+      "date": "2026-09-05",
+      "quote": "It's incredibly hard to go back-to-back, but they're like my favourites to win at the moment.\n\nBut it's still, you can only give a team like 20% right now.\n\nNo clear favourite.",
+      "status_id": "2096299824836403420",
+      "url": "https://x.com/PolymarketVAL/status/2096299824836403420",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "FNS",
+      "date": "2026-09-05",
+      "quote": "I've said this a billion times on my channel, and I'm not kidding when I say this: watch VODS. \n\nWatch VODS of your favourite player in the role that you are trying to play.\n\nYour brain will expand beyond what you think you are capable of.",
+      "status_id": "2096315930846564487",
+      "url": "https://x.com/PolymarketVAL/status/2096315930846564487",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "FNS",
+      "date": "2026-09-05",
+      "quote": "I had no other obsessions in my whole life.\n\nMy DREAM was to be a football player, and then I got shin splints in high school.\n\nBecause of that depression of not knowing what to do, I found Counter-Strike as an outlet",
+      "status_id": "2096344620045119915",
+      "url": "https://x.com/PolymarketVAL/status/2096344620045119915",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "Zellsis",
+      "date": "2026-09-05",
+      "quote": "Sentinels can never have more than one rookie.\n\nSentinels always need decorative players or older vets with brands, because otherwise the public is just going to eat them up.",
+      "status_id": "2096382871795544121",
+      "url": "https://x.com/PolymarketVAL/status/2096382871795544121",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "Zellsis",
+      "date": "2026-09-06",
+      "quote": "N4RRATE will never go back to Sentinels. I'm sorry.\n\nLet me be the first to tell you he will never ever ever ever ever ever go back to Sentinels. Ever. Ever.\n\nAnd just when you think he might, he won't.",
+      "status_id": "2096397971227345332",
+      "url": "https://x.com/PolymarketVAL/status/2096397971227345332",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "Immi",
+      "date": "2026-09-06",
+      "quote": "Not picking up Demon1 was criminal.\n\nActually criminal for Jordan [Zellsis] and me not to pick up [him]. \n\nActually deserve to be locked up and throw away the key.",
+      "status_id": "2096407031012000220",
+      "url": "https://x.com/PolymarketVAL/status/2096407031012000220",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "Sliggy",
+      "date": "2026-09-06",
+      "quote": "They're probably gonna make one anyway...\n\nAll of their players run out of contract. I don't think they have the money to keep them all. \n\nNo matter what they change",
+      "status_id": "2096512727460233643",
+      "url": "https://x.com/PolymarketVAL/status/2096512727460233643",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "TenZ",
+      "date": "2026-09-06",
+      "quote": "No one talks in-game...VALORANT's culture just sucks\n\nI think the only saving grace for VALORANT has been the pro scene. \n\nWatching matches has been on the come up again",
+      "status_id": "2096728398844628997",
+      "url": "https://x.com/PolymarketVAL/status/2096728398844628997",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "Rob Moore",
+      "date": "2026-09-07",
+      "quote": "Our ambition is to always have a team that could be one of the top three teams in the world and we went a different direction this year...\n\nEverybody's gonna fight for their spot and figure out what is the best roster",
+      "status_id": "2096764385658331170",
+      "url": "https://x.com/PolymarketVAL/status/2096764385658331170",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "TenZ",
+      "date": "2026-09-07",
+      "quote": "I think there were some partner teams that were not pulling their weight... \n\nThat literally were just existing there to just get farmed by the better teams",
+      "status_id": "2096792823114969496",
+      "url": "https://x.com/PolymarketVAL/status/2096792823114969496",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "TenZ",
+      "date": "2026-09-07",
+      "quote": "This map is just as terrible...\n\nI can't believe they brought this map back into the pool \n\nThis is actually insane",
+      "status_id": "2096819498825527696",
+      "url": "https://x.com/PolymarketVAL/status/2096819498825527696",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "Ardiis",
+      "date": "2026-09-07",
+      "quote": "I think Boo and MiniBoo will make a team together, and they'll probably try to rebuild.\n\nBecause I think Heretics, they made Heretics, whether you like it or not.",
+      "status_id": "2096882916752003076",
+      "url": "https://x.com/PolymarketVAL/status/2096882916752003076",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "mada",
+      "date": "2026-09-07",
+      "quote": "There's a lot of things that we didn't want to show, we have new ideas that we didn't show in our match",
+      "status_id": "2096978295401394340",
+      "url": "https://x.com/PolymarketVAL/status/2096978295401394340",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "FNS",
+      "date": "2026-09-07",
+      "quote": "+34 is crazy on the agents he was playing \n\nWith 16 first bloods, it's like low-key a GENERATIONAL performance",
+      "status_id": "2097013527391158700",
+      "url": "https://x.com/PolymarketVAL/status/2097013527391158700",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "Zellsis",
+      "date": "2026-09-07",
+      "quote": "I guarantee 80% and I might even say 90% of you are not willing to go the lengths of doing it.\n\nYou need to have no life",
+      "status_id": "2097016547256774877",
+      "url": "https://x.com/PolymarketVAL/status/2097016547256774877",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "FNS",
+      "date": "2026-09-07",
+      "quote": "Almost all teams are using the LEV playbook on almost every map that they play, [and] that Lev is also playing.\n\nSo no one would be using your blueprint if you weren't the best team.\n\nYou have Neon, who is pretty much still one of the best, if not the best, player in the world...",
+      "status_id": "2097045488684179777",
+      "url": "https://x.com/PolymarketVAL/status/2097045488684179777",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "Ardiis",
+      "date": "2026-09-07",
+      "quote": "I want to make my own team... \n\nPeople have messaged me to make an organization as well, which also could be a possibility, but I think everyone knows orgs aren't profitable...\n\nSo it makes no sense to do an org",
+      "status_id": "2097103621099766171",
+      "url": "https://x.com/PolymarketVAL/status/2097103621099766171",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "TMV",
+      "date": "2026-09-08",
+      "quote": "The thing is, whether or not you can win Champs 🏆 is surely about how high your ceiling is, right?\n\nSurely LOUD and how good their players are prove that they do have an incredibly high ceiling.\n\nCan they hit that ceiling? Well, LEV 🇦🇷 did it",
+      "status_id": "2097113184398447056",
+      "url": "https://x.com/PolymarketVAL/status/2097113184398447056",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "Timotino",
+      "date": "2026-09-08",
+      "quote": "I'm really shocked by how much they've improved through the year.\n\nWe beat them a couple of times, but this genuinely was the hardest series I've ever played.",
+      "status_id": "2097343703882891463",
+      "url": "https://x.com/PolymarketVAL/status/2097343703882891463",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "Asuna",
+      "date": "2026-09-08",
+      "quote": "I'm not used to my years having positive endings. \n\nUsually it's very sad and we miss out on something or we bomb out in champs.\n\nSometimes I'm thinking about the past and it eats away at me.",
+      "status_id": "2097404352587579855",
+      "url": "https://x.com/PolymarketVAL/status/2097404352587579855",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "Cryocells",
+      "date": "2026-09-08",
+      "quote": "We've just played so many of these top NA teams and we've beaten them every time.\n\nSo really cementing ourselves as the best team in NA.",
+      "status_id": "2097449903144526214",
+      "url": "https://x.com/PolymarketVAL/status/2097449903144526214",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "Ardiis",
+      "date": "2026-09-09",
+      "quote": "Everyone on this team in KC looks better than they are because they're all on the same page...\n\nIf you took one of these players out, the team would perform a lot worse",
+      "status_id": "2097767243753177496",
+      "url": "https://x.com/PolymarketVAL/status/2097767243753177496",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "TenZ",
+      "date": "2026-09-09",
+      "quote": "I fucking hate streaming VALORANT. It's so boring.\n\nThe only redeeming thing is the fucking bundles",
+      "status_id": "2097807264664989858",
+      "url": "https://x.com/PolymarketVAL/status/2097807264664989858",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "aspas",
+      "date": "2026-09-10",
+      "quote": "I made a lot of mistakes, I made many wrong decisions, and I know that very well.\n\nThere came a point where, after trying several things, I was left without direction and lost my way, because everything I tried was going wrong.\n\nNext year I will lift a trophy again.",
+      "status_id": "2098098426500251891",
+      "url": "https://x.com/PolymarketVAL/status/2098098426500251891",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "TenZ",
+      "date": "2026-09-10",
+      "quote": "Am I crazy for thinking Veto should break more utility than it does... \n\nThis character is fucking useless in ranked \n\nI think it's good I think it'd be good in pro play where there's more utility",
+      "status_id": "2098104717503353100",
+      "url": "https://x.com/PolymarketVAL/status/2098104717503353100",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "ardiis",
+      "date": "2026-09-10",
+      "quote": "This map pool might be genuinely the worst map pool I've seen in my life. \n\nWe go from Split to Summit to fucking Sunset.\n\nWe might as well get Dust2 in",
+      "status_id": "2098140956247957913",
+      "url": "https://x.com/PolymarketVAL/status/2098140956247957913",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "Cryocells",
+      "date": "2026-09-10",
+      "quote": "Am I scared of facing Nongshim? I'm ATTRACTED to them...\n\n[I'm scared] I might get too distracted",
+      "status_id": "2098156664465539315",
+      "url": "https://x.com/PolymarketVAL/status/2098156664465539315",
+      "audit": "2026-08-10/2026-09-10"
+    },
+    {
+      "speaker": "Tex",
+      "date": "2026-09-01",
+      "quote": "I am genuinely sorry to everyone who supported us and forever grateful to those who supported. For me personally it was a tough year in and out of the game.",
+      "source": "legacy-manual-exception"
+    }
+  ]
+}

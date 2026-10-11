@@ -1,0 +1,36 @@
+{
+  "_meta": {
+    "purpose": "Caption manglings of VALORANT vocabulary -> the correct spelling.",
+    "how_it_works": "Applied like a roster alias: an exact, case-insensitive word match is rewritten and logged as a correction, so the audit sees it and it lands in the draft's corrections block. The roster wins any collision — a player handle is never overwritten by this table.",
+    "why": "A player handle is not the only thing auto-captions destroy. TenZ says 'Clove' and YouTube writes 'Cloak'; quoting 'Cloak' would put a word in his mouth he did not say. Restoring it is the same repair as fixing a handle.",
+    "rules": [
+      "Only list manglings, never a spelling that is already correct. This table must never fire on text that is already right.",
+      "'always' is for forms that are not English words, so a hit cannot be anything but the mangling.",
+      "'if_confirmed' is for forms that ARE ordinary English words. Those only fire when the correct spelling appears elsewhere in the same transcript, so the document itself proves the speaker was talking about the agent. Without that proof the text is left alone.",
+      "Never list anything that collides with a handle in roster.json — check before adding."
+    ]
+  },
+  "always": {
+    "kayo": "KAY/O",
+    "kay o": "KAY/O",
+    "kay-o": "KAY/O",
+    "ice box": "Icebox",
+    "vipers pit": "Viper's Pit",
+    "wayle": "Waylay",
+    "way lay": "Waylay",
+    "ascend": "Ascent",
+    "s1mon": "S1Mon",
+    "hunter thieves": "100 Thieves",
+    "hundred thieves": "100 Thieves",
+    "double innie": "double initiator"
+  },
+  "if_confirmed": {
+    "cloak": "Clove",
+    "sky": "Skye",
+    "raise": "Raze",
+    "sober": "Sova",
+    "jay": "Jett",
+    "mortal": "Immortal",
+    "simon": "S1Mon"
+  }
+}

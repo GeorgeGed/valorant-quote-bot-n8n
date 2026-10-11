@@ -1,0 +1,498 @@
+{
+  "https://www.twitch.tv/videos/2821907475": {
+    "timestamp": 1784257098,
+    "uploader": "sinatraa"
+  },
+  "https://www.twitch.tv/videos/2822764136": {
+    "timestamp": 1784348077,
+    "uploader": "sinatraa"
+  },
+  "https://www.twitch.tv/videos/2834681158": {
+    "timestamp": 1785612659,
+    "uploader": "Sentinels"
+  },
+  "https://www.twitch.tv/videos/2835656703": {
+    "timestamp": 1785707136,
+    "uploader": "Sentinels"
+  },
+  "https://www.twitch.tv/videos/2835700893": {
+    "timestamp": 1785710902,
+    "uploader": "tarik"
+  },
+  "https://www.twitch.tv/videos/2837574706": {
+    "timestamp": 1785895653,
+    "uploader": "TenZ"
+  },
+  "https://www.twitch.tv/videos/2837609436": {
+    "timestamp": 1785898579,
+    "uploader": "TenZ"
+  },
+  "https://www.twitch.tv/videos/2838188151": {
+    "timestamp": 1785961715,
+    "uploader": "tarik"
+  },
+  "https://www.twitch.tv/videos/2838472908": {
+    "timestamp": 1785983471,
+    "uploader": "TenZ"
+  },
+  "https://www.twitch.tv/videos/2839122567": {
+    "timestamp": 1786051948,
+    "uploader": "tarik"
+  },
+  "https://www.twitch.tv/videos/2839458136": {
+    "timestamp": 1786079466,
+    "uploader": "TenZ"
+  },
+  "https://www.twitch.tv/videos/2839954367": {
+    "timestamp": 1786133287,
+    "uploader": "tarik"
+  },
+  "https://www.twitch.tv/videos/2840245507": {
+    "timestamp": 1786155165,
+    "uploader": "sinatraa"
+  },
+  "https://www.twitch.tv/videos/2840253875": {
+    "timestamp": 1786155796,
+    "uploader": "TenZ"
+  },
+  "https://www.twitch.tv/videos/2840912067": {
+    "timestamp": 1786222126,
+    "uploader": "tarik"
+  },
+  "https://www.twitch.tv/videos/2840986940": {
+    "timestamp": 1786228046,
+    "uploader": "Sentinels"
+  },
+  "https://www.twitch.tv/videos/2841152712": {
+    "timestamp": 1786241142,
+    "uploader": "TenZ"
+  },
+  "https://www.twitch.tv/videos/2841196247": {
+    "timestamp": 1786244781,
+    "uploader": "sinatraa"
+  },
+  "https://www.twitch.tv/videos/2844896645": {
+    "timestamp": 1786605446,
+    "uploader": "sinatraa"
+  },
+  "https://www.twitch.tv/videos/2848222304": {
+    "timestamp": 1786917193,
+    "uploader": "Sentinels"
+  },
+  "https://www.twitch.tv/videos/2849692285": {
+    "timestamp": 1787067473,
+    "uploader": "shanks_ttv"
+  },
+  "https://www.twitch.tv/videos/2850217910": {
+    "timestamp": 1787106238,
+    "uploader": "aceu"
+  },
+  "https://www.twitch.tv/videos/2850365127": {
+    "timestamp": 1787124439,
+    "uploader": "aceu"
+  },
+  "https://www.twitch.tv/videos/2850553573": {
+    "timestamp": 1787149351,
+    "uploader": "Marved6"
+  },
+  "https://www.twitch.tv/videos/2850836632": {
+    "timestamp": 1787171592,
+    "uploader": "shanks_ttv"
+  },
+  "https://www.twitch.tv/videos/2851181605": {
+    "timestamp": 1787198209,
+    "uploader": "aceu"
+  },
+  "https://www.twitch.tv/videos/2851470503": {
+    "timestamp": 1787236447,
+    "uploader": "shanks_ttv"
+  },
+  "https://www.twitch.tv/videos/2851961079": {
+    "timestamp": 1787273712,
+    "uploader": "Marved6"
+  },
+  "https://www.twitch.tv/videos/2851966381": {
+    "timestamp": 1787274033,
+    "uploader": "Marved6"
+  },
+  "https://www.twitch.tv/videos/2851966515": {
+    "timestamp": 1787274039,
+    "uploader": "Marved6"
+  },
+  "https://www.twitch.tv/videos/2852091455": {
+    "timestamp": 1787284432,
+    "uploader": "aceu"
+  },
+  "https://www.twitch.tv/videos/2852254031": {
+    "timestamp": 1787310035,
+    "uploader": "shanks_ttv"
+  },
+  "https://www.twitch.tv/videos/2852288644": {
+    "timestamp": 1787314327,
+    "uploader": "s0mcs"
+  },
+  "https://www.twitch.tv/videos/2853261466": {
+    "timestamp": 1787401898,
+    "uploader": "s0mcs"
+  },
+  "https://www.twitch.tv/videos/2853408199": {
+    "timestamp": 1787415026,
+    "uploader": "shanks_ttv"
+  },
+  "https://www.twitch.tv/videos/2853603677": {
+    "timestamp": 1787428588,
+    "uploader": "Sentinels"
+  },
+  "https://www.twitch.tv/videos/2854400585": {
+    "timestamp": 1787504574,
+    "uploader": "s0mcs"
+  },
+  "https://www.twitch.tv/videos/2854558735": {
+    "timestamp": 1787514933,
+    "uploader": "Sentinels"
+  },
+  "https://www.twitch.tv/videos/2854596691": {
+    "timestamp": 1787517630,
+    "uploader": "shanks_ttv"
+  },
+  "https://www.twitch.tv/videos/2855214981": {
+    "timestamp": 1787585322,
+    "uploader": "Marved6"
+  },
+  "https://www.twitch.tv/videos/2855270961": {
+    "timestamp": 1787590148,
+    "uploader": "s0mcs"
+  },
+  "https://www.twitch.tv/videos/2856208577": {
+    "timestamp": 1787680135,
+    "uploader": "s0mcs"
+  },
+  "https://www.twitch.tv/videos/2856686447": {
+    "timestamp": 1787717427,
+    "uploader": "aceu"
+  },
+  "https://www.twitch.tv/videos/2856753846": {
+    "timestamp": 1787727677,
+    "uploader": "ardiis"
+  },
+  "https://www.twitch.tv/videos/2856834207": {
+    "timestamp": 1787741593,
+    "uploader": "Marved6"
+  },
+  "https://www.twitch.tv/videos/2856909489": {
+    "timestamp": 1787750347,
+    "uploader": "s0mcs"
+  },
+  "https://www.twitch.tv/videos/2857370573": {
+    "timestamp": 1787785964,
+    "uploader": "Zellsis"
+  },
+  "https://www.twitch.tv/videos/2857588867": {
+    "timestamp": 1787803144,
+    "uploader": "aceu"
+  },
+  "https://www.twitch.tv/videos/2857671774": {
+    "timestamp": 1787815295,
+    "uploader": "ardiis"
+  },
+  "https://www.twitch.tv/videos/2858072027": {
+    "timestamp": 1787857182,
+    "uploader": "Zellsis"
+  },
+  "https://www.twitch.tv/videos/2858263681": {
+    "timestamp": 1787871753,
+    "uploader": "johnqtcs"
+  },
+  "https://www.twitch.tv/videos/2858571354": {
+    "timestamp": 1787902265,
+    "uploader": "ardiis"
+  },
+  "https://www.twitch.tv/videos/2858580565": {
+    "timestamp": 1787903934,
+    "uploader": "GOFNS"
+  },
+  "https://www.twitch.tv/videos/2858735612": {
+    "timestamp": 1787924751,
+    "uploader": "Sliggytv"
+  },
+  "https://www.twitch.tv/videos/2858743236": {
+    "timestamp": 1787925515,
+    "uploader": "johnqtcs"
+  },
+  "https://www.twitch.tv/videos/2858754585": {
+    "timestamp": 1787926482,
+    "uploader": "Zellsis"
+  },
+  "https://www.twitch.tv/videos/2859066906": {
+    "timestamp": 1787950256,
+    "uploader": "Sliggytv"
+  },
+  "https://www.twitch.tv/videos/2859069661": {
+    "timestamp": 1787950474,
+    "uploader": "GOFNS"
+  },
+  "https://www.twitch.tv/videos/2859177586": {
+    "timestamp": 1787958456,
+    "uploader": "johnqtcs"
+  },
+  "https://www.twitch.tv/videos/2859513835": {
+    "timestamp": 1787988516,
+    "uploader": "ardiis"
+  },
+  "https://www.twitch.tv/videos/2859521648": {
+    "timestamp": 1787989787,
+    "uploader": "Sliggytv"
+  },
+  "https://www.twitch.tv/videos/2859523138": {
+    "timestamp": 1787990028,
+    "uploader": "GOFNS"
+  },
+  "https://www.twitch.tv/videos/2859739881": {
+    "timestamp": 1788015370,
+    "uploader": "ardiis"
+  },
+  "https://www.twitch.tv/videos/2859754139": {
+    "timestamp": 1788016439,
+    "uploader": "ThinkingMansValo"
+  },
+  "https://www.twitch.tv/videos/2859921727": {
+    "timestamp": 1788028306,
+    "uploader": "Subroza"
+  },
+  "https://www.twitch.tv/videos/2860043808": {
+    "timestamp": 1788036609,
+    "uploader": "Sliggytv"
+  },
+  "https://www.twitch.tv/videos/2860046029": {
+    "timestamp": 1788036778,
+    "uploader": "Zellsis"
+  },
+  "https://www.twitch.tv/videos/2860048446": {
+    "timestamp": 1788036947,
+    "uploader": "GOFNS"
+  },
+  "https://www.twitch.tv/videos/2860053312": {
+    "timestamp": 1788037276,
+    "uploader": "ThinkingMansValo"
+  },
+  "https://www.twitch.tv/videos/2860054139": {
+    "timestamp": 1788037333,
+    "uploader": "johnqtcs"
+  },
+  "https://www.twitch.tv/videos/2860465554": {
+    "timestamp": 1788073983,
+    "uploader": "ardiis"
+  },
+  "https://www.twitch.tv/videos/2860657901": {
+    "timestamp": 1788098130,
+    "uploader": "Sliggytv"
+  },
+  "https://www.twitch.tv/videos/2860701368": {
+    "timestamp": 1788101880,
+    "uploader": "GOFNS"
+  },
+  "https://www.twitch.tv/videos/2860704503": {
+    "timestamp": 1788102078,
+    "uploader": "ThinkingMansValo"
+  },
+  "https://www.twitch.tv/videos/2860706840": {
+    "timestamp": 1788102245,
+    "uploader": "johnqtcs"
+  },
+  "https://www.twitch.tv/videos/2860712288": {
+    "timestamp": 1788102684,
+    "uploader": "Zellsis"
+  },
+  "https://www.twitch.tv/videos/2860754083": {
+    "timestamp": 1788106000,
+    "uploader": "ThinkingMansValo"
+  },
+  "https://www.twitch.tv/videos/2860871564": {
+    "timestamp": 1788113970,
+    "uploader": "ThinkingMansValo"
+  },
+  "https://www.twitch.tv/videos/2860999192": {
+    "timestamp": 1788122521,
+    "uploader": "sinatraa"
+  },
+  "https://www.twitch.tv/videos/2861006562": {
+    "timestamp": 1788123077,
+    "uploader": "Sliggytv"
+  },
+  "https://www.twitch.tv/videos/2861009750": {
+    "timestamp": 1788123316,
+    "uploader": "GOFNS"
+  },
+  "https://www.twitch.tv/videos/2861013469": {
+    "timestamp": 1788123586,
+    "uploader": "ThinkingMansValo"
+  },
+  "https://www.twitch.tv/videos/2861016850": {
+    "timestamp": 1788123794,
+    "uploader": "johnqtcs"
+  },
+  "https://www.twitch.tv/videos/2861017729": {
+    "timestamp": 1788123852,
+    "uploader": "Zellsis"
+  },
+  "https://www.twitch.tv/videos/2861453674": {
+    "timestamp": 1788172150,
+    "uploader": "ardiis"
+  },
+  "https://www.twitch.tv/videos/2861791620": {
+    "timestamp": 1788203508,
+    "uploader": "Zellsis"
+  },
+  "https://www.twitch.tv/videos/2862333666": {
+    "timestamp": 1788260336,
+    "uploader": "ardiis"
+  },
+  "https://www.twitch.tv/videos/2862638337": {
+    "timestamp": 1788288621,
+    "uploader": "Mixwell"
+  },
+  "https://www.twitch.tv/videos/2862730447": {
+    "timestamp": 1788295902,
+    "uploader": "TenZ"
+  },
+  "https://www.twitch.tv/videos/2862901214": {
+    "timestamp": 1788308940,
+    "uploader": "johnqtcs"
+  },
+  "https://www.twitch.tv/videos/2864081219": {
+    "timestamp": 1788436364,
+    "uploader": "s0mcs"
+  },
+  "https://www.twitch.tv/videos/2864082532": {
+    "timestamp": 1788436538,
+    "uploader": "shanks_ttv"
+  },
+  "https://www.twitch.tv/videos/2864502583": {
+    "timestamp": 1788473179,
+    "uploader": "ShahZaM"
+  },
+  "https://www.twitch.tv/videos/2864635774": {
+    "timestamp": 1788483342,
+    "uploader": "johnqtcs"
+  },
+  "https://www.twitch.tv/videos/2864848467": {
+    "timestamp": 1788507629,
+    "uploader": "GOFNS"
+  },
+  "https://www.twitch.tv/videos/2864851690": {
+    "timestamp": 1788508271,
+    "uploader": "Sliggytv"
+  },
+  "https://www.twitch.tv/videos/2865125182": {
+    "timestamp": 1788540338,
+    "uploader": "Sliggytv"
+  },
+  "https://www.twitch.tv/videos/2865127471": {
+    "timestamp": 1788540512,
+    "uploader": "johnqtcs"
+  },
+  "https://www.twitch.tv/videos/2865139399": {
+    "timestamp": 1788541307,
+    "uploader": "ThinkingMansValo"
+  },
+  "https://www.twitch.tv/videos/2865239553": {
+    "timestamp": 1788548452,
+    "uploader": "Zellsis"
+  },
+  "https://www.youtube.com/watch?v=2siSQT_xMhg": {
+    "timestamp": 1788136607,
+    "uploader": "AloneVal"
+  },
+  "https://www.youtube.com/watch?v=2tiF8UOXaDM": {
+    "timestamp": 1788553915,
+    "uploader": "News Valorant"
+  },
+  "https://www.youtube.com/watch?v=5wghdCbRZQs": {
+    "timestamp": 1788089893,
+    "uploader": "ValoCook"
+  },
+  "https://www.youtube.com/watch?v=7H562nbROzk": {
+    "timestamp": 1788002324,
+    "uploader": "ValoCook"
+  },
+  "https://www.youtube.com/watch?v=9E5FPVKIKhM": {
+    "timestamp": 1788550535,
+    "uploader": "AloneVal"
+  },
+  "https://www.youtube.com/watch?v=9rJhnYJ5L1Q": {
+    "timestamp": 1788616538,
+    "uploader": "AloneVal"
+  },
+  "https://www.youtube.com/watch?v=B3uX0HVLGGI": {
+    "timestamp": 1788058096,
+    "uploader": "News Valorant"
+  },
+  "https://www.youtube.com/watch?v=CxXgGg9EjhY": {
+    "timestamp": 1788145383,
+    "uploader": "News Valorant"
+  },
+  "https://www.youtube.com/watch?v=FSQfdRd5I0Q": {
+    "timestamp": 1788543620,
+    "uploader": "ValoCook"
+  },
+  "https://www.youtube.com/watch?v=HlWxtbo2lrs": {
+    "timestamp": 1788208137,
+    "uploader": "ValoCook"
+  },
+  "https://www.youtube.com/watch?v=I4s8nz3buB4": {
+    "timestamp": 1788559095,
+    "uploader": "AloneVal"
+  },
+  "https://www.youtube.com/watch?v=K8Pj_2F1Vv0": {
+    "timestamp": 1788143465,
+    "uploader": "AloneVal"
+  },
+  "https://www.youtube.com/watch?v=LNyN3dR-Ia0": {
+    "timestamp": 1788192006,
+    "uploader": "Pedro Romero"
+  },
+  "https://www.youtube.com/watch?v=MB3fvReQz6U": {
+    "timestamp": 1788231712,
+    "uploader": "News Valorant"
+  },
+  "https://www.youtube.com/watch?v=Q-YML8Prtsk": {
+    "timestamp": 1788138335,
+    "uploader": "AloneVal"
+  },
+  "https://www.youtube.com/watch?v=TeDNS9kHMss": {
+    "timestamp": 1788560721,
+    "uploader": "AloneVal"
+  },
+  "https://www.youtube.com/watch?v=bs35m2Sey6M": {
+    "timestamp": 1788226241,
+    "uploader": "News Valorant"
+  },
+  "https://www.youtube.com/watch?v=emR5JUzqDlw": {
+    "timestamp": 1788568982,
+    "uploader": "AloneVal"
+  },
+  "https://www.youtube.com/watch?v=kxFovUqrYb4": {
+    "timestamp": 1788571897,
+    "uploader": "AloneVal"
+  },
+  "https://www.youtube.com/watch?v=lQF8eDRMslY": {
+    "timestamp": 1788004173,
+    "uploader": "ValoCook"
+  },
+  "https://www.youtube.com/watch?v=mWL40HlCans": {
+    "timestamp": 1788112122,
+    "uploader": "ValoCook"
+  },
+  "https://www.youtube.com/watch?v=rNh7Pus2ZTo": {
+    "timestamp": 1788098406,
+    "uploader": "Pedro Romero"
+  },
+  "https://www.youtube.com/watch?v=ySx5vfBYAhk": {
+    "timestamp": 1788145902,
+    "uploader": "AloneVal"
+  },
+  "https://www.youtube.com/watch?v=zredLRmSz4w": {
+    "timestamp": 1787928300,
+    "uploader": "ValoCook"
+  }
+}

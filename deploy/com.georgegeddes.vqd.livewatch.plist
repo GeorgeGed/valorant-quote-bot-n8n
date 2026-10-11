@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
+  "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.georgegeddes.vqd.livewatch</string>
+
+    <!-- bash -lc so the venv and .env are loaded the same way a manual run
+         would load them. Running the venv python directly would work, but the
+         pipeline reads API keys from .env and would fail silently at 3am. -->
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/bash</string>
+        <string>-lc</string>
+        <string>cd /Users/georgegeddes/valorant-quote-desk &amp;&amp; source .venv/bin/activate &amp;&amp; set -a &amp;&amp; . ./.env &amp;&amp; set +a &amp;&amp; exec python worker/live_watch.py --interval 300</string>
+    </array>
+
+    <key>RunAtLoad</key>
+    <true/>
+
+    <!-- Restart if it ever exits: a watcher that dies quietly is worse than
+         no watcher, because the morning looks the same either way. -->
+    <key>KeepAlive</key>
+    <true/>
+    <key>ThrottleInterval</key>
+    <integer>60</integer>
+
+    <key>StandardOutPath</key>
+    <string>/Users/georgegeddes/vqd-data/live_watch.log</string>
+    <key>StandardErrorPath</key>
+    <string>/Users/georgegeddes/vqd-data/live_watch.log</string>
+
+    <key>WorkingDirectory</key>
+    <string>/Users/georgegeddes/valorant-quote-desk</string>
+
+    <!-- Low priority: transcription is GPU-heavy and should never make the
+         machine feel slow while it is being used. -->
+    <key>Nice</key>
+    <integer>5</integer>
+    <key>ProcessType</key>
+    <string>Background</string>
+</dict>
+</plist>

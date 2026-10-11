@@ -1,0 +1,122 @@
+{
+  "id": "3fb3b1b9-af26-55ec-851e-de47ab314865",
+  "name": "VQD | 00 Startup Reconciliation",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "1d04e5a0-18f1-5c6e-af59-57cf88410cea",
+      "name": "Manual test trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const stamp = new Date().toISOString().replace(/\\.\\d{3}Z$/, 'Z');\nreturn [{json:{operation:'cycle',args:{settleMinutes:0},idempotencyKey:`startup:${stamp}`}}];"
+      },
+      "id": "5b455880-e58a-56b6-bd70-a839d4b951b8",
+      "name": "Compose immutable job request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        280,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.VQD_BRIDGE_URL + '/v1/jobs' }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 30000
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ JSON.stringify($json) }}"
+      },
+      "id": "85627321-3e69-5fc1-baed-f7e88cee3f05",
+      "name": "Submit quote-core job",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        560,
+        0
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "08b93fde-72a4-5fab-8a06-539aed887e40",
+          "name": "VQD Bridge Internal"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {},
+      "id": "548ed660-c6ca-5ccf-81b7-fffce3bc9fa6",
+      "name": "Submission recorded",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        840,
+        0
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Manual test trigger": {
+      "main": [
+        [
+          {
+            "node": "Compose immutable job request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compose immutable job request": {
+      "main": [
+        [
+          {
+            "node": "Submit quote-core job",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Submit quote-core job": {
+      "main": [
+        [
+          {
+            "node": "Submission recorded",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/London",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "none",
+    "saveExecutionProgress": true,
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner",
+    "errorWorkflow": "04da0a50-7836-534e-bf7e-f7a8b08974e7"
+  },
+  "versionId": "96390f90-1e00-5967-98bc-46b3e07deec6",
+  "tags": []
+}

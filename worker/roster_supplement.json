@@ -1,0 +1,495 @@
+{
+  "_meta": {
+    "purpose": "Streamers and retired players the pro-roster asset does not carry.",
+    "why": "config/roster.json is built from active competitive rosters, so retired players and full-time streamers are absent. Cards for them shipped with no flag at all. These entries are researched individually and cited, never inferred from a team's nationality — the rule exists because a vlr.gg CSS bug once made an entire roster read as American.",
+    "layering": "Merged UNDER config/roster.json: if the source asset gains one of these people, the source wins.",
+    "added": "2026-08-30",
+    "updated": "2026-09-18",
+    "last_supplemented": "2026-09-27"
+  },
+  "teams": {
+    "KC": {
+      "flag": "🇫🇷",
+      "flag_verified": true,
+      "source": "Karmine Corp is a French organisation (Paris, founded by Kameto and Prime). The shared asset carries country 'Europe' with a 🇪🇺 flag, which is a region placeholder, not a nationality — a card reading 'KC 🇪🇺' looks wrong to anyone who follows the team."
+    },
+    "TL": {
+      "flag": "🇳🇱",
+      "flag_verified": true,
+      "source": "Team Liquid is Dutch-founded (Netherlands, 2000). Same 'Europe' placeholder problem as KC."
+    },
+    "FNC": {
+      "flag": "🇬🇧",
+      "flag_verified": true,
+      "source": "Liquipedia (Fnatic): location United Kingdom. The shared asset carries the Europe placeholder, which reads as wrong on a card."
+    },
+    "GX": {
+      "flag": "🇬🇧",
+      "flag_verified": true,
+      "source": "Liquipedia (GIANTX): location United Kingdom, location2 Spain; the first location is used. The shared asset carries the Europe placeholder, which reads as wrong on a card."
+    },
+    "M8": {
+      "flag": "🇫🇷",
+      "flag_verified": true,
+      "source": "Gentle Mates is French. George, 2026-09-18: \"give the flags nationalities like mates being french\". The shared asset carries the Europe placeholder, which reads as wrong on a card."
+    },
+    "NAVI": {
+      "flag": "🇺🇦",
+      "flag_verified": true,
+      "source": "Liquipedia (Natus Vincere): location Ukraine. The shared asset carries the Europe placeholder, which reads as wrong on a card."
+    },
+    "PCF": {
+      "flag": "🇹🇷",
+      "flag_verified": true,
+      "source": "Liquipedia (PCIFIC Esports): location Turkey. The shared asset carries the Europe placeholder, which reads as wrong on a card."
+    },
+    "TH": {
+      "flag": "🇪🇸",
+      "flag_verified": true,
+      "source": "Liquipedia (Team Heretics): location Spain. The shared asset carries the Europe placeholder, which reads as wrong on a card."
+    },
+    "VIT": {
+      "flag": "🇫🇷",
+      "flag_verified": true,
+      "source": "Liquipedia (Team Vitality): location France. The shared asset carries the Europe placeholder, which reads as wrong on a card."
+    }
+  },
+  "players": [
+    {
+      "handle": "Subroza",
+      "name": "Yassine Taoufik",
+      "flag": "🇲🇦",
+      "flag_verified": true,
+      "team": null,
+      "aliases": [
+        "subroza",
+        "SUBROZA"
+      ],
+      "source": "Liquipedia: Canadian/Moroccan. Flag follows his own X display name, 'Subroza 🇲🇦' — self-identification beats a database's primary-nationality field.",
+      "role": "streamer / former player"
+    },
+    {
+      "handle": "aceu",
+      "name": "Brandon Winn",
+      "flag": "🇺🇸",
+      "flag_verified": true,
+      "team": "Sentinels",
+      "aliases": [
+        "Aceu",
+        "ACEU",
+        "acesu"
+      ],
+      "source": "Wikipedia + Liquipedia: born Indiana, US. Retired Apex/CS pro, Sentinels streamer.",
+      "role": "streamer"
+    },
+    {
+      "handle": "Sliggy",
+      "name": "Connor Blomfield",
+      "flag": "🇬🇧",
+      "flag_verified": true,
+      "team": null,
+      "aliases": [
+        "sliggy",
+        "SLIGGY"
+      ],
+      "source": "Team Liquid + EGW: British, former Team Liquid VALORANT head coach, now co-streamer.",
+      "role": "coach / caster / streamer"
+    },
+    {
+      "handle": "sinatraa",
+      "name": "Jay Won",
+      "flag": "🇺🇸",
+      "flag_verified": true,
+      "team": null,
+      "aliases": [
+        "Sinatraa",
+        "SINATRAA"
+      ],
+      "source": "Wikipedia + Liquipedia: born Shoreline, Washington, US.",
+      "role": "streamer / former player"
+    },
+    {
+      "handle": "Shanks",
+      "name": "Ryan Ngo",
+      "flag": "🇨🇦",
+      "flag_verified": true,
+      "team": "G2 Esports",
+      "aliases": [
+        "shanks",
+        "SHANKS",
+        "shanks_ttv",
+        "ShanksVAL"
+      ],
+      "source": "Liquipedia: Canadian/Vietnamese, G2 Esports streamer.",
+      "role": "streamer / former player"
+    },
+    {
+      "handle": "tarik",
+      "name": "Tarık Çelik",
+      "flag": "🇺🇸",
+      "flag_verified": true,
+      "team": "Sentinels",
+      "aliases": [
+        "Tarik",
+        "TARIK"
+      ],
+      "source": "Wikipedia + Liquipedia: born Brooklyn, New York, US; of Turkish descent. The flag is nationality, not heritage.",
+      "role": "streamer / watch party host"
+    },
+    {
+      "handle": "ardiis",
+      "name": "Ardis Svarenieks",
+      "flag": "🇱🇻",
+      "flag_verified": true,
+      "team": "Natus Vincere",
+      "aliases": [
+        "ARDIIS",
+        "Ardiis",
+        "icepaperhands"
+      ],
+      "source": "Liquipedia: Latvian/British, born Latvia. Fandom categorises him under 'Players Born in Latvia', so the birth country takes the flag.",
+      "role": "player"
+    },
+    {
+      "handle": "s0m",
+      "name": "Sam Oh",
+      "flag": "🇺🇸",
+      "flag_verified": true,
+      "team": "NRG",
+      "aliases": [
+        "s0mcs",
+        "S0M",
+        "som"
+      ],
+      "source": "Liquipedia: American, born June 2002. NRG content creator since stepping back from competition in Oct 2025.",
+      "role": "streamer / former player"
+    },
+    {
+      "handle": "TenZ",
+      "name": "Tyson Ngo",
+      "flag": "🇨🇦",
+      "flag_verified": true,
+      "team": null,
+      "aliases": [
+        "tenz",
+        "TENZ",
+        "Ten Z",
+        "tens"
+      ],
+      "source": "Liquipedia VALORANT: Tyson 'TenZ' Ngo is a retired Canadian player; VLR player/9 also lists CANADA.",
+      "role": "streamer / former player"
+    },
+    {
+      "handle": "inspire",
+      "name": "Kevin Ancheta",
+      "flag": "🇺🇸",
+      "flag_verified": false,
+      "team": null,
+      "aliases": [
+        "inspire_val",
+        "Inspire"
+      ],
+      "source": "UNVERIFIED — flag_verified is false so no flag is emitted. Confirm nationality before any card ships with one.",
+      "role": "player"
+    },
+    {
+      "handle": "mixwell",
+      "name": "Óscar Cañellas",
+      "flag": "🇪🇸",
+      "flag_verified": true,
+      "team": null,
+      "aliases": [
+        "Mixwell",
+        "MIXWELL"
+      ],
+      "source": "Liquipedia: 'Name: Óscar Cañellas, Nationality: Spain, Born: October 10, 1995'. Red Bull athlete profile gives birthplace Girona (Cataluña). Retired 2023; ex-G2 Esports EMEA IGL, now runs VCT EMEA watchparties.",
+      "role": "streamer / former player"
+    },
+    {
+      "handle": "TcK",
+      "name": "Heitor Tomazela",
+      "flag": "🇧🇷",
+      "flag_verified": true,
+      "team": "Cloud9",
+      "aliases": [
+        "tck",
+        "TcK10",
+        "tck10",
+        "TCK"
+      ],
+      "source": "Cloud9 official roster page: 'Heitor \"TcK\" Tomazela is a VALORANT streamer and content creator from São Paulo, Brazil.' Cloud9's official streamer since 2024.",
+      "role": "streamer"
+    },
+    {
+      "handle": "ShahZaM",
+      "name": "Shahzeb Khan",
+      "flag": "🇺🇸",
+      "flag_verified": true,
+      "team": null,
+      "aliases": [
+        "shahzam",
+        "SHAHZAM",
+        "Shahzam"
+      ],
+      "source": "Wikipedia: Shahzeb Asghar Khan, born October 8, 1993. Esports Earnings lists United States; 'American professional player of Pakistani descent'. The flag is nationality, not heritage — same rule as tarik.",
+      "role": "streamer / former player"
+    },
+    {
+      "handle": "Sacy",
+      "name": "Gustavo Rossi",
+      "flag": "🇧🇷",
+      "flag_verified": true,
+      "team": "MIBR",
+      "aliases": [
+        "sacy",
+        "SACY"
+      ],
+      "source": "Liquipedia + VLR.gg: Gustavo Rossi, Brazilian. MIBR announced him as VALORANT streamer 17 March 2025 after retiring from play.",
+      "role": "streamer / former player"
+    },
+    {
+      "handle": "ohnePixel",
+      "name": null,
+      "flag": "🇩🇪",
+      "flag_verified": true,
+      "team": null,
+      "aliases": [
+        "ohnepixel",
+        "OhnePixel",
+        "OHNEPIXEL"
+      ],
+      "source": "Nationality confirmed by George, 16 Sep 2026: German. CS/VALORANT watch-party streamer; Riot Flickr has no photo of him and Liquipedia has no player page, so there was nothing to cite before.",
+      "role": "streamer / watch party host"
+    },
+    {
+      "handle": "Coach Mini",
+      "name": "Jacob Harris",
+      "flag": "🇬🇧",
+      "flag_verified": true,
+      "team": null,
+      "aliases": [
+        "coachmini",
+        "coach mini",
+        "CoachMini"
+      ],
+      "source": "Nationality confirmed by George, 16 Sep 2026: British. EMEA coach and streamer; distinct from the player 'Mini' (Turkish) in player_flags.json. Liquipedia page \"Mini (British coach)\": Jacob Harris, United Kingdom, twitch coachmini. Added as a Twitch source 19 September.",
+      "role": "coach / streamer",
+      "liquipedia_page": "Mini (British coach)"
+    },
+    {
+      "handle": "Hiko",
+      "name": "Spencer Martin",
+      "flag": "🇺🇸",
+      "flag_verified": true,
+      "team": null,
+      "aliases": [
+        "hiko",
+        "HIKO"
+      ],
+      "role": "streamer / former player",
+      "source": "Liquipedia (Hiko): country United States, twitch hiko, status Retired. Checked 2026-09-18 when he was added as a Twitch source."
+    },
+    {
+      "handle": "curry",
+      "name": "Rahul Nemani",
+      "flag": "🇺🇸",
+      "flag_verified": true,
+      "team": null,
+      "aliases": [
+        "Curry",
+        "CURRY"
+      ],
+      "role": "player / streamer",
+      "source": "Liquipedia (Curry): country United States, twitch curry, status Active. Checked 2026-09-18 when he was added as a Twitch source."
+    },
+    {
+      "handle": "Sideshow",
+      "name": "Josh Wilkinson",
+      "flag": "🇬🇧",
+      "flag_verified": true,
+      "team": null,
+      "aliases": [
+        "sideshow",
+        "SIDESHOW"
+      ],
+      "role": "caster / analyst",
+      "source": "Liquipedia (Sideshow): Infobox commentator, country United Kingdom. Checked 2026-09-18: AloneVal's uploads are almost all Sideshow, and every one of those cards shipped with no flag."
+    },
+    {
+      "handle": "meco1e",
+      "real_name": "Cole Lewis",
+      "nationality": "US",
+      "flag": "🇺🇸",
+      "flag_verified": true,
+      "role": "assistant coach",
+      "aliases": [],
+      "team": null,
+      "verified": true,
+      "note": "left a VCT roster before the 27 September 2026 sync; kept so a card about them still carries a flag",
+      "source": "vlr.gg team page, read by refresh_roster.py before the 2026-09-27 sync"
+    },
+    {
+      "handle": "ENGH",
+      "real_name": "Andrey Sholokhov",
+      "nationality": "RU",
+      "flag": "🇷🇺",
+      "flag_verified": true,
+      "role": "head coach",
+      "aliases": [],
+      "team": null,
+      "verified": true,
+      "note": "left a VCT roster before the 27 September 2026 sync; kept so a card about them still carries a flag",
+      "source": "vlr.gg team page, read by refresh_roster.py before the 2026-09-27 sync"
+    },
+    {
+      "handle": "UnknowN",
+      "real_name": "Minseong Kim",
+      "nationality": "KR",
+      "flag": "🇰🇷",
+      "flag_verified": true,
+      "role": "staff",
+      "aliases": [],
+      "team": null,
+      "verified": true,
+      "note": "left a VCT roster before the 27 September 2026 sync; kept so a card about them still carries a flag",
+      "source": "vlr.gg team page, read by refresh_roster.py before the 2026-09-27 sync"
+    },
+    {
+      "handle": "Psiarthurleon",
+      "real_name": "Arthur Leon",
+      "nationality": "BR",
+      "flag": "🇧🇷",
+      "flag_verified": true,
+      "role": "staff",
+      "aliases": [],
+      "team": null,
+      "verified": true,
+      "note": "left a VCT roster before the 27 September 2026 sync; kept so a card about them still carries a flag",
+      "source": "vlr.gg team page, read by refresh_roster.py before the 2026-09-27 sync"
+    },
+    {
+      "handle": "Jhein",
+      "real_name": "Cristian Camaño",
+      "nationality": "AR",
+      "flag": "🇦🇷",
+      "flag_verified": true,
+      "role": "assistant coach",
+      "aliases": [],
+      "team": null,
+      "verified": true,
+      "note": "left a VCT roster before the 27 September 2026 sync; kept so a card about them still carries a flag",
+      "source": "vlr.gg team page, read by refresh_roster.py before the 2026-09-27 sync"
+    },
+    {
+      "handle": "Flynn",
+      "real_name": "Alaa Nasrallah",
+      "nationality": "DZ",
+      "flag": "🇩🇿",
+      "flag_verified": true,
+      "role": "analyst",
+      "aliases": [],
+      "team": null,
+      "verified": true,
+      "note": "left a VCT roster before the 27 September 2026 sync; kept so a card about them still carries a flag",
+      "source": "vlr.gg team page, read by refresh_roster.py before the 2026-09-27 sync"
+    },
+    {
+      "handle": "Warbirds",
+      "real_name": "Evan Olzem",
+      "nationality": "US",
+      "flag": "🇺🇸",
+      "flag_verified": true,
+      "role": "assistant coach",
+      "aliases": [],
+      "team": null,
+      "verified": true,
+      "note": "left a VCT roster before the 27 September 2026 sync; kept so a card about them still carries a flag",
+      "source": "vlr.gg team page, read by refresh_roster.py before the 2026-09-27 sync"
+    },
+    {
+      "handle": "Bacon9",
+      "real_name": "Jake Lloyd",
+      "nationality": "GB",
+      "flag": "🇬🇧",
+      "flag_verified": true,
+      "role": "analyst",
+      "aliases": [],
+      "team": null,
+      "verified": true,
+      "note": "left a VCT roster before the 27 September 2026 sync; kept so a card about them still carries a flag",
+      "source": "vlr.gg team page, read by refresh_roster.py before the 2026-09-27 sync"
+    },
+    {
+      "handle": "Spin",
+      "real_name": "Peter Bradford",
+      "nationality": "GB",
+      "flag": "🇬🇧",
+      "flag_verified": true,
+      "role": "head coach",
+      "aliases": [],
+      "team": null,
+      "verified": true,
+      "note": "left a VCT roster before the 27 September 2026 sync; kept so a card about them still carries a flag",
+      "source": "vlr.gg team page, read by refresh_roster.py before the 2026-09-27 sync"
+    },
+    {
+      "handle": "Fluctra",
+      "real_name": "",
+      "nationality": "",
+      "flag": "",
+      "flag_verified": false,
+      "role": "manager",
+      "aliases": [],
+      "team": null,
+      "verified": true,
+      "note": "left a VCT roster before the 27 September 2026 sync; kept so a card about them still carries a flag",
+      "source": "vlr.gg team page, read by refresh_roster.py before the 2026-09-27 sync"
+    },
+    {
+      "handle": "FIN",
+      "real_name": "Franklin Ascencio",
+      "nationality": "US",
+      "flag": "🇺🇸",
+      "flag_verified": true,
+      "role": "coach",
+      "aliases": [],
+      "team": null,
+      "verified": true,
+      "note": "left a VCT roster before the 27 September 2026 sync; kept so a card about them still carries a flag",
+      "source": "vlr.gg team page, read by refresh_roster.py before the 2026-09-27 sync"
+    },
+    {
+      "handle": "Rob Moore",
+      "real_name": "Rob Moore",
+      "nationality": "",
+      "flag": "",
+      "role": "owner",
+      "flag_verified": false,
+      "aliases": [
+        "rob more",
+        "robmoore"
+      ],
+      "team": null,
+      "verified": true,
+      "note": "left a VCT roster before the 27 September 2026 sync; kept so a card about them still carries a flag",
+      "source": "vlr.gg team page, read by refresh_roster.py before the 2026-09-27 sync"
+    },
+    {
+      "handle": "Kyedae",
+      "name": "Kyedae Shymko",
+      "flag": "🇨🇦",
+      "flag_verified": true,
+      "team": null,
+      "aliases": [
+        "kyedae",
+        "KYEDAE",
+        "kydae",
+        "kiyedae",
+        "kayedae"
+      ],
+      "source": "Liquipedia (page Kyedae, country=Canada): Canadian streamer, last worked for 100 Thieves as a streamer, last played for Disguised GC. Read 28 September 2026.",
+      "role": "streamer",
+      "liquipedia_page": "Kyedae"
+    }
+  ]
+}

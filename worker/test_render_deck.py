@@ -1,0 +1,276 @@
+"""The review deck's buttons must never fail silently.
+
+The first deck shipped with dead Approve buttons. The cause was one line:
+
+    if (window.hermes && window.hermes.send) window.hermes.send(prompt);
+
+`window.hermes` exists for INLINE widgets only, not in the preview pane where
+the deck was opened. Every click did nothing, showed nothing, and logged
+nothing — the worst kind of failure, because the page looked correct.
+
+So the contract is: a click always changes the page, whether or not the
+bridge is there. These tests parse the generated HTML/JS for that guarantee.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+from pathlib import Path
+
+import pytest
+
+import render_deck
+from render_deck import build
+
+CARDS = [
+    {
+        "tweetDraft": '🎙️ FNS 🇨🇦 on Paper Rex:\n\n"They overheat."\n\n[FNS Stream, Aug 29]',
+        "vodUrl": "https://www.twitch.tv/videos/2860048446",
+        "startSeconds": 3725.0, "endSeconds": 3730.0,
+        "verbatimQuote": "They overheat.", "shelfLife": "evergreen",
+        "_streamer": "fns", "aboutTeam": "Paper Rex", "images": [],
+        "verify": [], "imageWarnings": [],
+    },
+    {
+        "tweetDraft": '🎙️ Sliggy 🇬🇧 on KC:\n\n"Greatest bounce back."\n\n[Sliggy Stream, Aug 30]',
+        "vodUrl": "https://www.youtube.com/watch?v=abc12345678",
+        "startSeconds": 60.0, "endSeconds": 64.0,
+        "verbatimQuote": "Greatest bounce back.", "shelfLife": "week",
+        "_streamer": "sliggy", "aboutTeam": "Karmine Corp", "images": [],
+        "verify": ["'Kyson' is not in roster.json"], "imageWarnings": [],
+    },
+]
+
+
+@pytest.fixture
+def page():
+    return build(CARDS)
+
+
+def embedded_cards(html: str) -> list[dict]:
+    match = re.search(r"const CARDS = (\[.*?\]);\n", html, re.S)
+    assert match, "card payload not embedded"
+    return json.loads(match.group(1))
+
+
+# ----------------------------------------------------- one scrollable page
+
+def test_every_card_is_on_the_page_at_once(page):
+    """Not one-at-a-time: the editor asked to scroll through all of them."""
+    assert len(embedded_cards(page)) == len(CARDS)
+
+
+def test_no_paging_state_remains(page):
+    """The old deck advanced an index on each verdict. It must not any more."""
+    assert "at++" not in page
+    assert "function next()" not in page
+
+
+def test_cards_render_into_a_scrolling_list(page):
+    assert "deck.appendChild(el)" in page
+    assert "position: sticky" in page          # header stays while scrolling
+
+
+# --------------------------------------------------- the bridge, and its absence
+
+def test_no_silent_no_op_bridge(page):
+    """The exact line that shipped dead buttons must not come back."""
+    assert "if (window.hermes && window.hermes.send) window.hermes.send(prompt);" not in page
+
+
+def test_bridge_reports_which_path_it_took(page):
+    """send/blocked/nobridge — the caller must be able to tell them apart."""
+    for outcome in ("'sent'", "'blocked'", "'nobridge'"):
+        assert outcome in page
+
+
+def test_a_missing_bridge_is_shown_not_swallowed(page):
+    assert "no chat bridge on this page" in page
+    assert "fallback" in page                  # the copyable prompt box
+
+
+def test_a_click_always_marks_the_card(page):
+    """State changes before the bridge is even attempted."""
+    assert "host.dataset.state = verdict" in page
+    assert "b.disabled = true" in page
+
+
+def test_parent_frame_bridge_is_tried_too(page):
+    """Inline widgets render in an iframe; the bridge may be on the parent."""
+    assert "window.parent.hermes" in page
+
+
+# ------------------------------------------------------------- the prompts
+
+def test_approve_prompt_says_do_not_post(page):
+    assert "Do not post it." in page
+
+
+# --------------------------------------------------- composing on X for real
+
+def test_the_button_cannot_publish(page):
+    """The never-post guarantee, checked on the generated page.
+
+    Nothing here opens X at all now — the operator does that themselves — so
+    the page must contain no post control and no submit shortcut.
+    """
+    for forbidden in ['data-testid="tweetButton"',
+                      "tweetButtonInline",
+                      "metaKey: true, key: 'Enter'",
+                      "ctrlKey: true, key: 'Enter'"]:
+        assert forbidden not in page, f"page contains a publish path: {forbidden}"
+
+
+def test_the_exact_card_text_is_what_gets_copied(page):
+    """Copied from card.text — never a rebuilt or re-escaped string."""
+    assert "writeText(card.text)" in page
+
+
+def test_no_popup_is_opened(page):
+    """The popup route was removed at the operator's request.
+
+    X's intent URL did not fill the composer for them, and window.open added a
+    popup blocker to fight for no benefit. Copy and download are what work.
+    """
+    code = "\n".join(l for l in page.splitlines() if not l.strip().startswith("//"))
+    assert "window.open" not in code
+
+
+def test_the_encoded_text_round_trips_exactly():
+    """The prefill must not alter the card.
+
+    This is the claim the earlier clipboard-only version was built to avoid,
+    so it is worth asserting rather than assuming: percent-encoding preserves
+    the blank lines that ARE the card format.
+    """
+    import urllib.parse
+    text = CARDS[0]["tweetDraft"]
+    assert urllib.parse.unquote(urllib.parse.quote(text, safe="")) == text
+    assert text.count("\n\n") >= 1, "fixture must contain the blank lines at issue"
+
+
+def test_downloads_are_staggered(page):
+    """Chrome drops multiple downloads fired in one tick.
+
+    The second image never arrived, which read as 'only one image works'.
+    """
+    body = page.split("function saveImages")[1]
+    assert "setTimeout" in body
+    assert "i * 400" in body
+
+
+def test_images_are_inlined_only_when_asked():
+    """Full-size files multiply the page size, so a review deck omits them."""
+    review = build(CARDS)
+    payload = json.loads(
+        re.search(r"const CARDS\s*=\s*(\[.*?\]);", review, re.S).group(1))
+    assert payload[0]["files"] == []
+
+
+def test_a_missing_image_file_never_breaks_the_page():
+    """A path that does not exist yields no file, not an exception."""
+    card = dict(CARDS[0])
+    card["images"] = [{"path": "/nowhere/missing.jpg", "subject": "X"}]
+    html = build([card], with_downloads=True)
+    payload = json.loads(
+        re.search(r"const CARDS\s*=\s*(\[.*?\]);", html, re.S).group(1))
+    assert payload[0]["files"] == [""]
+
+
+def test_saving_images_reports_when_the_deck_has_none(page):
+    """Silent no-ops are the bug this whole file exists for."""
+    assert "built without image downloads" in page
+
+
+def test_prompts_carry_the_card_id(page):
+    assert "id ${card.id}" in page
+
+
+def test_reject_prompt_feeds_the_selection_prompt(page):
+    assert "selection prompt learns" in page
+
+
+# ------------------------------------------------------------- card content
+
+def test_vod_deep_link_uses_the_right_separator(page):
+    """YouTube needs &t=, Twitch needs ?t= — a wrong one lands on the VOD start."""
+    assert "card.vod.includes('youtube') ? '&t=' : '?t='" in page
+
+
+def test_over_length_cards_are_flagged(page):
+    assert "card.chars > 280" in page
+
+
+def test_verify_notes_reach_the_page(page):
+    assert "Kyson" in page
+
+
+def test_html_in_a_quote_cannot_break_the_page():
+    """A quote is speech, and speech can contain anything.
+
+    A literal "</script>" in the data ends the script block early and breaks
+    the whole page — the browser does not care that it sits inside a JSON
+    string. It must be escaped in the payload AND in the rendered card.
+    """
+    hostile = dict(CARDS[0],
+                   tweetDraft='<script>window.PWNED=1</script> & "quoted"',
+                   verbatimQuote="x")
+    html = build([hostile])
+
+    # The script block must not be terminated by the data.
+    assert "</script>" not in html[:html.rindex("</script>")]
+    # ...and the payload still decodes back to exactly what was said.
+    assert embedded_cards(html)[0]["text"] == '<script>window.PWNED=1</script> & "quoted"'
+
+
+def test_atomic_deck_publish_keeps_old_file_until_complete_replace(
+        tmp_path, monkeypatch):
+    out = tmp_path / "sep07.html"
+    out.write_text("old complete deck")
+    real_replace = os.replace
+    observed = []
+
+    def checked_replace(source, destination):
+        observed.append((Path(source).read_text(), Path(destination).read_text()))
+        real_replace(source, destination)
+
+    monkeypatch.setattr(render_deck.os, "replace", checked_replace)
+    render_deck.atomic_write_text(out, "new complete deck")
+
+    assert observed == [("new complete deck", "old complete deck")]
+    assert out.read_text() == "new complete deck"
+    assert list(tmp_path.glob("*.tmp")) == []
+
+
+# A held card kept its topic. Replacing the whole header line with "UNVERIFIED
+# SPEAKER:" threw the lead-in away too, so the card read as a contextless
+# fragment — George, 20 September: "the quotes are missing context sometimes".
+
+def test_a_held_card_keeps_its_topic_but_loses_the_name():
+    import render_deck
+
+    html = render_deck.build([{
+        "_streamer": "subroza",
+        "leadIn": "his last two games",
+        "voiceUnverified": True,
+        "tweetDraft": '🎙️ Subroza 🇲🇦 on his last two games:\n\n'
+                      '"These last two games have been so bad"',
+        "images": [],
+    }])
+    assert "UNVERIFIED SPEAKER on his last two games:" in html
+    assert "Subroza 🇲🇦 on his last two games" not in html
+
+
+def test_a_held_card_with_no_lead_in_still_hides_the_name():
+    import render_deck
+
+    html = render_deck.build([{
+        "_streamer": "subroza",
+        "voiceUnverified": True,
+        "tweetDraft": '🎙️ Subroza 🇲🇦 on something:\n\n"a take"',
+        "images": [],
+    }])
+    assert "UNVERIFIED SPEAKER:" in html
+    assert "Subroza 🇲🇦" not in html

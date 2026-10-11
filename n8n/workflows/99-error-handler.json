@@ -1,0 +1,56 @@
+{
+  "id": "04da0a50-7836-534e-bf7e-f7a8b08974e7",
+  "name": "VQD | 99 Workflow Error",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "31b257de-00f2-50ba-8cd6-d58cbe022695",
+      "name": "Workflow error",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const execution=$json.execution||{}; const workflow=$json.workflow||{};\nreturn [{json:{workflow:String(workflow.name||'unknown').slice(0,120),executionId:String(execution.id||''),message:String(execution.error?.message||'workflow failed').replace(/Bearer\\s+\\S+/gi,'Bearer [REDACTED]').slice(0,500),observedAt:new Date().toISOString()}}];"
+      },
+      "id": "d4b2a725-e21e-54fe-9912-6148ce4a333b",
+      "name": "Sanitize failure",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        280,
+        0
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Workflow error": {
+      "main": [
+        [
+          {
+            "node": "Sanitize failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/London",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "saveExecutionProgress": true,
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "versionId": "dc4ad214-791e-5587-b861-e3ea77186cde",
+  "tags": []
+}

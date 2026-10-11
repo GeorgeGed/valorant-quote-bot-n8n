@@ -1,0 +1,1259 @@
+"""Does a quote actually say something?
+
+Two cards were rejected by the editor for reasons a commentary filter cannot
+see. Both read as takes. Neither carried information:
+
+    "This is why I'm washed up as fuck. Right here. These kids are way ahead
+     of me."
+        -> "this has no info, what is the example? we aren't describing
+            anything here"
+
+    "The game left me a long time ago. I don't know why I came back."
+        -> "why i came back? he's retired, did he reference him coming back to
+            play at a certain point?"
+
+The first is pure deixis: "this", "right here" point at something on screen
+that the reader cannot see. Strip the screen away and nothing remains.
+
+The second has an unresolved referent — "came back" to what, and when? — and
+the LEAD-IN quietly supplied an answer the quote never gave. That is the more
+dangerous failure: the card asserts a context the speaker did not.
+
+The two that were approved both name a subject and make a checkable claim:
+
+    "...the same thing that's held them back this whole time, which is
+     overheating."                                 (named team, named flaw)
+
+    "dgzin ... has had more first kills versus aspas."
+                                                   (named players, a number)
+
+So the test is: does the quote name WHO or WHAT it is about, and say something
+specific enough to be checked or argued with?
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from typing import Sequence
+
+# Words that point at something outside the text. A quote built only from these
+# describes a moment the reader cannot see.
+DEICTIC = re.compile(
+    r"\b(?:this|that|these|those|here|there|right here|right there|"
+    r"like this|like that|it)\b",
+    re.I,
+)
+
+# A quote needs a subject the reader can identify without watching the stream.
+NAMES_A_SUBJECT = re.compile(
+    r"\b(?:"
+    # Team and org shorthands seen in this scene.
+    r"prx|paper rex|sentinels|sen|nrg|g2|fnatic|fnc|loud|furia|mibr|leviatan|"
+    r"kru|c9|cloud9|100t|eg|evil geniuses|drx|t1|gen\.?g|dfm|zeta|talon|rrq|"
+    r"varrel|bbl|fut|kc|karmine|team liquid|tl|navi|vitality|heretics|apeks|"
+    r"giantx|koi|secret|xlg|edg|bilibili|tec|nova|dgzin|aspas|"
+    # Scene-level nouns.
+    r"region|regions|emea|americas|pacific|china|na\b|eu\b|kr\b|br\b|"
+    r"meta|patch|agent|map|split|season|year|tournament|champions|champs|"
+    r"masters|playoffs|bracket|roster|team|teams|player|players|coach|"
+    r"duelist|controller|initiator|sentinel|lurker|igl|"
+    # Ranks and queue types. "Radiant lobbies are full of smurfs" names a
+    # real, checkable subject; the gate rejected it for naming nobody.
+    r"radiant|immortal|ascendant|diamond|platinum|gold|silver|iron|"
+    r"ranked|rank|solo ?queue|solo ?q|comp|competitive|lobby|lobbies|"
+    r"matchmaking|mmr|elo|smurf|smurfs|smurfing|"
+    # Agents by name — a take about Neon or Vyse has a subject.
+    r"jett|raze|neon|yoru|phoenix|reyna|iso|waylay|"
+    r"omen|brimstone|astra|harbor|clove|viper|"
+    r"sova|breach|skye|kayo|fade|gekko|tejo|"
+    r"killjoy|cypher|sage|chamber|deadlock|vyse|"
+    # Weapons and economy.
+    r"vandal|phantom|operator|odin|judge|sheriff|classic|econ|eco"
+    r")\b",
+    re.I,
+)
+
+# A claim worth posting says something measurable, comparative, or evaluative.
+CARRIES_A_CLAIM = re.compile(
+    r"\b(?:"
+    r"most|least|best|worst|better|worse|more|less|fewer|first|only|never|"
+    r"always|every|nobody|everyone|should|shouldn't|need|needs|has to|"
+    r"underrated|overrated|washed|cracked|insane|broken|consistent|"
+    r"inconsistent|problem|issue|mistake|flaw|strength|weakness|"
+    r"because|reason|why|the thing is|held them back|"
+    r"\d+"
+    r")\b",
+    re.I,
+)
+
+# A quote can also earn its place by stating a view about how the game or the
+# scene works, even without a comparative. "You just get humbled sometimes" is
+# a philosophy, not a measurement, and the editor approved it.
+STATES_A_VIEW = re.compile(
+    r"\b(?:"
+    r"humbled|humbling|deserve|deserves|earned|proves|shows|means|"
+    r"i think|i feel|i believe|honestly|genuinely|truly|"
+    r"good thing|bad thing|the way|that's how|it's how|"
+    r"can understand|makes sense|fair|unfair|concern|concerning|"
+    r"impressive|disappointing|surprising|expected|"
+    # Statements about the speaker's own future or career. A former pro
+    # saying "I'll never go back to playing full time" is one of the most
+    # postable things they can say, and it was rejected for stating no view.
+    r"i'?ll never|i will never|i'?m never|i am never|i'?d never|"
+    r"i'?ll always|i'?m done|i'?m finished|i quit|i retired|"
+    r"never going back|not worth it|worth it|"
+    r"i miss|i regret|i'?d rather|i used to|i don'?t think i|"
+    # Verdicts delivered as a consequence rather than an opinion phrase.
+    # "Radiant lobbies are full of smurfs and it's killing the game" states a
+    # clear view and was rejected for stating none.
+    r"killing the game|ruining|ruined|destroying|saved|carried|"
+    r"full of|nobody|no one|everybody|everyone|always|never|"
+    r"the problem|the issue|the worst|the best|so bad|so good"
+    r")\b",
+    re.I,
+)
+
+# Words that cannot legitimately end a sentence. A period after one of these
+# is a transcription artifact, not a beat: "punish teams that maybe." is a
+# fragment the speaker never finished.
+DANGLING_BEFORE_BREAK = {
+    "and", "but", "or", "so", "that", "which", "who", "the", "a", "an",
+    "maybe", "like", "if", "when", "because", "to", "of", "in", "on", "at",
+    "is", "was", "were", "with", "for", "my", "your", "their", "his", "her",
+}
+
+# Words that leave a quote hanging when it ends on them, beyond the dangling
+# set above. "there's anyone better in" wants an object that never arrives.
+TRAILING_INCOMPLETE = {
+    "than", "about", "from", "into", "over", "under", "between", "against",
+    "before", "after", "during", "without", "within", "through", "towards",
+    "like", "versus", "vs", "per", "via", "upon", "unless", "until", "while",
+    "whether", "though", "although", "since", "despite", "including",
+    # Interrogatives and relatives cannot close a thought. A shanks card
+    # ended "...when you're, like, doing it. Though what" — the span was cut
+    # mid-word, and because the string had no trailing punctuation to check,
+    # nothing caught it.
+    "what", "why", "how", "where", "whose", "whom", "whatever", "however",
+    # Bare comparatives and quantifiers wanting a noun that never arrives.
+    "more", "less", "most", "least", "every", "each", "some", "any", "both",
+}
+
+# Above this length, a quote with no sentence break is a run-on. Cards 1-3
+# lines long read well; a single thirty-word breath does not.
+RUN_ON_WORD_LIMIT = 22
+
+# A silence between two words long enough to be a beat the speaker gave. On a
+# transcript whisper punctuated properly (TenZ, 30 September 2026: 71 marks
+# over 480 words) 24 of the 479 word gaps clear this, against 71 marks — so it
+# is a little stricter than his punctuation, which is the safe direction.
+# Inside a continuous phrase the aligner reports 0.0-0.1s.
+PAUSE_BREAK_SECONDS = 0.28
+
+# The ceiling when a transcript offers NO evidence of beats at all: no
+# punctuation anywhere AND a word alignment with no silence in it.
+#
+# This is deliberately NOT a run-on test. On the FNS clip of 30 September the
+# five quotes the rail threw away ran 25-40 words and each contained four or
+# five complete statements, while the genuine single-breath run-on in
+# reads_as_a_run_on's docstring is 34 words. Length cannot tell those apart, so
+# it is not asked to: it only caps how much unbroken text a card will carry.
+# The prompt asks the model for 8-45 words, so 45 is the cap it already works
+# to.
+NO_EVIDENCE_WORD_LIMIT = 45
+
+# Phrases that promise a point and never deliver one.
+EMPTY_GESTURES = re.compile(
+    r"\b(?:you know what i mean|if that makes sense|whatever|i don't know|"
+    r"i dunno|or something|kind of thing|blah blah)\b",
+    re.I,
+)
+
+
+def substance_score(text: str) -> dict:
+    """Measure how much a quote stands on its own.
+
+    Returns the raw counts so a rejection can explain itself rather than
+    reporting an opaque score.
+    """
+    words = text.split()
+    deictic = len(DEICTIC.findall(text))
+    return {
+        "words": len(words),
+        "deictic": deictic,
+        "deicticRatio": round(deictic / max(1, len(words)), 3),
+        "namesSubject": bool(NAMES_A_SUBJECT.search(text)),
+        "carriesClaim": bool(CARRIES_A_CLAIM.search(text)),
+        "emptyGestures": len(EMPTY_GESTURES.findall(text)),
+    }
+
+
+def repeated_sentence_note(text: str) -> str | None:
+    """Flag an identical sentence said twice in a row.
+
+    A speaker really does repeat themselves for emphasis, and whisper really
+    does loop on sparse audio — from text alone the two are indistinguishable.
+    Cutting the repeat would edit a quote that might be accurate; keeping it
+    silently ships a possible artifact. So the card keeps the words and the
+    reviewer gets told to listen, which is what the clip is for.
+    """
+    sentences = [s.strip().lower() for s in re.split(r"(?<=[.!?])\s+", text) if s.strip()]
+    for earlier, later in zip(sentences, sentences[1:]):
+        a = re.sub(r"^(?:but|and|or|so)\s+", "", earlier).rstrip(".!?")
+        b = re.sub(r"^(?:but|and|or|so)\s+", "", later).rstrip(".!?")
+        if not b or len(b.split()) < 4:
+            continue
+        # The repeat is often a trailing clause of the previous sentence rather
+        # than a whole sentence: "...aren't great, but they just know what
+        # they're doing. But they just know what they're doing." Comparing the
+        # tail of the earlier sentence catches that; comparing whole sentences
+        # missed it entirely.
+        if a == b or a.endswith(b):
+            return (
+                f"the line '{later.rstrip('.!?')}' appears twice in a row — "
+                "he may have repeated himself, or the transcriber may have "
+                "looped. Listen to the clip before posting."
+            )
+    return None
+
+
+# Explicit discussion of a different game. Generic competitive words such as
+# "rank", "pro", "team", and "game" do not turn FIFA chat into VALORANT
+# content; that exact card shipped because ON_TOPIC accepted all four.
+OTHER_GAME = re.compile(
+    r"\b(?:FIFA|EA\s*FC|League of Legends|Dota\s*2?|GTA\s*(?:V|5)?|"
+    r"Minecraft|Apex(?: Legends)?|Overwatch\s*2?|Fortnite|Clash Royale|"
+    r"PUBG|Rocket League|Marvel Rivals|Call of Duty|Warzone|mobile games?)\b",
+    re.I,
+)
+
+# A cross-game comparison is still useful only when it literally anchors itself
+# to VALORANT or VCT. Event/rank/map words are shared by other games: FIFA has
+# champions, Apex has Masters, and generic names such as Haven are ambiguous.
+# Another game's own vocabulary, for talk that never names the game. trent, 21 September: "If those heroes hadn't
+# been meta he would have been even more broken", on "Techies surviving the TI meta". Dota, not VALORANT, and it
+# passed because "meta" is a scene word. VALORANT says agents, never heroes.
+OTHER_GAME_TERMS = re.compile(
+    r"\b(?:heroes|hero pool|techies|roshan|aegis|invoker|pudge|the international|"
+    r"mid lane|top lane|bot lane|laning|last hits?|creeps?|baron|dragon soul|summoners?)\b",
+    re.I,
+)
+# Dota's world championship, written TI or TI12. Case-sensitive: "ti" in speech is not the event.
+TI_EVENT = re.compile(r"\bTI\s?\d{0,2}\b")
+
+# Another sport, which the game words never caught: ardiis on a Liverpool defender —
+# "If he didn't have his height He might be one of the worst football players" — shipped
+# on George's deck of 28 September 2026 because "players" is a scene word.
+OTHER_SPORT = re.compile(
+    r"\b(?:football|footballer|footballers|soccer|basketball|baseball|cricket|rugby|"
+    r"golf|tennis|boxing|mma|ufc|nba|nfl|mlb|nhl|premier league|champions league|"
+    r"la liga|serie a|bundesliga|formula\s?1|f1 (?:race|driver|team|season))\b",
+    re.I,
+)
+
+VALORANT_SPECIFIC = re.compile(r"\b(?:VALORANT|VCT)\b", re.I)
+
+
+# Words that make a quote about VALORANT or the VCT scene. A watchparty stream
+# is hours of life chat around the match, and the model will happily surface a
+# sharp take about YouTube monetisation that has nothing to do with the game.
+ON_TOPIC = re.compile(
+    r"\b(?:valorant|vct|val|champs?|champions|masters|kickoff|split|stage|"
+    r"playoff|playoffs|bracket|seed|group|groups|lan|"
+    r"team|teams|roster|rosters|org|orgs|player|players|pro|pros|igl|"
+    r"coach|coaching|coached|sub|benched|signing|signed|"
+    r"map|maps|round|rounds|pistol|eco|retake|postplant|post-plant|"
+    r"site|sites|plant|defuse|spike|clutch|ace|entry|trade|"
+    r"agent|agents|duelist|duelists|controller|initiator|sentinel|"
+    r"aim|mechanics|util|utility|comp|comps|meta|strat|strats|default|"
+    r"region|regions|emea|americas|pacific|china|apac|"
+    r"scrim|scrims|ranked|radiant|immortal|rank|elo|"
+    r"win|wins|won|lose|loses|lost|beat|beating|series|match|matches|game|games|"
+    r"frag|frags|kill|kills|deaths|adr|acs|kd|stat|stats|"
+    r"attack|defense|defence|aggro|aggressive|passive|tempo|"
+    r"esports|tournament|crowd|caster|watchparty|"
+    # The professional life around the game. The editor kept cards about
+    # gambling and about balance as a gamer — those are scene commentary, not
+    # off-topic life chat, and a filter that cut them would cost real material.
+    r"gamer|gamers|gaming|streamer|streamers|stream|streaming|"
+    r"career|retire|retired|retirement|burnout|discipline|practice|practise|"
+    r"gambling|betting|sponsor|sponsorship|contract|salary|"
+    r"audience|viewer|viewers|kick|twitch|subs|"
+    r"prx|sen|nrg|g2|c9|100t|loud|mibr|furia|lev|kru|tl|fnc|kc|nav|bbl|fut|"
+    r"drx|gen\.?g|t1|nsr|zeta|dfm|rrq|paper\s?rex|talon|boom)\b",
+    re.I,
+)
+
+
+# Region names from ON_TOPIC are VALORANT talk only in company. "China" is a VCT region and also the country in a
+# tangent about UK credit scores, which went out on the 22 September deck under Sideshow's name. The editor:
+# "why was this a quote? useless info". A region name alone no longer makes a quote topical. Any other ON_TOPIC
+# word does, and so does an agent, map or weapon (VALORANT_TERMS): "Americas have strength with the Phantom,
+# Phoenix and Harbor" is a scene take. Everyday words like "team", "rank" and "map" were tried as weak too and
+# would have cut 62 of the week's 236 cards, nearly all real takes, so they still count on their own.
+WEAK_TOPIC = frozenset({"china", "pacific", "americas", "emea", "apac"})
+VALORANT_TERMS = re.compile(
+    r"\b(?:astra|breach|brimstone|brim|chamber|clove|cypher|deadlock|fade|gekko|harbor|iso|jett|kay/?o|killjoy|"
+    r"neon|omen|phoenix|raze|reyna|sage|skye|sova|tejo|viper|vyse|waylay|yoru|"
+    r"ascent|abyss|bind|breeze|corrode|fracture|haven|icebox|lotus|pearl|split|sunset|summit|"
+    r"vandal|phantom|operator|op|sheriff|ghost|classic|spectre|stinger|odin|ares|judge|bucky|marshal|marshall|outlaw|guardian|bulldog|frenzy|shorty)\b",
+    re.I,
+)
+
+
+# Streamers whose life outside the game is itself the story.
+#
+# The editor: "if tenz is showing something cool its still applicable, he's a
+# big former valorant pro - so anything tenz lifestyle related is useful."
+#
+# TenZ's "FINALLY BACK HOME!!! *LIFE UPDATES*" stream produced zero cards —
+# "valorant" appears once in 10,637 words, so the topicality gate rejected the
+# whole thing. That was the gate working as written and the rule being wrong:
+# for a name this size, a house tour IS content for a VALORANT audience.
+#
+# Kept deliberately small. This is not "big streamer" — it is "the audience
+# follows this person, not just their opinions on the meta". Anyone added here
+# gets their off-topic material through, which is exactly what nobody wants
+# from a mid-tier account.
+LIFESTYLE_STREAMERS = {"tenz"}
+
+# Life content that is genuinely interesting: what they own, where they live,
+# what they are doing next. NOT a licence for the hard blocks — family, faith,
+# health and minors are still refused in editorial.py, and a "life update"
+# stream is exactly where those come up.
+LIFESTYLE_TOPIC = re.compile(
+    r"\b(?:house|home|apartment|move|moved|moving|city|country|"
+    r"setup|desk|monitor|keyboard|mouse|pc|rig|room|studio|"
+    r"car|drive|driving|travel|trip|flight|hotel|"
+    r"food|cook|cooking|eat|restaurant|coffee|"
+    r"dog|cat|pet|"
+    r"shoes|clothes|fit|watch|collection|shelf|award|trophy|"
+    r"content|youtube|video|vlog|editing|camera|"
+    r"schedule|routine|sleep|gym|training|hobby|hobbies|"
+    r"money|bought|buy|expensive|worth|paid)\b",
+    re.I,
+)
+
+
+def is_off_topic(text: str, lead_in: str = "", streamer: str = "") -> tuple[bool, str]:
+    """True when a quote is not about VALORANT or the scene.
+
+    Streamers talk about everything for hours. The model found real takes about
+    faceless AI YouTube channels, gym habits, and sleep quality — all sharp,
+    all standalone, none of them about VALORANT. On a VALORANT quote account
+    they are noise, and three near-identical YouTube-monetisation cards from one
+    stream is worse than noise.
+
+    Deliberately generous: one topical word anywhere in the quote or the lead-in
+    is enough, unless it is only a region name (WEAK_TOPIC), which needs an agent,
+    map, weapon or another topical word beside it. The cost of dropping a real VALORANT take is far
+    higher than the cost of letting a borderline one through to human review.
+
+    For a LIFESTYLE_STREAMERS name the bar is different again. The audience
+    follows TenZ himself, so what he is doing, buying, or showing off is
+    material whether or not the game comes up. His house-tour stream produced
+    nothing under the old rule.
+    """
+    haystack = f"{lead_in} {text}"
+    other_game = (OTHER_GAME.search(haystack) or OTHER_GAME_TERMS.search(haystack)
+                  or TI_EVENT.search(haystack) or OTHER_SPORT.search(haystack))
+    if other_game and not VALORANT_SPECIFIC.search(haystack):
+        return True, (f"explicitly about {other_game.group(0)} rather than "
+                      "VALORANT or the VCT scene")
+    hits = {m.group(0).lower() for m in ON_TOPIC.finditer(haystack)}
+    if hits - WEAK_TOPIC or (hits and VALORANT_TERMS.search(haystack)):
+        return False, ""
+
+    if streamer.strip().lower() in LIFESTYLE_STREAMERS:
+        if LIFESTYLE_TOPIC.search(haystack):
+            return False, ""
+        return True, "off-topic even for a lifestyle stream"
+
+    return True, "not about VALORANT or the VCT scene"
+
+
+def is_mood_without_example(text: str, lead_in: str = "") -> tuple[bool, str]:
+    """True when a quote is a feeling with nothing to look at.
+
+    The editor rejected this twice in the same words: "this has no info, what
+    is the example? we aren't describing anything here."
+
+        "This is why I'm washed up as fuck. Right here. These kids are way
+        ahead of me."
+
+    It names a subject (himself), states a view, and is evergreen, so every
+    other filter passes it. What it lacks is anything a reader could picture:
+    no team, no player, no number, no named thing. A self-assessment with no
+    evidence attached is a mood, not a take.
+
+    Only applies to self-directed quotes. "PRX are overheating" is also a
+    judgement, but it is about someone else and can be checked.
+    """
+    lowered = text.lower()
+    about_self = re.search(
+        r"\b(?:i'm|i am|im|my|me|myself|i've|i have|i)\b", lowered
+    ) is not None
+    if not about_self:
+        return False, ""
+
+    # Anything concrete rescues it: a number, or a proper noun that is not just
+    # a sentence-initial capital. Splitting into sentences first is what makes
+    # "This is why..." and "Right here." stop counting as named things.
+    if re.search(r"\d", text):
+        return False, ""
+    combined = f"{lead_in}. {text}"
+    for sentence in re.split(r"(?<=[.!?])\s+", combined):
+        words = sentence.split()
+        for word in words[1:]:  # skip the sentence-initial capital
+            bare = word.strip(".,!?;:\"'")
+            if len(bare) > 1 and bare[0].isupper() and bare.lower() not in {
+                "i", "i'm", "i've", "id", "im", "valorant"
+            }:
+                return False, ""
+
+    feeling = re.search(
+        r"\b(?:washed|washed up|done|finished|over|old|slow|bad at|terrible at|"
+        r"trash|cooked|fell off|falling off|not good|can't do|cannot do|"
+        r"left me|came back|gave up|quit|tired of|sick of)\b",
+        lowered,
+    )
+    if feeling:
+        return True, "a feeling about himself with no example attached"
+    return False, ""
+
+
+def ends_mid_sentence(text: str) -> tuple[bool, str]:
+    """True when a quote stops in the middle of a thought.
+
+    ardiis's card ended on "I don't think there's anyone better in" — the model
+    cut the span one word short of the object. Every word is real so the
+    verbatim check passes at 1.0, but the reader is left hanging. Completing it
+    would mean inventing words; the honest move is to not ship it.
+    """
+    stripped = text.strip().rstrip('"\u201d')
+    if not stripped:
+        return False, ""
+    last = stripped.split()[-1].lower().strip(".,!?;:")
+    if stripped[-1] in ".!?":
+        return False, ""
+    if last in DANGLING_BEFORE_BREAK or last in TRAILING_INCOMPLETE:
+        return True, f"ends on '{last}' — the thought is unfinished"
+    return False, ""
+
+
+@dataclass(frozen=True)
+class BeatEvidence:
+    """What a whole transcript can tell us about where the speaker's beats fall.
+
+    Built once per transcript, because the question is about the transcriber,
+    not about any one quote. A span with no full stop inside it means something
+    quite different depending on whether full stops exist in the document at
+    all.
+    """
+
+    #: Any of . ? ! anywhere in the transcript.
+    punctuated: bool
+    #: The word alignment reports real silence somewhere in the transcript.
+    timed: bool
+
+    @property
+    def silent(self) -> bool:
+        """The transcript marks no beats at all, by either route."""
+        return not self.punctuated and not self.timed
+
+
+def has_sentence_marks(text: str) -> bool:
+    """True when a text carries any sentence-ending punctuation."""
+    return any(mark in (text or "") for mark in ".?!")
+
+
+def count_pause_breaks(
+    word_times: Sequence[tuple[float, float]],
+    threshold: float = PAUSE_BREAK_SECONDS,
+) -> int:
+    """How many times the speaker stopped long enough to start a new sentence.
+
+    `word_times` is (start, end) per word, in order. Gaps are measured between
+    one word's end and the next word's start, so a single word carries no gap
+    and returns zero.
+    """
+    breaks = 0
+    for (_, end), (start, _) in zip(word_times, word_times[1:]):
+        if start - end >= threshold:
+            breaks += 1
+    return breaks
+
+
+def beat_evidence(
+    transcript_text: str,
+    word_times: Sequence[tuple[float, float]] = (),
+) -> BeatEvidence:
+    """Read a transcript once and record what it can prove about beats.
+
+    A transcript can be unpunctuated and still be perfectly usable, because
+    whisper's word timestamps carry the pauses. It can also come back with
+    neither: on the FNS clip of 30 September 2026 every one of the 297 word
+    gaps was 0.0s except a single 0.1s, so the same audio that lost the
+    punctuation also flattened the alignment. That case is recorded honestly as
+    "no evidence" rather than being read as "he never paused".
+    """
+    return BeatEvidence(
+        punctuated=has_sentence_marks(transcript_text),
+        timed=count_pause_breaks(word_times) > 0,
+    )
+
+
+def reads_as_a_run_on(
+    text: str,
+    *,
+    word_times: Sequence[tuple[float, float]] | None = None,
+    evidence: BeatEvidence | None = None,
+) -> tuple[bool, str]:
+    """True when a quote is too long to carry with no sentence breaks.
+
+    Card line beats come from the speaker's own punctuation. Transcription
+    quality varies a lot by source — one stream came back 17.2% punctuated and
+    another 7.6% — and on the sparse ones the model returns thirty-word spans
+    with nothing to break on:
+
+        "Kicks has gone from been someone who i think was almost purely in
+        that supportive element like i'm the smokes guy i'm the throwing the
+        paranoia guy to actually putting up positive stat lines"
+
+    Every word is real, so verbatim checks pass and the auditor stays quiet.
+    It is simply unreadable as a card. Better to drop it than to ship it or,
+    worse, to invent punctuation the speaker never gave.
+
+    That reasoning holds only while the punctuation is the SPEAKER'S. On 30
+    September 2026 the same 83-second FNS clip was run four times and returned
+    0, 1, 0 and 1 quotes; whisper-1 came back entirely lowercase with no full
+    stop anywhere, and up to five candidates a pass died here. One of them was:
+
+        "this is the first time their team is dead so they're not dipping in
+        form anymore they're not looking for perfection they're trialing for
+        other teams and therefore all their individual capabilities are going
+        to be at their best"
+
+    That is five complete statements. Nothing about it is a run-on except the
+    transcript, and the TenZ clip from the same channel minutes later came back
+    fully punctuated — so the fault was the transcriber's and the quote was
+    made to pay for it. Pass `evidence` and the rail stops charging a quote for
+    punctuation the document never had:
+
+      * transcript punctuated — unchanged; absence of a mark in this span is a
+        real signal, so count marks as before.
+      * unpunctuated but timed — count the speaker's PAUSES in this span
+        instead. None at all really is one unbroken breath, and is rejected.
+      * neither — there is no evidence either way, so the rail cannot judge it
+        and does not pretend to. Only NO_EVIDENCE_WORD_LIMIT applies, as a
+        ceiling on unbroken text rather than as a run-on test.
+
+    `word_times` is (start, end) per word of `text`, from the matched
+    transcript tokens. Both arguments are optional: with neither, the original
+    punctuation-only behaviour applies exactly.
+
+    The reason always leads with a STABLE label before a colon — "no sentence
+    break", "no pause", "no beats at all" — because the caller tallies
+    rejections by reason and a word count in the key would give every dropped
+    quote a bucket of its own.
+    """
+    words = text.split()
+    if len(words) <= RUN_ON_WORD_LIMIT:
+        return False, ""
+
+    if evidence is not None and not evidence.punctuated:
+        if evidence.timed:
+            if count_pause_breaks(word_times or ()):
+                return False, ""
+            return True, (
+                f"no pause: {len(words)} words with no silence anywhere in "
+                "them — one unbroken breath, unreadable as a card"
+            )
+        if len(words) > NO_EVIDENCE_WORD_LIMIT:
+            return True, (
+                f"no beats at all: {len(words)} words, and the transcript "
+                "marks none by punctuation or by pause — too long to carry "
+                "unbroken"
+            )
+        return False, ""
+
+    # Sentence-ending marks only: commas do not create a line beat.
+    body = text.strip()[:-1] if text.strip() else ""
+    # A period the transcriber dropped mid-clause is not a beat. "punish teams
+    # that maybe. Have a permabands" reads as two broken fragments, not two
+    # sentences, so a mark followed by a lowercase word or preceded by a
+    # dangling conjunction does not count.
+    real_breaks = 0
+    for match in re.finditer(r"[.!?;:]", body):
+        after = body[match.end():].lstrip()
+        before = body[:match.start()].rstrip().split()
+        if after and after[0].islower():
+            continue
+        if before and before[-1].lower() in DANGLING_BEFORE_BREAK:
+            continue
+        real_breaks += 1
+    if real_breaks == 0:
+        return True, (
+            f"no sentence break: {len(words)} words — unreadable as a card"
+        )
+    return False, ""
+
+
+def unpunctuated_card_note(text: str, evidence: BeatEvidence | None) -> str | None:
+    """Warn the reviewer that a card will render as one block, and why.
+
+    A quote the rail now lets through on a transcript with no punctuation has
+    no paragraph beats for compose_card to use, so it ships as a single
+    unbroken paragraph. George reads every card; the rule in this codebase is
+    that he is given more, not fewer, so the missing beats are stated rather
+    than hidden.
+    """
+    if evidence is None or evidence.punctuated:
+        return None
+    if has_sentence_marks(text) or len(text.split()) <= RUN_ON_WORD_LIMIT:
+        return None
+    return (
+        "the transcriber returned this stream with no punctuation at all, so "
+        "the card has no line breaks and no capitals of its own. Listen to the "
+        "clip and add the beats before posting."
+    )
+
+
+# Words that only exist because the transcriber failed. A card containing one
+# of these is not a selection mistake — the words on the page are not the words
+# that were said, and no amount of good judgement upstream can fix that.
+#
+# VALORANT is the tell that matters: a stream about the game says its name
+# constantly, so a stretch that renders it "Valerant" is a stretch the
+# transcriber lost, and the sentence around it is usually mangled too.
+#
+# Every entry must be a spelling that CANNOT be correct. "Valorant" is the
+# real word and is deliberately absent; an early version matched it via a
+# loose character class and would have rejected true cards.
+#
+# "leviathan" was added here and REMOVED for the same reason: it is a real
+# English word, and rejecting on it cost mixwell four cards in one night on a
+# Spanish-language stream where the transcriber writes it constantly. It is
+# handled by REPAIR instead (editorial.TEAM_MANGLINGS, corroborated), which is
+# where an ambiguous form belongs. Rejection is for spellings with no innocent
+# reading.
+GARBLED_VOCABULARY = re.compile(
+    r"\b(?:valerant|valarant|valorent|valorant e|volarant|balorant|valorente|"
+    # "Valerance" and "Valence" appear in johnqt's and ardiis's transcripts
+    # where the speaker said VALORANT. Neither is a word, so neither can be
+    # what he actually said.
+    r"valerance|valorance|valence(?= (?:is|was|has|players|pros))|"
+    r"vandel|phantum|jettsie|sagemode|"
+    r"jewelist|jewelists|duelist e|duallist|"
+    r"leviatan s|"
+    # "voicemand" for "voice-banned". Shipped in a shanks card reading "I'd
+    # probably be voicemand every game" — no such word, and the meaning
+    # (muted in voice chat) is only recoverable by guessing, so the card goes
+    # rather than a repair.
+    r"voicemand|voice mand|"
+    r"imortal|ascendent)\b",
+    re.I,
+)
+
+# A clause that cannot be parsed as English, because the transcriber dropped
+# the words in the middle of it. "let me know nothing about X" is the shape:
+# an imperative expecting an object, then a bare negation.
+#
+# Article and pronoun stutters ("the the best", "a a really") are NOT here.
+# Real speech repeats constantly, and rejecting it would eat good cards to
+# fix a rarer problem.
+BROKEN_CLAUSE = re.compile(
+    r"\b(?:let me know|tell me|makes me)\s+(?:nothing|no one|nobody)\b"
+    r"|\b(?:he|she|they|we)\s+(?:is|are|was|were)\s+(?:is|are|was|were)\b"
+    # A quantifier with nothing to quantify. "they have so much useful" ends on
+    # an adjective where a noun belongs — the transcriber dropped the word.
+    # This shipped in a published mixwell card and the editor flagged it as
+    # broken English, correctly.
+    r"|\b(?:so|too|very|much|more)\s+much\s+"
+    r"(?:useful|good|bad|strong|hard|easy|nice|clean)\b"
+    r"|\bso much\s+(?:useful|difficult|easy|strong|clean)\b"
+    # A dangling possessive: "all his players, and they have" — "all his
+    # players" is fine, but "all his players and they" joins two subjects with
+    # no verb between them.
+    r"|\ball\s+(?:his|her|their)\s+\w+,?\s+and\s+(?:they|he|she)\s+(?:have|has)\b"
+    # "I need to, two weeks bro" — a modal or infinitive with its verb missing.
+    # The editor called this one "wrong context": it reads as a considered
+    # take about needing a break, and in the transcript it is mid-round tilt
+    # with the sentence never finished.
+    r"|\b(?:need|want|have|going|try|about)\s+to,\s*\w+\s+\w+\b"
+    r"|\b(?:i|we|they)\s+need\s+to,\s"
+    # "if I was lose" — a copula followed by a bare verb. English needs
+    # "was losing" or "was to lose"; the transcriber dropped the inflection.
+    # Shipped as a shanks card reading "I think if I was lose, I think I
+    # would rage more off stream", which is not a sentence.
+    r"|\b(?:was|were|is|are|am)\s+"
+    r"(?:lose|win|play|go|come|make|take|do|say|get|run|know)\b",
+    re.I,
+)
+
+
+# Names the transcriber reliably mangles, with the spelling the roster uses.
+#
+# These are repairs, not rejections: the lead-in is written by the model, not
+# quoted from the stream, so fixing "Leviathan" to "Leviatán" changes no
+# quoted words. Only spellings that cannot be correct belong here — the same
+# bar as GARBLED_VOCABULARY. A quote body is never touched by this.
+MANGLED_NAMES = {
+    "leviathan": "Leviatán",
+    "levitan": "Leviatán",
+    "sentinals": "Sentinels",
+    "karmine korp": "Karmine Corp",
+    "team liquide": "Team Liquid",
+    "fanatick": "Fnatic",
+    "g-2": "G2",
+    # Riot style the game's name in full caps and the desk follows suit.
+    "valorant": "VALORANT",
+    # The transcriber hears the NRG player "brawk" as an English name.
+    "brock": "brawk",
+    # KC is Karmine Corp. johnqt says "good luck to KC and him at champs" and
+    # the transcriber renders it as a first name.
+    "casey": "KC",
+    # Player handles the transcriber garbles. Each is checked against
+    # roster.json below — the roster, not this table, is the authority on
+    # spelling and flag.
+    #
+    # shanks named four retired players in one breath and two came out wrong:
+    # "Zbroza" for Subroza 🇲🇦 and "Marv" for Marved 🇨🇦. Neither garble is a
+    # real handle, so there is nothing to lose by repairing them. "Zander" is
+    # the same failure for Xander 🇨🇴 — note the roster's flag is Colombia,
+    # not Canada.
+    "zbroza": "Subroza",
+    "sabroza": "Subroza",
+    "marv": "Marved",
+    "zander": "Xander",
+}
+
+# Repairs allowed INSIDE a quote body, which is otherwise never rewritten.
+#
+# The bar is higher than MANGLED_NAMES because these are the speaker's own
+# words: the wrong spelling must be one that cannot be what he said, and the
+# right one must be corroborated elsewhere in the same transcript.
+#
+# Each entry here comes from a card the editor corrected by hand:
+#   "outload"  -> ardiis says "outlaw" seven times in the same rant
+#   "the all"  -> TenZ means the ultimate; "ult" and "ultimate" both appear
+#   "Brock"    -> the roster player is brawk (NRG), and ardiis names Odin
+#                 and MVP in the same breath
+#   "Casey"    -> johnqt is talking about KC, which he also says outright
+QUOTE_REPAIRS = {
+    "outload": ("Outlaw", r"\boutlaw\b"),
+    "brock": ("brawk", r"\bbrawk\b|\bodin\b|\bmvp\b"),
+    "casey": ("KC", r"\bKC\b"),
+    "valerance": ("VALORANT", r"\bvalorant\b"),
+    "valence": ("VALORANT", r"\bvalorant\b"),
+}
+
+# "on the all" is the transcriber losing "ult". Handled separately because it
+# is a phrase rather than a word, and only fires next to ability vocabulary.
+_ULT_CONFUSION = re.compile(
+    r"\b(?:on|of|off|remove[ds]?|removing)\s+the\s+all\b", re.I)
+
+
+def repair_quote_words(text: str, full_transcript: str = "") -> tuple[str, list[str]]:
+    """Fix words inside a quote that the transcriber demonstrably lost.
+
+    The desk's standing rule is that a quote body is never rewritten. This is
+    the narrow exception the editor asked for after four cards in one deck
+    carried the same class of error:
+
+        "got paid to add the outload to this game"   -> Outlaw
+        "removed the movement speed on the all"      -> the ult
+        "a guy like Brock who only uses Odin"        -> brawk
+        "good luck to Casey and him and Champs"      -> KC
+
+    Every repair needs corroboration in the same transcript, so a word is only
+    changed when the speaker demonstrably used the correct form elsewhere.
+    Each change is reported and shows on the card, so nothing is silent.
+    """
+    out = text or ""
+    changes: list[str] = []
+    evidence = f"{out}\n{full_transcript}"
+
+    for wrong, (right, corroboration) in QUOTE_REPAIRS.items():
+        pattern = re.compile(rf"\b{re.escape(wrong)}\b", re.I)
+        if not pattern.search(out):
+            continue
+        if not re.search(corroboration, evidence, re.I):
+            continue
+        out = pattern.sub(right, out)
+        changes.append(f"{wrong} → {right}")
+
+    if _ULT_CONFUSION.search(out) and re.search(
+            r"\bult\b|\bultimate\b|\bability\b|\babilities\b", evidence, re.I):
+        out = _ULT_CONFUSION.sub(
+            lambda m: m.group(0)[:-3] + "ult", out)
+        changes.append("the all → the ult")
+
+    return out, changes
+
+
+def repair_names(text: str) -> tuple[str, list[str]]:
+    """Fix names the transcriber mangled. Returns (text, what_changed).
+
+    Applied to lead-ins only. The rules say a mangled name is flagged for
+    Verify and never silently rewritten — so every repair is reported back to
+    the caller and shows on the card as a warning.
+
+    Text that is ALREADY correct is left alone and reported as no change: a
+    case-insensitive match on "valorant" otherwise "repairs" a correct
+    VALORANT into itself and files a warning about it.
+    """
+    if not text:
+        return text, []
+    changed: list[str] = []
+    for wrong, right in MANGLED_NAMES.items():
+        pattern = re.compile(rf"(?<![\w-]){re.escape(wrong)}(?![\w-])", re.I)
+        found = pattern.findall(text)
+        if not found:
+            continue
+        # Only the occurrences that differ from the target are repairs.
+        if all(hit == right for hit in found):
+            continue
+        text = pattern.sub(right, text)
+        changed.append(f"{wrong} -> {right}")
+    return text, changed
+
+
+# Claims that cannot be published without checking a record book. From the
+# rules: any "first/most/only/record/best ever" claim goes to Verify.
+#
+# The desk shipped "G2, who have never missed a final here" as an evergreen
+# card — a factual assertion about a team's entire history, stated by a
+# streamer mid-watchparty, with nothing verifying it. If it is wrong the card
+# is wrong forever, which is the whole reason evergreen cards carry more risk
+# than match reactions.
+# "Every time you watch this team it's just the Meteor show" is a figure of speech,
+# not a record, and it was the only thing flagged on that card. A count claim is the
+# opposite: "15 out of 16 wins now for 100 Thieves" and "Eight rounds is the most the
+# only Chinese team has scored" are numbers a reader can look up, and neither was
+# flagged. Both measured on George's deck of 28 September 2026.
+SUPERLATIVE_CLAIM = re.compile(
+    r"\b(?:never (?:missed|lost|won|dropped|been|had|failed)|"
+    r"always (?:made|won|beaten|qualified)|"
+    r"first (?:team|player|time) (?:ever|in)|"
+    r"first time\b[^.!?]{0,30}\b(?:has|have|had) \w+|"
+    r"only (?:team|player) (?:to|who|that)|"
+    r"best (?:ever|of all time|in history)|"
+    r"worst (?:ever|of all time|in history)|"
+    r"greatest (?:ever|of all time)|"
+    r"record(?:-| )(?:holder|breaking)|"
+    r"undefeated|unbeaten|"
+    r"no (?:team|player|one) has ever|"
+    r"\d+ out of \d+|"
+    r"the most\b[^.!?]{0,40}\b(?:has|have|had) (?:ever )?(?:scored|won|lost|dropped|conceded|beaten)|"
+    r"every (?:single )?(?:year|split|season)|"
+    r"every (?:single )?time (?:they|he|she|it|we) "
+    r"(?:has|have|had|play|plays|played|win|wins|won|lose|loses|lost|beat|beats|meet|meets|met))\b",
+    re.I,
+)
+
+
+def makes_a_checkable_record_claim(text: str) -> tuple[bool, str]:
+    """True when the quote asserts a record that a reader could look up.
+
+    These are not rejected — a good take often rests on a real record — but
+    they must not go out unchecked, so the caller flags them for Verify.
+    """
+    found = SUPERLATIVE_CLAIM.search(text or "")
+    if not found:
+        return False, ""
+    return True, (f"VERIFY: claims a record ({found.group(0)!r}) — "
+                  f"check before posting")
+
+
+def names_nobody_real(text: str) -> tuple[bool, str]:
+    """True when a quote leans on a name that is in no roster and is no word.
+
+    Distinct from GARBLED_VOCABULARY, which catches misspellings of words the
+    desk knows. This is the opposite failure: the transcriber inventing a name
+    outright. Three shipped in one deck —
+
+        "That's an all time low, like, causey."
+        "...into fucking Brimsyio Q stack to me every day."
+        "...playing aspas and fucking, and Dirk it into..."
+
+    — and each reads as a person being addressed, so the card looks like a
+    real take about a real player until you look for the player.
+
+    This FLAGS, it does not reject. A new signing is not in the roster either,
+    and silently dropping a card about a player who joined last week is the
+    same mistake as the blanket agent exclusion that would have killed every
+    card about LEV's Neon. The editor decides.
+
+    Narrow by construction: the token must be used as a name (an address or
+    preposition frame), be absent from the roster's 3,802 entries, and not
+    look like an English word.
+    """
+    from collect_batches import _known_names
+
+    known = set(_known_names())
+    try:
+        # The trust-gated catalog above answers "may this name carry a flag", which
+        # is a stricter question than "is this a real name". inspire is in the
+        # roster with his nationality unverified, so his card read "'Inspire' is not
+        # a player, team, or word" on George's deck of 28 September 2026. The desk's
+        # own vocabulary belongs here too: Valorant and Tier were flagged as invented
+        # people on the same deck.
+        from editorial import NOT_A_NAME_VOCABULARY, roster_name_forms
+        known |= set(roster_name_forms()) | set(NOT_A_NAME_VOCABULARY)
+    except Exception:  # noqa: BLE001 - the flag must survive a missing roster
+        pass
+    for match in _NAME_FRAME.finditer(text or ""):
+        token = match.group("name")
+        low = token.lower().strip(".,!?'")
+        if len(low) < 4:
+            continue
+        # Contractions are never names: "like you're drunk" flagged the best
+        # card in the deck.
+        if "'" in token:
+            continue
+        if low in known or low in _ENGLISH_COMMON or _looks_like_a_word(low):
+            continue
+        # A name is capitalised, or is being addressed directly ("bro, cosy").
+        # Mid-sentence lowercase words are adjectives far more often than
+        # handles — "like actually insane movement" is not a person.
+        addressed = match.group(0).rstrip().endswith(token) and (
+            "," in match.group(0))
+        if not token[0].isupper() and not addressed:
+            continue
+        return True, (f"{token!r} is not a player, team, or word — "
+                      f"likely a transcription invention")
+    return False, ""
+
+
+# "like causey", "bro cosy", "into Brimsyio" — a name being addressed or
+# referred to, which is where the transcriber's inventions land.
+_NAME_FRAME = re.compile(
+    r"\b(?:like|bro|into|with|against|beat|beating)[,\s]+"
+    r"(?:fucking|fuckin|freaking|damn|literally|actually|just)?[,\s]*"
+    r"(?P<name>[A-Za-z][\w'-]{3,15})\b",
+    re.I,
+)
+
+# Words that land in those frames constantly and are not names. Kept explicit
+# rather than pulling a dictionary dependency for one check.
+_ENGLISH_COMMON = {
+    "that", "this", "them", "they", "there", "then", "these", "those",
+    "what", "when", "where", "which", "while", "with", "would", "will",
+    "just", "like", "really", "actually", "maybe", "because", "before",
+    "after", "again", "always", "never", "every", "some", "much", "many",
+    "more", "most", "less", "their", "your", "yours", "mine", "them",
+    "him", "her", "his", "hers", "himself", "herself", "myself", "yourself",
+    "game", "games", "team", "teams", "round", "rounds", "match", "series",
+    "season", "stack", "stacks", "rank", "ranked", "coach", "time", "times",
+    "year", "years", "week", "weeks", "days", "level", "levels", "site",
+    "map", "maps", "agent", "agents", "meta", "metas", "shit", "fuck",
+    "damn", "hell", "guys", "dude", "dudes", "everyone", "someone",
+    "anyone", "nobody", "people", "person", "everything", "something",
+    "anything", "nothing", "myself", "point", "points", "kill", "kills",
+    "half", "clip", "clips", "stream", "chat", "bruh", "yeah", "okay",
+}
+
+
+def _looks_like_a_word(token: str) -> bool:
+    """A cheap English-shape test, so ordinary words are never flagged.
+
+    The desk carries no dictionary dependency, so this leans on the roster and
+    the list above; anything with a normal English suffix is treated as a word
+    rather than an invented name.
+    """
+    return token.endswith(("ing", "ed", "ly", "tion", "ness", "ment", "able",
+                           "ers", "est", "ful", "ity", "ous", "ive"))
+
+
+# Punctuation the transcriber emits when it loses the audio. A real sentence
+# never ends ".!" or "?!!" or ",!". These shipped verbatim into a published
+# card: "I actually Haven't had that much fun in a while.!" — the editor read
+# it as broken text, correctly.
+MANGLED_PUNCTUATION = re.compile(
+    # ".!" / ",!" / "?!!" followed by more speech
+    r"[.,?!]\s*[.!?]{1,}\s*(?=[a-z])"
+    r"|[.,]\s*!"
+    # an exclamation mark floating between words: " ! "
+    r"|\s!\s"
+    # "been! out" — a bang glued to the end of a word mid-sentence, with the
+    # sentence carrying on in lower case afterwards
+    r"|[a-z]!\s+(?=[a-z])",
+)
+
+# A quote made mostly of one-word and two-word fragments is a stutter, not a
+# take: "Fun. Too fun." reads as filler even though each fragment is real.
+_FRAGMENT = re.compile(r"[^.!?]+")
+
+
+def reads_as_fragments(text: str) -> tuple[bool, str]:
+    """True when the quote is mostly stutter rather than sentences.
+
+    The published johnqt card ran:
+
+        "I actually Haven't had that much fun in a while.!
+         Fun.
+         Too fun.
+         Most broken agent ever."
+
+    Three of its four sentences are one or two words. The claim at the end is
+    real, but the body around it is the transcriber capturing excitement, not
+    the speaker making a point.
+    """
+    pieces = [p.strip() for p in _FRAGMENT.findall(text) if p.strip()]
+    if len(pieces) < 3:
+        return False, ""
+    short = [p for p in pieces if len(p.split()) <= 2]
+    if len(short) >= 2 and len(short) / len(pieces) >= 0.4:
+        return True, (f"{len(short)} of {len(pieces)} sentences are fragments "
+                      f"({', '.join(repr(p) for p in short[:3])})")
+    return False, ""
+
+
+def reads_as_garbled(text: str) -> tuple[bool, str]:
+    """True when the transcription failed, not the selection.
+
+    These cards pass every other filter — they name a subject, make a claim,
+    and verify word-for-word against the transcript — because the transcript
+    itself is what is wrong. The audit can only prove the card matches what
+    was heard; it cannot prove what was heard is what was said.
+
+    The editor caught these by eye ("18 is kinda broken with agent names").
+    This is that judgement in code, kept narrow: only spellings that cannot be
+    a real word, never a guess at what someone meant.
+    """
+    found = GARBLED_VOCABULARY.search(text)
+    if found:
+        return True, f"transcription failure: {found.group(0)!r} is not a real spelling"
+
+    broken = BROKEN_CLAUSE.search(text)
+    if broken:
+        return True, f"clause does not parse: {broken.group(0)!r} — words were lost"
+
+    mangled = MANGLED_PUNCTUATION.search(text)
+    if mangled:
+        return True, (f"mangled punctuation {mangled.group(0)!r} — the "
+                      "transcriber lost the audio here")
+
+    fragments, why = reads_as_fragments(text)
+    if fragments:
+        return True, why
+
+    return False, ""
+
+
+# Words that describe a KIND of subject without identifying one. Matching only
+# these means the card points at nobody: "on a player thriving after moving to
+# Europe" reads as though it names someone and does not.
+_GENERIC_SUBJECT = re.compile(
+    r"^(?:player|players|team|teams|teammate|teammates|guy|guys|"
+    r"someone|somebody|people|person|org|orgs|roster|rosters|"
+    r"pro|pros|streamer|streamers|caster|casters|coach|coaches|"
+    # Time periods. "this split" says WHEN, never WHO — pairing one with a
+    # generic noun ("a team improving this split") still names nobody.
+    r"split|season|year|patch)$",
+    re.I,
+)
+
+
+# A generic noun becomes a real subject when something concrete qualifies it.
+# "Turkish players in ranked" and "VALORANT's player population" are about a
+# named population; "a player thriving after moving to Europe" is about nobody.
+# The distinction is whether the lead-in says WHICH.
+_QUALIFIED_GENERIC = re.compile(
+    r"\b(?:population|pool|base|scene|count|numbers|retention|"
+    r"turkish|korean|brazilian|japanese|chinese|american|european|"
+    r"emea|americas|pacific|china|na|eu|kr|br|"
+    r"ranked|radiant|immortal|pro play|tier ?2|t2|academy|"
+    r"every|all|most|young|new|retired|veteran)\b",
+    re.I,
+)
+
+
+def _names_a_real_person(text: str) -> bool:
+    """True when any word in the text resolves to someone in the roster.
+
+    NAMES_A_SUBJECT is a hand-written list of teams and concepts. It cannot
+    know the 3,732 players the roster does, so "on N4RRATE moving to Europe"
+    looked subject-less while "on a player thriving" passed on the generic
+    word "player" — exactly backwards.
+
+    The roster is the authority on who is real. Short tokens are ignored so
+    ordinary words ("map", "the") cannot collide with a handle.
+    """
+    from editorial import find_person
+
+    for token in re.findall(r"[A-Za-z0-9_]{4,}", text):
+        if token.lower() in _ENGLISH_COMMON:
+            continue
+        if find_person(token) is not None:
+            return True
+    return False
+
+
+def _only_generic_subject(text: str, lead_in: str) -> bool:
+    """True when every 'subject' found is a generic noun, not a name.
+
+    A card may legitimately be about "the meta" or "Champions" — those are
+    real subjects. This fires only when the sole thing that made the card look
+    subject-bearing was a word like "player".
+
+    Two escapes, both from false positives on real cards:
+
+    * A generic noun QUALIFIED by something concrete is a subject. "Turkish
+      players in ranked", "VALORANT's player population" and "the player pool"
+      are about a real population; only a bare "a player" points at nobody.
+    * A roster name anywhere means the card is identified (checked by the
+      caller before this runs).
+    """
+    hits = NAMES_A_SUBJECT.findall(f"{lead_in} {text}")
+    if not hits:
+        return False
+    if not all(_GENERIC_SUBJECT.match(h.strip()) for h in hits):
+        return False
+    return not _QUALIFIED_GENERIC.search(lead_in or "")
+
+
+# Placeholder subjects: words a lead-in uses INSTEAD of a name. "on a teammate
+# stepping up" and "on someone leaving the roster" read as though they identify
+# a person and do not.
+_PLACEHOLDER_SUBJECT = re.compile(
+    r"\b(?:a|an|his|her|their|the|some)\s+"
+    r"(?:player|teammate|guy|pro|streamer|coach|org|team)\b"
+    r"|\bsomeone\b|\bsomebody\b|\bthis guy\b",
+    re.I,
+)
+
+
+def subject_flag(text: str, lead_in: str = "") -> str:
+    """A warning when the lead-in names nobody. "" when it is fine.
+
+    NOT a rejection. "on a player thriving after moving to Europe" shipped and
+    the editor named him himself — N4RRATE, who moved to KC — in seconds,
+    because he could SEE the card. Holding it in code would have hidden a card
+    that was one word away from good, and his rule is to err toward more cards.
+
+    Worth flagging loudly though: the second photo comes from about_person()
+    reading the lead-in, so an unnamed subject also costs the card its picture
+    of the person it is about.
+    """
+    if _names_a_real_person(f"{lead_in} {text}"):
+        return ""
+    if _QUALIFIED_GENERIC.search(lead_in or ""):
+        return ""
+
+    # Either the only "subject" found was a generic noun, or the lead-in leans
+    # on a placeholder word ("a teammate", "someone") that NAMES_A_SUBJECT does
+    # not even list. Both leave the reader with no idea who this is about.
+    hits = NAMES_A_SUBJECT.findall(f"{lead_in} {text}")
+    only_generic = bool(hits) and all(
+        _GENERIC_SUBJECT.match(h.strip()) for h in hits)
+    placeholder = bool(_PLACEHOLDER_SUBJECT.search(lead_in or ""))
+    if not (only_generic or placeholder):
+        return ""
+
+    return ("NAME THE SUBJECT — lead-in says 'a player'/'a team' and names "
+            "nobody; the name is usually in the question being answered "
+            "(this also costs the card its second photo)")
+
+
+def lacks_substance(text: str, lead_in: str = "",
+                    streamer: str = "") -> tuple[bool, str]:
+    """True when the quote would not inform a reader who missed the stream.
+
+    The subject may live in the lead-in rather than the quote — "on what Paper
+    Rex is struggling with" names the team, so the quote is free to say "they".
+    What must never happen is BOTH being vague, which is the "right here /
+    these kids" shape the editor rejected.
+
+    Deliberately conservative about what it keeps: the editor asked for volume,
+    but a card describing nothing wastes a review slot and invites a lead-in
+    that invents the missing context.
+
+    For a LIFESTYLE_STREAMERS name, a concrete THING counts as a subject. A
+    house tour names a trophy shelf and a car, not a team — four of TenZ's
+    lifestyle cards died here after the topicality gate had correctly let them
+    through, which is the same fix half-applied.
+    """
+    # A card whose words are not the speaker's words fails before anything
+    # else is worth asking about it.
+    garbled, why = reads_as_garbled(text)
+    if garbled:
+        return True, why
+
+    s = substance_score(text)
+    subject_named = (s["namesSubject"]
+                     or bool(NAMES_A_SUBJECT.search(lead_in))
+                     or _names_a_real_person(f"{lead_in} {text}"))
+
+    if (not subject_named
+            and streamer.strip().lower() in LIFESTYLE_STREAMERS
+            and LIFESTYLE_TOPIC.search(f"{lead_in} {text}")):
+        subject_named = True
+
+    # The generic-subject case is FLAGGED, not held — see subject_flag().
+    # The editor fixed exactly that card by hand in seconds, which he could
+    # only do because he saw it.
+
+    if s["words"] < 8:
+        return True, f"too short to carry a thought ({s['words']} words)"
+
+    if not subject_named:
+        return True, "neither quote nor lead-in names a team, player, or subject"
+
+    # A quote can earn its place either by making a checkable claim or by
+    # landing a judgement — "you just get humbled sometimes" states a view of
+    # how the game works, which is a take even without a comparative.
+    if not (s["carriesClaim"] or STATES_A_VIEW.search(text)):
+        return True, "makes no checkable claim and states no view"
+
+    if s["deicticRatio"] > 0.14 and not s["namesSubject"] and not subject_named:
+        return True, f"mostly deictic ({s['deictic']} pointers, no named subject)"
+
+    if s["emptyGestures"] >= 2:
+        return True, "trails off without landing a point"
+
+    return False, ""
+
+
+# A lead-in may only describe what the quote actually contains. The rejected
+# card was headed "on his return to competitive VALORANT" while the quote said
+# only "I don't know why I came back" — the heading supplied a fact the speaker
+# never gave, which is the card putting words in his mouth.
+UNRESOLVED_REFERENTS = re.compile(
+    r"\b(?:came back|went back|came in|left|returned|did it|"
+    r"that happened|this happened)\b",
+    re.I,
+)
+
+
+def lead_in_overreaches(lead_in: str, quote: str) -> tuple[bool, str]:
+    """True when the lead-in asserts context the quote does not support.
+
+    Content words in the lead-in must be traceable to the quote itself, to the
+    speaker's name, or to ordinary framing vocabulary. Anything else is the
+    card explaining something the reader is told the speaker said.
+    """
+    if not UNRESOLVED_REFERENTS.search(quote):
+        return False, ""
+
+    quote_words = set(re.findall(r"[a-z0-9']+", quote.lower()))
+    framing = {
+        "on", "his", "her", "their", "the", "a", "an", "of", "to", "for",
+        "and", "or", "in", "at", "about", "why", "how", "what", "when",
+        "being", "not", "with", "after", "before", "he", "she", "they",
+        "it", "is", "was", "that", "this",
+    }
+    lead_words = [w for w in re.findall(r"[a-z0-9']+", lead_in.lower())]
+    unsupported = [
+        w for w in lead_words
+        if w not in framing and w not in quote_words and len(w) > 3
+    ]
+
+    # One unsupported word is a paraphrase; several is an invented premise.
+    if len(unsupported) >= 2:
+        return True, (
+            "lead-in supplies context the quote does not contain: "
+            + ", ".join(unsupported[:4])
+        )
+    return False, ""

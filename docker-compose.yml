@@ -1,0 +1,146 @@
+name: valorant-quote-bot
+
+x-worker-env: &worker-env
+  TZ: Europe/London
+  VQD_CLOUD: "1"
+  VQD_DATA_DIR: /data/vqd-data
+  VQD_REPO_DIR: /app
+  VQD_DB_PATH: /data/desk.db
+  DATABASE_PATH: /data/desk.db
+  VQD_WORK_DIR: /data/work
+  VQD_VOD_DATES_PATH: /data/vqd-data/vod_dates.json
+  BUDGET_LEDGER_PATH: /data/vqd-data/model_spend.json
+  TRANSCRIBE_BACKEND: ${TRANSCRIBE_BACKEND:-openai}
+  OPENAI_TRANSCRIBE_MODEL: ${OPENAI_TRANSCRIBE_MODEL:-whisper-1}
+  QUOTE_BACKEND: ${QUOTE_BACKEND:-openai}
+  OPENAI_QUOTE_MODEL: ${OPENAI_QUOTE_MODEL:-gpt-4o-2024-08-06}
+  ANTHROPIC_QUOTE_MODEL: ${ANTHROPIC_QUOTE_MODEL:-claude-sonnet-4-5}
+  OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+  ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+  TWITCH_CLIENT_ID: ${TWITCH_CLIENT_ID:-}
+  TWITCH_CLIENT_SECRET: ${TWITCH_CLIENT_SECRET:-}
+  FLICKR_API_KEY: ${FLICKR_API_KEY:-}
+  TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+  VQD_TELEGRAM_CHAT_ID: ${VQD_TELEGRAM_CHAT_ID:-}
+  TWITCH_STREAMERS: ${TWITCH_STREAMERS:-}
+  VQD_DAILY_BUDGET_USD: ${VQD_DAILY_BUDGET_USD:-15}
+  VQD_VOLUME_MIN_SUITABLE_CARDS: ${VQD_VOLUME_MIN_SUITABLE_CARDS:-30}
+  VQD_VOLUME_GOAL_SUITABLE_CARDS: ${VQD_VOLUME_GOAL_SUITABLE_CARDS:-40}
+  VQD_VOLUME_LATE_CUTOFF: ${VQD_VOLUME_LATE_CUTOFF:-09:45}
+  QUOTE_CORE_TOKEN: ${QUOTE_CORE_TOKEN}
+
+services:
+  postgres:
+    image: postgres:16.4-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-n8n}
+      POSTGRES_USER: ${POSTGRES_USER:-n8n}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-n8n} -d ${POSTGRES_DB:-n8n}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+
+  quote-core:
+    build:
+      context: .
+      dockerfile: docker/core.Dockerfile
+    restart: unless-stopped
+    environment: *worker-env
+    expose:
+      - "8090"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/healthz', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+    volumes:
+      - quote-data:/data
+
+  quote-public:
+    build:
+      context: .
+      dockerfile: docker/core.Dockerfile
+    restart: unless-stopped
+    command: ["python", "worker/railway_service.py", "--serve-only"]
+    environment:
+      <<: *worker-env
+      PORT: "8080"
+    depends_on:
+      quote-core:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${VQD_PUBLIC_PORT:-8080}:8080"
+    volumes:
+      - quote-data:/data
+
+  n8n:
+    image: n8nio/n8n:2.38.7
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      quote-core:
+        condition: service_healthy
+    environment:
+      DB_TYPE: postgresdb
+      DB_POSTGRESDB_HOST: postgres
+      DB_POSTGRESDB_PORT: "5432"
+      DB_POSTGRESDB_DATABASE: ${POSTGRES_DB:-n8n}
+      DB_POSTGRESDB_USER: ${POSTGRES_USER:-n8n}
+      DB_POSTGRESDB_PASSWORD: ${POSTGRES_PASSWORD}
+      N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY}
+      N8N_HOST: ${N8N_HOST:-localhost}
+      N8N_PORT: "5678"
+      N8N_PROTOCOL: ${N8N_PROTOCOL:-http}
+      N8N_EDITOR_BASE_URL: ${N8N_EDITOR_BASE_URL:-http://localhost:5678}
+      WEBHOOK_URL: ${WEBHOOK_URL:-http://localhost:5678/}
+      GENERIC_TIMEZONE: Europe/London
+      TZ: Europe/London
+      N8N_ENFORCE_SETTINGS_FILE_PERMISSIONS: "true"
+      N8N_DIAGNOSTICS_ENABLED: "false"
+      N8N_PERSONALIZATION_ENABLED: "false"
+      N8N_BLOCK_ENV_ACCESS_IN_NODE: "false"
+      N8N_BLOCK_FILE_ACCESS_TO_N8N_FILES: "true"
+      N8N_COMMUNITY_PACKAGES_ENABLED: "false"
+      EXECUTIONS_DATA_SAVE_ON_SUCCESS: none
+      EXECUTIONS_DATA_SAVE_ON_ERROR: all
+      EXECUTIONS_DATA_PRUNE: "true"
+      EXECUTIONS_DATA_MAX_AGE: "336"
+      VQD_BRIDGE_URL: http://quote-core:8090
+      VQD_PUBLIC_URL: http://quote-public:8080
+    ports:
+      - "127.0.0.1:${N8N_PORT:-5678}:5678"
+    volumes:
+      - n8n-data:/home/node/.n8n
+
+  n8n-bootstrap:
+    image: n8nio/n8n:2.38.7
+    profiles: ["setup"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DB_TYPE: postgresdb
+      DB_POSTGRESDB_HOST: postgres
+      DB_POSTGRESDB_PORT: "5432"
+      DB_POSTGRESDB_DATABASE: ${POSTGRES_DB:-n8n}
+      DB_POSTGRESDB_USER: ${POSTGRES_USER:-n8n}
+      DB_POSTGRESDB_PASSWORD: ${POSTGRES_PASSWORD}
+      N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY}
+      QUOTE_CORE_TOKEN: ${QUOTE_CORE_TOKEN}
+      N8N_OPERATOR_TOKEN: ${N8N_OPERATOR_TOKEN}
+    entrypoint: ["node", "/bootstrap/bootstrap.mjs"]
+    volumes:
+      - n8n-data:/home/node/.n8n
+      - ./n8n:/bootstrap:ro
+      - ./n8n/workflows:/workflows:ro
+
+volumes:
+  postgres-data:
+  n8n-data:
+  quote-data:

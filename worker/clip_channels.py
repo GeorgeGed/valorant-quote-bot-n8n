@@ -1,0 +1,671 @@
+#!/usr/bin/env python3
+"""Curated clip channels as a fast lane into the desk.
+
+    "they upload clips of streamers so sometimes you can parse these through
+     before anything else"
+
+Three channels re-cut the same streams the watcher already tracks, into 1-3
+minute segments with the subject in the title:
+
+    Zellsis On KC N4RRATE & Sentinels Issues In VCT 2026     2m12s
+    FNS On 100T Destroying NRG and Making Champions          2m05s
+    Sacy Praises NRG and Admits He's a Little JEALOUS        1m21s
+
+WHY THIS IS WORTH HAVING. Measured: a clip downloads and transcribes in
+**18 seconds**. A 5-hour VOD takes **74 minutes**. The editors of these
+channels have already done the hardest part of the job — finding the moment
+worth quoting — and they publish within hours of the stream.
+
+WHAT IT DOES NOT REPLACE. A clip is second-hand:
+
+  * The upload date is not the stream date. The credit line needs the DATE THE
+    WORDS WERE SAID, and a clip only knows when it was posted. Cards from
+    clips are stamped with the upload date and flagged, never guessed.
+  * A clip can be from any streamer, including ones excluded from the roster
+    for being unverifiable. The same English-only rule applies.
+  * The channel chooses the cut. A 90-second clip can end mid-argument, and
+    the desk's own gates still have to pass.
+
+So this is a FAST LANE, not a replacement: it finds candidates cheaply, and
+every one goes through exactly the same gates as a VOD quote.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import shutil
+import sys
+import time
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+WORKER = Path(__file__).parent
+REPO = WORKER.parent
+sys.path.insert(0, str(WORKER))
+
+import live_watch as lw  # noqa: E402
+
+# The interview and clip channels, newest first in priority. Set VQD_CLIP_CHANNELS to change
+# them without touching code: "AloneVal,ValoCook,newsval,PedroRomero1,alotalksesports".
+CHANNELS = [c.strip() for c in os.environ.get(
+    "VQD_CLIP_CHANNELS", "AloneVal,ValoCook,newsval,PedroRomero1,alotalksesports").split(",") if c.strip()]
+WORK_DIR = Path(os.environ.get("VQD_WORK_DIR", "/tmp"))
+
+# Policy skips are only durable for the policy that made them. The first cloud
+# pass marked 25 clips permanently seen because their descriptions lacked a
+# credits line; once a safer title-based source fallback exists, those clips
+# must receive exactly one new evaluation rather than stay buried forever.
+CLIP_POLICY_VERSION = 2
+
+# Where clip state lives, so the same clip is never processed twice.
+SEEN_PATH = Path.home() / "vqd-data" / "clips_seen.json"
+
+# The cloud cannot fetch YouTube: every yt-dlp player client is refused as a bot from Google's addresses.
+# George's Mac fetches new uploads instead (worker/youtube_inbox.py) and leaves the audio plus its
+# metadata in the state bucket, which the job mounts. When this is set, the clip list, the description
+# that decides the speaker, and the audio all come from there, and YouTube is never called.
+INBOX = Path(os.environ["VQD_YOUTUBE_INBOX"]) if os.environ.get("VQD_YOUTUBE_INBOX") else None
+
+# The deck is today's quotes. The Mac's first pass fetched every recent upload, so the 16 September deck
+# carried clips of streams from 29 August: eight-day-old takes presented as this morning's. Only uploads
+# from the last day are eligible; the rest stay in the inbox and age out.
+CLIP_MAX_AGE_DAYS = int(os.environ.get("VQD_CLIP_MAX_AGE_DAYS", "1"))
+
+
+def inbox_entries(channel: str) -> list[dict]:
+    """Clip metadata the Mac left for this channel, newest upload first. Only clips whose audio arrived."""
+    folder = INBOX / channel if INBOX else None
+    if folder is None or not folder.is_dir():
+        return []
+    entries = []
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=CLIP_MAX_AGE_DAYS)).strftime("%Y%m%d")
+    for path in folder.glob("*.json"):
+        try:
+            meta = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        if (meta.get("uploadDate") or "") < cutoff:
+            continue
+        if meta.get("id") and meta.get("audio") and (folder / meta["audio"]).is_file():
+            meta["_folder"] = str(folder)
+            entries.append(meta)
+    entries.sort(key=lambda m: (m.get("uploadDate") or "", m.get("fetchedAt") or ""), reverse=True)
+    return entries
+
+
+def inbox_meta(video_id: str) -> dict:
+    """The Mac's metadata for one clip, or {} when there is no inbox copy."""
+    if INBOX is None:
+        return {}
+    for path in INBOX.glob(f"*/{video_id}.json"):
+        try:
+            meta = json.loads(path.read_text())
+        except (OSError, ValueError):
+            return {}
+        meta["_folder"] = str(path.parent)
+        return meta
+    return {}
+
+
+def stage_inbox_audio(video_id: str, url: str) -> None:
+    """Put the Mac's audio where download_audio looks first, so transcription never calls YouTube."""
+    meta = inbox_meta(video_id)
+    if not meta.get("audio"):
+        return
+    source = Path(meta["_folder"]) / meta["audio"]
+    if not source.is_file():
+        return
+    from audio import AUDIO_CACHE, _cache_key
+    AUDIO_CACHE.mkdir(parents=True, exist_ok=True)
+    target = AUDIO_CACHE / f"{_cache_key(url, None, None)}{source.suffix}"
+    if not target.exists():
+        shutil.copyfile(source, target)
+
+# A clip shorter than this rarely contains a complete thought; longer than
+# this is usually a full segment or a compilation, not a single take.
+MIN_CLIP_SECONDS = 45
+MAX_CLIP_SECONDS = int(os.environ.get("VQD_MAX_CLIP_SECONDS", "1200"))
+
+# The speaker is taken from the CREDITS line in the description, which points
+# at the original channel. Titles are unreliable — "FNS on Sacy" names two.
+CREDIT_TWITCH = re.compile(r"twitch\.tv/([A-Za-z0-9_]+)", re.I)
+CREDIT_YOUTUBE = re.compile(r"youtube\.com/@([A-Za-z0-9_-]+)", re.I)
+
+# Channel self-references that are not the speaker.
+NOT_A_SPEAKER = {c.lower() for c in CHANNELS} | {"ris3v", "aloneval"}
+
+# Compilation titles explicitly name more than one voice. The credits only name
+# the host stream, so processing these would silently attribute everyone to the
+# first/credited person.
+MULTI_SPEAKER_TITLE = re.compile(r"(?:&|\band\b)\s+streamers?\b", re.I)
+TITLE_SPEAKING_VERB = re.compile(
+    r"^\s*(?:🚨\s*)?(?P<prefix>.{1,100}?)\s+"
+    r"(?:on\b|talks?\b|explains?\b|shares?\b|reveals?\b|thinks?\b|says?\b|"
+    r"praises?\b|admits?\b|gets?\b|becomes?\b|breaks?\b|reacts?\b|"
+    r"calls?\b|names?\b|picks?\b|wants?\b|regrets?\b|discuss\w*\b|"
+    r"ranks?\b|predicts?\b|advice\b|plans?\b|before\b|"
+    r"opens?\s+up\b|takes?\s+(?:a\s+)?look\b|talking\b)",
+    re.I,
+)
+
+# The clip editors have already selected a topic. This score determines which
+# clips consume the bounded pre-pass first; it never certifies a quote or
+# bypasses transcript/attribution gates.
+EDITORIAL_TOPIC_SIGNALS = [
+    (re.compile(r"\b(?:advice|tips?|coaching|aspiring pro|pro players?)\b", re.I), 8),
+    (re.compile(
+        r"\b(?:matchups?|top contenders?|qualif\w*|making champions|"
+        r"champions|VCT|playoffs?|roster|careers?|format|contract|signing)\b",
+        re.I,
+    ), 6),
+    (re.compile(
+        r"\b(?:map pool|map rotation|map design|meta|patch|balance|nerf|buff|"
+        r"ranked system|matchmaking|agent)\b",
+        re.I,
+    ), 6),
+    (re.compile(r"\b(?:before|preview)\b.{0,30}\b(?:vs\.?|match)\b", re.I), 4),
+    (re.compile(r"\b(?:destroy\w*|beat\w*|issues?|drama|prime)\b", re.I), 3),
+]
+LOW_VALUE_TITLE_SIGNALS = [
+    (re.compile(r"\btryhards?\b.{0,35}\bevery game\b", re.I), -8),
+    (re.compile(r"\b(?:pushup|food|mouse|setup)\b.{0,20}\b(?:challenge|review)?\b", re.I), -6),
+    (re.compile(r"\b(?:watches|reacts?)\b", re.I), -1),
+]
+
+
+def has_multiple_speakers(title: str) -> bool:
+    text = title or ""
+    if MULTI_SPEAKER_TITLE.search(text):
+        return True
+    match = TITLE_SPEAKING_VERB.match(text)
+    if not match:
+        return False
+    prefix = match.group("prefix")
+    return bool(re.search(r"(?:&|\band\b)", prefix, re.I))
+
+
+def topic_score(title: str) -> int:
+    text = title or ""
+    return sum(
+        weight
+        for pattern, weight in [*EDITORIAL_TOPIC_SIGNALS, *LOW_VALUE_TITLE_SIGNALS]
+        if pattern.search(text)
+    )
+
+
+def curated_topic_title(title: str) -> str:
+    clean = " ".join((title or "").split())[:240]
+    return f"CURATED CLIP TOPIC: {clean}"
+
+
+def candidate_priority(entry: dict) -> tuple[int, int, int, int, int]:
+    """Topic first, then speaker priority, source order, recency, and duration."""
+    clip = entry.get("clip") or {}
+    channel = str(clip.get("channel") or "")
+    try:
+        channel_rank = CHANNELS.index(channel)
+    except ValueError:
+        channel_rank = len(CHANNELS)
+    return (
+        -topic_score(clip.get("title") or ""),
+        lw.priority_rank(entry.get("host") or ""),
+        channel_rank,
+        int(clip.get("position", 10_000)),
+        -int(clip.get("seconds") or 0),
+    )
+
+
+def log(msg: str) -> None:
+    print(f"[{datetime.now():%H:%M:%S}] {msg}", flush=True)
+
+
+def load_seen() -> dict:
+    try:
+        return json.loads(SEEN_PATH.read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def save_seen(seen: dict) -> None:
+    SEEN_PATH.parent.mkdir(parents=True, exist_ok=True)
+    tmp = SEEN_PATH.with_name(SEEN_PATH.name + f".{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(seen, indent=1))
+    tmp.replace(SEEN_PATH)
+
+
+def already_seen(clip: dict, seen: dict) -> bool:
+    """True unless a prior policy skip has become eligible under current bounds."""
+    record = seen.get(clip.get("id"))
+    if not isinstance(record, dict):
+        return record is not None
+    if record.get("skipped") == "duration" and (
+        MIN_CLIP_SECONDS <= int(clip.get("seconds") or 0) <= MAX_CLIP_SECONDS
+    ):
+        seen.pop(clip.get("id"), None)
+        return False
+    if record.get("skipped") == "duration":
+        return True
+    if (record.get("skipped")
+            and record.get("policyVersion") != CLIP_POLICY_VERSION):
+        seen.pop(clip.get("id"), None)
+        return False
+    return True
+
+
+def ytdlp(args: list[str], timeout: int = 120) -> str:
+    proc = subprocess.run(
+        ["yt-dlp", "--js-runtimes", "node", *args],
+        capture_output=True, text=True,
+                          timeout=timeout, check=False)
+    if proc.returncode != 0:
+        detail = " ".join((proc.stderr or "").split())[:180] or "unknown error"
+        raise RuntimeError(f"yt-dlp failed ({proc.returncode}): {detail}")
+    return proc.stdout
+
+
+def recent_clips(channel: str, limit: int = 15) -> list[dict]:
+    """Newest uploads with the metadata needed to judge them."""
+    if INBOX is not None:
+        return [{"id": m["id"], "seconds": int(float(m.get("seconds") or 0)),
+                 "title": m.get("title", ""), "channel": channel, "position": position}
+                for position, m in enumerate(inbox_entries(channel)[:limit])]
+    raw = ytdlp(["--flat-playlist", "--playlist-end", str(limit),
+                 "--print", "%(id)s\t%(duration)s\t%(title)s",
+                 f"https://www.youtube.com/@{channel}/videos"])
+    out = []
+    for position, line in enumerate(raw.strip().splitlines()):
+        parts = line.split("\t")
+        if len(parts) != 3:
+            continue
+        vid, duration, title = parts
+        try:
+            seconds = int(float(duration))
+        except (TypeError, ValueError):
+            seconds = 0
+        out.append({"id": vid, "seconds": seconds, "title": title,
+                    "channel": channel, "position": position})
+    return out
+
+
+# A title naming someone OTHER than the credited channel means the clip is of
+# a guest, not the host.
+#
+# The credits line says whose STREAM it came from, never who is talking.
+# AloneVal credits twitch.tv/zellsis on all four of these:
+#
+#     Zellsis On KC N4RRATE & Sentinels Issues     <- zellsis speaking
+#     Kaplan On What If M80 vs SEN Actually...     <- Kaplan, a guest
+#     Coach Immi Talks About Cloud9 Issues         <- Immi, a guest
+#     C9 Immi and Zellsis Regret Not Keeping...    <- both, unattributable
+#
+# Taking the credit line as the speaker would have put Kaplan's and Immi's
+# words in zellsis's mouth — the same error as attributing a caster to a
+# watch-party streamer, and the worst mistake this desk can make.
+TITLE_SPEAKER = re.compile(
+    # An optional role word first: "Coach Immi Talks About..." is Immi, and
+    # matching "Coach" as the name let a guest through as the host.
+    r"^\s*(?:🚨\s*)?"
+    r"(?:(?:coach|igl|c9|sen|nrg|100t|eg|g2|kc|prx|t1|drx|loud|mibr|furia|"
+    r"lev|kru|fnc|team|ex|former|pro)\s+)*"
+    r"(?P<name>[A-Za-z0-9_\.]+)\s+"
+    r"(?:on\b|talks?\b|explains?\b|shares?\b|reveals?\b|thinks?\b|says?\b|"
+    r"praises?\b|admits?\b|gets?\b|becomes?\b|breaks?\b|reacts?\b|"
+    r"calls?\b|names?\b|picks?\b|wants?\b|regrets?\b|advice\b|"
+    r"plans?\b|before\b|opens?\s+up\b|takes?\s+(?:a\s+)?look\b|"
+    r"talking\b)",
+    re.I,
+)
+
+
+def canonical_handle(name: str) -> str:
+    """Resolve a Twitch login or a title name to the roster's own spelling.
+
+    Twitch logins and roster handles differ — gofns/FNS, shanks_ttv/shanks,
+    s0mcs/s0m — and the desk already keeps that mapping in HANDLE_ALIASES.
+    Comparing raw strings rejected every FNS clip because the title says "FNS"
+    and the credits URL says "gofns".
+    """
+    lowered = (name or "").strip().lower()
+    if not lowered:
+        return ""
+    try:
+        from image_roster import HANDLE_ALIASES
+        lowered = HANDLE_ALIASES.get(lowered, lowered).lower()
+    except ImportError:
+        pass
+    from editorial import find_person
+    person = find_person(lowered)
+    return person.handle.lower() if person is not None else lowered
+
+
+def speaker_from_title(title: str) -> str:
+    """The name the clip's own title says is talking, lowercased, or ''."""
+    match = TITLE_SPEAKER.match(title or "")
+    return match.group("name").lower() if match else ""
+
+
+def speaker_from_description(video_id: str) -> tuple[str, str]:
+    """(login, evidence) parsed from the credits line, or ('', reason).
+
+    The description carries an explicit credit — "Credits:
+    https://www.twitch.tv/zellsis" — which is the only trustworthy speaker
+    signal. A title like "FNS On LOUD Destroying G2" names two parties and
+    cannot say which one is talking.
+    """
+    meta = inbox_meta(video_id)
+    desc = meta["description"] if "description" in meta else ytdlp(
+        ["--print", "%(description)s", f"https://www.youtube.com/watch?v={video_id}"])
+    for pattern in (CREDIT_TWITCH, CREDIT_YOUTUBE):
+        for match in pattern.finditer(desc):
+            login = match.group(1).lower()
+            if login in NOT_A_SPEAKER:
+                continue
+            return login, match.group(0)
+    # Say WHY, precisely. "no speaker" was reported for Sacy clips credited to
+    # kick.com/sacy and @valesportsbr — the speaker is perfectly clear, the
+    # source is a platform this desk does not read. Those two are correctly
+    # skipped (Portuguese, unverifiable) but the log implied a parse failure.
+    other = re.search(r"credits?:\s*(\S+)", desc, re.I)
+    if other:
+        return "", f"credited to {other.group(1)[:40]} — not a source we read"
+    return "", "no credits line naming a source channel"
+
+
+def resolve_speaker(name: str, is_guest: bool) -> tuple[str, str]:
+    """Accept a speaker, or explain the refusal.
+
+    A HOST must be on the watched roster — that list is the editorial decision
+    about whose streams this desk covers.
+
+    A GUEST is judged differently and much more permissively. Kaplan, Immi and
+    other guests appearing on a watched stream are exactly the variety the
+    deck wants, and they were being thrown away because they are not
+    themselves watched streamers. Any name that resolves to a real person is
+    accepted; an unknown name is still accepted, flagged, because the clip
+    channel plainly knows who it recorded and the editor can check.
+
+    The one hard rule that survives: the words must be checkable, and these
+    channels publish English clips, so the non-English roster exclusion does
+    not apply to a guest speaking English on an English stream.
+    """
+    from editorial import find_person
+
+    if not is_guest:
+        watched = {w.lower(): w for w in lw.watched_logins()}
+        canonical = canonical_handle(name)
+        for login, original in watched.items():
+            if canonical_handle(login) == canonical:
+                return original, ""
+        return "", f"{name} is not on the watched roster"
+
+    person = find_person(canonical_handle(name)) or find_person(name)
+    if person is not None:
+        return person.handle, ""
+    return name, ""          # unknown guest: keep it, the editor decides
+
+
+def resolve_to_roster(login: str) -> tuple[str, str]:
+    """Map a credited channel to a watched streamer, or explain the refusal."""
+    watched = {w.lower(): w for w in lw.watched_logins()}
+    if login in watched:
+        return watched[login], ""
+    # Twitch and YouTube handles differ: shanks_ttv vs Shanks, gofns vs FNS.
+    from editorial import find_person
+    person = find_person(login)
+    if person is not None:
+        for candidate, canonical in watched.items():
+            other = find_person(candidate)
+            if other is not None and other.handle == person.handle:
+                return canonical, ""
+        return "", f"{person.handle} is not on the watched roster"
+    return "", f"{login} does not resolve to a known player"
+
+
+def process_clip(clip: dict, login: str, deadline: float,
+                 host: str = "", source_host_unverified: bool = False
+                 ) -> tuple[bool, int]:
+    """Transcribe and select one clip. Returns (ok, cards).
+
+    `host` is set when the speaker is a GUEST on someone else's stream, so the
+    card records both: the byline belongs to the guest, the provenance to the
+    stream it came from.
+    """
+    url = f"https://www.youtube.com/watch?v={clip['id']}"
+    stage_inbox_audio(clip["id"], url)
+    transcript = WORK_DIR / f"n-clip-{clip['id']}.json"
+    cards = WORK_DIR / f"c-clip-{clip['id']}.json"
+    remaining = int(deadline - time.monotonic())
+    if remaining < 60:
+        return False, 0
+
+    env = os.environ.copy()
+    curated_title = curated_topic_title(clip["title"])
+    steps = [
+        ([sys.executable, str(WORKER / "pipeline.py"), url,
+          "--streamer", login, "--title", curated_title,
+          "--save-transcript", str(transcript)],
+         "transcribe"),
+        ([sys.executable, str(WORKER / "pipeline.py"), url,
+          "--streamer", login, "--title", curated_title, "--dry-run",
+          "--from-transcript", str(transcript), "--output", str(cards)],
+         "select"),
+    ]
+    for cmd, label in steps:
+        proc = subprocess.run(cmd, cwd=str(REPO), capture_output=True,
+                              text=True, env=env, check=False,
+                              timeout=max(60, remaining))
+        if proc.returncode != 0:
+            tail = [l for l in (proc.stdout + proc.stderr).splitlines()
+                    if any(w in l.lower() for w in ("error", "failed", "exceed"))]
+            log(f"    {label} failed: {' | '.join(tail[-2:]) or 'unknown'}")
+            return False, 0
+
+    try:
+        payload = json.loads(cards.read_text())
+    except (OSError, ValueError):
+        return False, 0
+
+    # Stamp the provenance. A clip's upload date is NOT the date the words
+    # were said, and the credit line on a card must not imply otherwise.
+    for quote in payload.get("quotes", []):
+        quote["streamTitle"] = clip["title"]
+        quote["sourceKind"] = "clip"
+        quote["clipChannel"] = clip["channel"]
+        quote["clipTitle"] = clip["title"]
+        quote["clipUrl"] = url
+        # When the DESK cut this, which is the only date it can vouch for.
+        # The clip's upload date is not the stream date, and ageing the deck
+        # on the credit line dropped 17 of 18 clip cards as "stale".
+        quote["cutAt"] = datetime.now(timezone.utc).isoformat()
+        quote.setdefault("_warnings", []).append(
+            f"from a {clip['channel']} clip — the stream date is unknown, so "
+            f"the credit line shows the clip's upload date")
+        if source_host_unverified:
+            quote["sourceHostUnverified"] = True
+            quote["voiceUnverified"] = True
+            quote.setdefault("_warnings", []).append(
+                "original stream host unavailable — byline comes from a single "
+                "watched speaker named in the curated clip title; verify the "
+                "voice before publishing")
+        if host:
+            # A guest's words, said on someone else's stream. Both facts
+            # matter: the byline is the guest's, and the editor should know
+            # the quote came off the host's broadcast.
+            quote["guestOn"] = host
+            quote.setdefault("_warnings", []).append(
+                f"guest appearance — {login} speaking on {host}'s stream; "
+                f"check the clip before publishing the byline")
+    cards.write_text(json.dumps(payload, indent=1))
+    return True, len(payload.get("quotes", []))
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--channels", nargs="*", default=CHANNELS)
+    ap.add_argument("--per-channel", type=int, default=10)
+    ap.add_argument("--budget-minutes", type=float, default=20)
+    ap.add_argument("--dry-run", action="store_true",
+                    help="list what would be processed and stop")
+    args = ap.parse_args()
+
+    deadline = time.monotonic() + args.budget_minutes * 60
+    seen = load_seen()
+    produced: list[Path] = []
+    total_cards = 0
+
+    # PHASE 1 — survey every channel and resolve who is speaking. Cheap: one
+    # metadata call per clip, no download, no transcription.
+    candidates: list[dict] = []
+    for channel in args.channels:
+        log(f"@{channel}")
+        try:
+            clips = recent_clips(channel, args.per_channel)
+        except Exception as exc:  # noqa: BLE001
+            log(f"  lookup failed: {exc}")
+            continue
+
+        for clip in clips:
+            if already_seen(clip, seen):
+                continue
+            if not (MIN_CLIP_SECONDS <= clip["seconds"] <= MAX_CLIP_SECONDS):
+                seen[clip["id"]] = {
+                    "skipped": "duration", "seconds": clip["seconds"],
+                    "policyVersion": CLIP_POLICY_VERSION,
+                }
+                continue
+            if has_multiple_speakers(clip["title"]):
+                reason = "multiple speakers named in title; attribution uncertain"
+                log(f"  skip ({reason}) {clip['title'][:44]}")
+                seen[clip["id"]] = {
+                    "skipped": reason, "policyVersion": CLIP_POLICY_VERSION}
+                continue
+
+            # With no saved description, asking YouTube for one costs a call the cloud is blocked from
+            # making, so a single watched name in the curated title still takes the flagged fast lane.
+            if not inbox_meta(clip["id"]).get("description"):
+                named = speaker_from_title(clip["title"])
+                title_speaker = resolve_speaker(named, is_guest=False)[0] if named else ""
+                if title_speaker:
+                    candidates.append({
+                        "clip": clip,
+                        "speaker": title_speaker,
+                        "host": "",
+                        "is_guest": False,
+                        "source_host_unverified": True,
+                    })
+                    continue
+
+            # When the Mac's inbox carries the description, its credits line is the trustworthy speaker
+            # signal and it decides first. Asking the title first is what stamped UNVERIFIED SPEAKER on
+            # every card in the 16 September deck: 27 of 38 were held for an unverified voice.
+            try:
+                host, evidence = speaker_from_description(clip["id"])
+            except Exception as exc:  # noqa: BLE001 - one clip cannot abort the pass
+                detail = " ".join(str(exc).split())[:120]
+                log(f"  defer (description lookup failed: {detail}) "
+                    f"{clip['title'][:44]}")
+                continue
+            if not host:
+                # No credits line. A single watched name in the curated title still makes a card,
+                # flagged for review, which is the only case that earns UNVERIFIED SPEAKER.
+                named = speaker_from_title(clip["title"])
+                title_speaker = resolve_speaker(named, is_guest=False)[0] if named else ""
+                if title_speaker:
+                    candidates.append({
+                        "clip": clip,
+                        "speaker": title_speaker,
+                        "host": "",
+                        "is_guest": False,
+                        "source_host_unverified": True,
+                    })
+                    continue
+                log(f"  skip ({evidence}) {clip['title'][:44]}")
+                seen[clip["id"]] = {
+                    "skipped": evidence,
+                    "policyVersion": CLIP_POLICY_VERSION,
+                }
+                continue
+
+            # Who is TALKING (title) versus whose STREAM it is (credits).
+            #
+            # These differ constantly and that is fine — a guest is a card,
+            # not a problem. "Kaplan On What If M80 vs SEN" credits
+            # twitch.tv/zellsis because Kaplan said it on zellsis's stream;
+            # the quote is real and worth having, it belongs to Kaplan.
+            #
+            # The only thing that would be wrong is publishing it under
+            # zellsis's byline. So the TITLE decides the byline, the credits
+            # record where it came from, and a guest is flagged rather than
+            # refused. Refusing them threw away exactly the variety wanted.
+            named = speaker_from_title(clip["title"])
+            is_guest = bool(named) and canonical_handle(named) != canonical_handle(host)
+            resolved, refusal = resolve_speaker(named if is_guest else host,
+                                                is_guest)
+            if not resolved:
+                log(f"  skip ({refusal}) {clip['title'][:44]}")
+                seen[clip["id"]] = {
+                    "skipped": refusal,
+                    "policyVersion": CLIP_POLICY_VERSION,
+                }
+                continue
+
+            candidates.append({"clip": clip, "speaker": resolved,
+                               "host": host, "is_guest": is_guest,
+                               "source_host_unverified": False})
+
+    # PHASE 2 — spend the budget in editorial-topic order.
+    #
+    # The channel editors have already identified the subject worth clipping.
+    # Topic therefore leads the sort; priority speaker, channel order and upload
+    # recency break ties. Duration is last so a long ranked fragment cannot bury
+    # a short coaching, map-pool, roster or Champions take.
+    candidates.sort(key=candidate_priority)
+    if candidates:
+        log(f"  {len(candidates)} clip(s) queued: "
+            + ", ".join(c["speaker"] for c in candidates[:6]))
+
+    for entry in candidates:
+        clip, speaker = entry["clip"], entry["speaker"]
+        host, is_guest = entry["host"], entry["is_guest"]
+        if time.monotonic() >= deadline:
+            log(f"  budget spent — {len(candidates) - len(produced)} clip(s) left")
+            break
+
+        log(f"  {speaker:12} {clip['seconds']:>4}s"
+            f"{' [guest on ' + host + ']' if is_guest else ''}  "
+            f"{clip['title'][:44]}")
+        if args.dry_run:
+            continue
+
+        ok, cards = process_clip(
+            clip,
+            speaker,
+            deadline,
+            host=host if is_guest else "",
+            source_host_unverified=bool(entry.get("source_host_unverified")),
+        )
+        if not ok:
+            log("    deferred for retry; clip was not marked seen")
+            continue
+        seen[clip["id"]] = {"login": speaker, "cards": cards,
+                            "at": datetime.now(timezone.utc).isoformat()}
+        save_seen(seen)
+        total_cards += cards
+        log(f"    {cards} card(s)")
+        if cards:
+            produced.append(WORK_DIR / f"c-clip-{clip['id']}.json")
+
+    if not args.dry_run:
+        save_seen(seen)
+    log(f"{total_cards} card(s) from {len(produced)} clip(s)")
+    for path in produced:
+        print(path)
+    return 0 if produced else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

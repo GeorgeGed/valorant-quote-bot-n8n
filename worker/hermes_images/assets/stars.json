@@ -1,0 +1,264 @@
+{
+  "_meta": {
+    "purpose": "Which player represents a team when a card needs a team image.",
+    "how_it_works": "A card about a team gets a photo of that team. The safest such photo is one recognisable player in team kit, and the one to choose is the player the audience actually knows. Two signals decide it: this curated list first, then how often Riot photograph the player — a proxy for prominence that costs no extra API calls, since the team search already returns the pool.",
+    "why": "George: 'if in doubt focus on star players - zekken, aspas etc.'",
+    "maintaining": "Add a handle to its team's list, most prominent first. A team with no entry falls back to whoever Riot photograph most.",
+    "validated": "Handles are checked against roster.json; anything not on that team is removed rather than guessed.",
+    "ranking": "Curated names first where they are still on the team, then every other squad member by how many Riot captions name them — a prominence proxy drawn from the photo library rather than from memory. Regenerate with ./refresh_stars.py after a roster change."
+  },
+  "stars": {
+    "100T": [
+      "Cryocells",
+      "Asuna",
+      "Timotino",
+      "vora",
+      "bang"
+    ],
+    "BBL": [
+      "Lar0k",
+      "Crewen",
+      "lovers rock",
+      "Loita",
+      "Rosé"
+    ],
+    "C9": [
+      "OXY",
+      "Zellsis",
+      "v1c",
+      "FireBallOps",
+      "Jackk"
+    ],
+    "DFM": [
+      "Melofovia",
+      "Akame",
+      "Caedye",
+      "Meiy",
+      "NorthernLights"
+    ],
+    "DRX": [
+      "Argency",
+      "BeYN",
+      "Flicker",
+      "free1ng",
+      "glow"
+    ],
+    "EF": [
+      "afr0nfire",
+      "audaz",
+      "casteLL0",
+      "echo",
+      "Favian"
+    ],
+    "EG": [
+      "supamen",
+      "potter",
+      "bao",
+      "dgzin",
+      "Paincakes"
+    ],
+    "FNC": [
+      "Boaster",
+      "crashies",
+      "kaajak",
+      "Alfajer",
+      "Cloud"
+    ],
+    "FS": [
+      "Crws",
+      "primmie",
+      "Killua",
+      "JitBoyS",
+      "Leviathan"
+    ],
+    "FUR": [
+      "koalanoob",
+      "Shyy",
+      "artzin",
+      "basic",
+      "eeiu"
+    ],
+    "FUT": [
+      "yetujey",
+      "sociablEE",
+      "KROSTALY",
+      "s0pp",
+      "xeus"
+    ],
+    "G2": [
+      "leaf",
+      "valyn",
+      "trent",
+      "jawgemo",
+      "BABYBAY"
+    ],
+    "GE": [
+      "Kr1stal",
+      "UdoTan",
+      "Autumn",
+      "PatMen",
+      "xavi8k"
+    ],
+    "GEN": [
+      "Ash",
+      "Efina",
+      "HSK",
+      "Karon",
+      "peri"
+    ],
+    "GX": [
+      "ara",
+      "Flickless",
+      "Hehnal",
+      "Jesse",
+      "Mew"
+    ],
+    "KC": [
+      "Avez",
+      "Chaza",
+      "dos9",
+      "LewN",
+      "N4RRATE"
+    ],
+    "KRU": [
+      "saadhak",
+      "Less",
+      "heat",
+      "mwzera",
+      "Dantedeu5"
+    ],
+    "LEV": [
+      "Sato",
+      "kiNgg",
+      "Neon",
+      "spike",
+      "Onur"
+    ],
+    "LOUD": [
+      "cauanzin",
+      "erde",
+      "lukxo",
+      "tkzin",
+      "Bati"
+    ],
+    "M8": [
+      "starxo",
+      "bipo",
+      "marteen",
+      "Minny",
+      "H1ber"
+    ],
+    "MIBR": [
+      "zekken",
+      "aspas",
+      "Mazino",
+      "Verno",
+      "tex"
+    ],
+    "NAVI": [
+      "ANGE1",
+      "Shao",
+      "chloric",
+      "CyvOph",
+      "ExiT"
+    ],
+    "NRG": [
+      "Ethan",
+      "brawk",
+      "mada",
+      "keiko",
+      "skuba"
+    ],
+    "NS": [
+      "Dambi",
+      "Francis",
+      "Ivy",
+      "Xross",
+      "Rb"
+    ],
+    "NV": [
+      "Demon1",
+      "keznit",
+      "nightz",
+      "Rossy",
+      "GLYPH"
+    ],
+    "PCF": [
+      "al0rante",
+      "Koyo",
+      "NINJA",
+      "qpert",
+      "seven"
+    ],
+    "PRX": [
+      "f0rsakeN",
+      "Jinggg",
+      "something",
+      "d4v41",
+      "alecks"
+    ],
+    "RRQ": [
+      "Monyet",
+      "crazyguy",
+      "Jemkin",
+      "Kushy",
+      "xffero"
+    ],
+    "SEN": [
+      "johnqt",
+      "JonahP",
+      "Jerrwin",
+      "Reduxx",
+      "cortezia"
+    ],
+    "T1": [
+      "Meteor",
+      "stax",
+      "iZu",
+      "BuZz",
+      "Munchkin"
+    ],
+    "TH": [
+      "benjyfishy",
+      "Wo0t",
+      "RieNs",
+      "Boo",
+      "Beni"
+    ],
+    "TL": [
+      "nAts",
+      "wayne",
+      "MiniBoo",
+      "purp0",
+      "kamo"
+    ],
+    "TS": [
+      "kellyS",
+      "natz",
+      "skye",
+      "Spin",
+      "STYRON"
+    ],
+    "VARREL": [
+      "C1ndeR",
+      "Foxy9",
+      "Klaus",
+      "oonzmlp",
+      "R3THME"
+    ],
+    "VIT": [
+      "Derke",
+      "Jamppi",
+      "Chronicle",
+      "PROFEK",
+      "Sayonara"
+    ],
+    "ZETA": [
+      "SugarZ3ro",
+      "Absol",
+      "eKo",
+      "gya9",
+      "Mini"
+    ]
+  }
+}

@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.georgegeddes.vqd.cloudopener</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Users/georgegeddes/valorant-quote-desk/.venv/bin/python</string>
+    <string>/Users/georgegeddes/valorant-quote-desk/worker/cloud_deck_opener.py</string>
+    <string>--status-url</string>
+    <string>https://quote-desk-worker-production.up.railway.app/status.json</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>/Users/georgegeddes/valorant-quote-desk</string>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>StartInterval</key>
+  <integer>300</integer>
+  <key>ProcessType</key>
+  <string>Background</string>
+  <key>LowPriorityIO</key>
+  <true/>
+  <key>StandardOutPath</key>
+  <string>/Users/georgegeddes/vqd-data/cloud_opener.log</string>
+  <key>StandardErrorPath</key>
+  <string>/Users/georgegeddes/vqd-data/cloud_opener.error.log</string>
+</dict>
+</plist>
