@@ -113,6 +113,54 @@ def added_text_is_safe(added: str) -> tuple[bool, str]:
     return True, ""
 
 
+# ADDED TEXT HAS TO BE ABOUT THE SAME THING.
+#
+# Every gate above asks whether the words are safely the streamer's. None asks
+# whether they are still on the subject, and on the ardiis VOD of 10 October
+# that is what went wrong: the cards reached three beats and read worse.
+#
+#   "...BABYBAY might be the best player on this team bro"
+#        + "I know you're trolling Diligent a little bit more focus"
+#   "...He's one player I don't reckon's good by the way"
+#        + "Yeah He's Neonerf actually I probably rate Dabby H more"
+#
+# Real words, really his, and nothing to do with the quote. A card padded to
+# length with the next unrelated thought is worse than the one-liner was,
+# because the reader now has to work out which sentence was the point.
+_STOP = frozenset({
+    "the", "a", "an", "and", "but", "or", "so", "if", "then", "than", "that",
+    "this", "these", "those", "is", "are", "was", "were", "be", "been", "am",
+    "do", "does", "did", "have", "has", "had", "i", "you", "he", "she", "it",
+    "we", "they", "me", "him", "her", "us", "them", "my", "your", "his", "our",
+    "their", "its", "to", "of", "in", "on", "at", "for", "with", "from", "by",
+    "as", "like", "just", "really", "actually", "even", "also", "very", "too",
+    "not", "no", "yes", "yeah", "yep", "okay", "ok", "well", "right", "sure",
+    "bro", "man", "dude", "chat", "think", "know", "want", "going", "gonna",
+    "get", "got", "would", "could", "should", "can", "will", "there", "here",
+    "what", "why", "how", "when", "who", "all", "one", "more", "most", "some",
+})
+
+
+def _content_words(text: str) -> set:
+    return {w for w in re.findall(r"[a-z0-9']+", (text or "").lower())
+            if len(w) > 2 and w not in _STOP}
+
+
+def added_text_is_on_topic(original: str, added: str) -> tuple[bool, str]:
+    """Does the added stretch still talk about what the quote was about?
+
+    One shared content word is enough. The test is deliberately weak: the
+    speaker carrying a thought forward almost always repeats a name, a team,
+    an agent or a map, while a change of subject almost never does.
+    """
+    extra = _content_words(added)
+    if not extra:
+        return False, "adds nothing but filler"
+    if _content_words(original) & extra:
+        return True, ""
+    return False, "changes the subject"
+
+
 # A CARD SHOULD NOT END ON A SHRUG.
 #
 # Growing to the next sentence boundary sometimes lands on one that is only
@@ -193,6 +241,10 @@ def _compose(card, words, speaker, lo, hi, full_transcript, source_name,
     safe, why = added_text_is_safe(added)
     if not safe:
         log.debug("expansion refused (%s): %s", why, added[:60])
+        return None
+    on_topic, drift = added_text_is_on_topic(str(card.get("verbatimQuote") or ""), added)
+    if not on_topic:
+        log.debug("expansion refused (%s): %s", drift, added[:60])
         return None
 
     built = ed.compose_card(
