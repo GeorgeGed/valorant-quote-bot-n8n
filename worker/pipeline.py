@@ -584,7 +584,20 @@ def extract_candidates(
     # expand first: it grows a card to three beats from the transcript alone, with
     # no model involved, so there is nothing to invent. Repair runs second and
     # only on what is still short of context, so it is asked fewer questions.
-    if verified and words:
+    # MEASURED AND TURNED OFF. 11 October: 85 expansion candidates across four
+    # VODs (ardiis, FNS, Coach Mini, Sliggy) were judged one by one on whether
+    # the appended words continue the same thought. 69 of 85 did not — padding
+    # is wrong 81% of the time. A sweep of gate rules could not rescue it:
+    # against a 19% base rate the best rule reached 40% precision at 25% recall,
+    # so the deck would pad ten cards to gain four. The failures are not subtle
+    # ("Look so", "What are you doing Take it easy bro", a mid-word splice).
+    #
+    # Length has to be fixed where the quote is CHOSEN, not afterwards — the
+    # picker returning a span that is already three sentences, both ends
+    # verified against the transcript so there is still nothing to invent.
+    # Until that exists, a one-line card beats a three-line card that wanders.
+    # Set VQD_EXPAND=1 to measure it again.
+    if verified and words and os.environ.get("VQD_EXPAND") == "1":
         verified, grown = expand_batch(
             verified, words, streamer,
             full_transcript=full_text, source_name=source_name,
@@ -592,6 +605,10 @@ def extract_candidates(
         )
         if grown:
             log.info("expand: grew %d/%d cards to %d beats", grown, len(verified), 3)
+    if verified and words:
+        # Repair stays on. It is model-backed and conservative — on the ardiis
+        # VOD it refused 9 of 26 outright and rejected most of the rest as too
+        # long, extending only 4. Refusing is the safe outcome; padding is not.
         verified, repaired = repair_batch(
             verified, words, streamer,
             full_transcript=full_text, source_name=source_name,
