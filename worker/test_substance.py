@@ -398,3 +398,49 @@ def test_the_reason_label_is_stable_whatever_the_quote_length():
                 labels.add(why.split(":")[0])
     assert labels == {"no sentence break", "no pause", "no beats at all"}, labels
 
+
+
+# ------------------------------------------------- swallowed questions
+
+
+def test_a_question_answered_inside_the_quote_is_flagged_for_the_editor():
+    """Two of 26 measured cards bylined the host's question to the guest.
+
+    These transcripts carry no speaker markers, and asking for three sentences
+    makes a span cross a turn more often than one sentence did.
+    """
+    from substance import swallowed_question_note
+    card = (
+        "What makes brawk so good? Why is he not highly rated by the "
+        "community? The community does highly rate brawk. He isn't a flashy "
+        "player."
+    )
+    note = swallowed_question_note(card)
+    assert note and "Check who asked" in note
+
+
+def test_a_question_with_nothing_after_it_is_left_alone():
+    """Nobody answered, so nobody else has spoken."""
+    from substance import swallowed_question_note
+    assert swallowed_question_note(
+        "PRX are overheating again. Do you think they can fix it?") is None
+
+
+def test_a_quote_with_no_question_is_left_alone():
+    from substance import swallowed_question_note
+    assert swallowed_question_note(
+        "They are the best team in the world. Nobody is close.") is None
+
+
+def test_the_note_does_not_reject_a_rhetorical_question():
+    """It fires on the speaker's own rhetorical question too, and that is why
+    it is a NOTE. No text rule separates "Why is that? Because they overheat"
+    from an interview turn, and the last attempt to gate on a signal this weak
+    reached 40% precision against a 19% base rate. The card still ships."""
+    from substance import swallowed_question_note, lacks_substance
+    rhetorical = (
+        "Why is that? Because they overheat every single time they get an "
+        "advantage."
+    )
+    assert swallowed_question_note(rhetorical) is not None
+    assert lacks_substance(rhetorical, "why PRX keep losing won rounds")[0] is False

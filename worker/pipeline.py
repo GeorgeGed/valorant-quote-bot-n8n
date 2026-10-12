@@ -72,6 +72,7 @@ from substance import (  # noqa: E402
     reads_as_a_run_on,
     subject_flag,
     unpunctuated_card_note,
+    swallowed_question_note,
 )
 from transcribe import (  # noqa: E402
     TranscriptionError,
@@ -530,6 +531,10 @@ def extract_candidates(
             beatless = unpunctuated_card_note(card.quote, beats)
             if beatless:
                 review_notes = review_notes + [beatless]
+            # Three sentences cross a speaker turn more often than one did.
+            asked = swallowed_question_note(card.quote)
+            if asked:
+                review_notes = review_notes + [asked]
 
             has_market = bool(proposal.get("market_title"))
             commentary_hits, take_hits = commentary_score(card.quote)

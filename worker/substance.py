@@ -652,6 +652,39 @@ def unpunctuated_card_note(text: str, evidence: BeatEvidence | None) -> str | No
     )
 
 
+def swallowed_question_note(text: str) -> str | None:
+    """Warn when a quote may contain the interviewer's question, not the speaker's.
+
+    These transcripts carry no speaker markers, and asking for three sentences
+    makes a span more likely to cross a turn. Two of 26 measured cards opened
+    on a question the HOST asked: "What makes brawk so good? / Why is he not
+    highly rated by the community? / The community does highly rate brawk" is
+    a question and an answer by two different people, bylined to one.
+
+    This NOTES rather than rejects, deliberately. A speaker asking his own
+    question and answering it is ordinary speech ("Why is that? Because they
+    overheat"), and no text rule separates the two reliably — the last attempt
+    to gate on a signal this weak reached 40% precision against a 19% base
+    rate. George reads every card, so the cheap and honest move is to point at
+    it. A question that is the LAST thing said is left alone: there is no
+    answer after it, so nobody else has spoken.
+    """
+    body = str(text or "").strip()
+    if not body:
+        return None
+    parts = [p for p in re.split(r"(?<=[.!?])\s+", body) if p.strip()]
+    if len(parts) < 2:
+        return None
+    asked = [p for p in parts[:-1] if p.rstrip().endswith("?")]
+    if not asked:
+        return None
+    return (
+        "this quote asks a question and then answers it — on a stream with a "
+        f"host that is usually two people talking ({asked[0].strip()[:60]!r}). "
+        "Check who asked before posting."
+    )
+
+
 # Words that only exist because the transcriber failed. A card containing one
 # of these is not a selection mistake — the words on the page are not the words
 # that were said, and no amount of good judgement upstream can fix that.
