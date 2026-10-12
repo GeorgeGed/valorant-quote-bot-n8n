@@ -1766,6 +1766,12 @@ _CANNOT_END_A_SENTENCE = frozenset({
     "is", "was", "are", "were", "be", "been", "being",
     "my", "your", "his", "her", "their", "our", "its",
     "very", "more", "most",
+    # Relative pronouns and conjunctions. A line that ends on one of these is
+    # cut off mid-clause: "Trent was one of the people that / I've always
+    # watched" shipped in a test deck and reads as a mistake on the card.
+    "that", "who", "whom", "whose", "which", "where", "while",
+    "and", "but", "or", "nor", "so", "because", "if", "when", "since",
+    "like", "what", "how", "though", "although", "unless", "until",
 })
 
 # Proper nouns of this scene. They are capitalised everywhere and are ordinary
@@ -1811,6 +1817,13 @@ def _starts_a_spoken_sentence(word: str, following: str = "") -> bool:
     # too — otherwise every "It's" and "That's" is missed, which is most of the
     # sentence starts in spoken English.
     stem = re.sub(r"['\u2019](?:s|re|ve|ll|d|m)$", "", folded)
+    # ...but never down to bare "I". "I" is capitalised in every position, so
+    # its case says nothing about where a sentence starts, and "i" is in
+    # NOT_A_NAME_VOCABULARY — which quietly made "I've", "I'd" and "I'm" open
+    # a beat, the exact case _I_OPENERS was written to handle and this function
+    # was written to stay out of. That is how a line came to end on "that".
+    if stem == "i":
+        stem = folded
     for form in (folded, stem):
         if form in _SPOKEN_OPENERS:
             return True

@@ -62,6 +62,7 @@ from expand import expand_batch  # noqa: E402
 from context_repair import repair_batch  # noqa: E402
 from substance import (  # noqa: E402
     is_one_liner,
+    MIN_LINES,
     beat_evidence,
     ends_mid_sentence,
     is_mood_without_example,
@@ -629,6 +630,26 @@ def extract_candidates(
         )
         if repaired:
             log.info("context repair: %s", repaired)
+
+    # The gate has to be the LAST word, not just a rail in the middle. Repair
+    # rewrites verbatimQuote after every rail has run, and a 2-line card
+    # reached a measured deck that way — the same shape of bug as a fix that
+    # passes the tests and never reaches the image. Re-ask the only question
+    # that decides whether a card ships.
+    if verified:
+        kept = []
+        for card in verified:
+            short, short_why = is_one_liner(card.get("verbatimQuote", ""))
+            if short:
+                _note(rejections, f"one_liner:{short_why}",
+                      card.get("verbatimQuote", ""),
+                      card.get("leadIn", ""), rejected_samples)
+                continue
+            kept.append(card)
+        if len(kept) != len(verified):
+            log.info("dropped %d card(s) that fell under %d lines after repair",
+                     len(verified) - len(kept), MIN_LINES)
+        verified = kept
 
     return verified, rejections
 
