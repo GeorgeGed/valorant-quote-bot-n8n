@@ -61,6 +61,7 @@ from safety import (  # noqa: E402
 from expand import expand_batch  # noqa: E402
 from context_repair import repair_batch  # noqa: E402
 from substance import (  # noqa: E402
+    is_one_liner,
     beat_evidence,
     ends_mid_sentence,
     is_mood_without_example,
@@ -445,6 +446,18 @@ def extract_candidates(
                 log.info("run-on rejected: %s", run_on_why)
                 _note(rejections, f"run_on:{run_on_why.split(':')[0]}",
                       match.verbatim_quote,
+                      proposal.get("lead_in", ""), rejected_samples)
+                continue
+            # One line is not a card: "i want my quote deck to provide quotes
+            # that are multiple lines, not just one line". Measured on the
+            # 2026-10-12 deck, 88 of 99 cards rendered as a single line.
+            #
+            # It runs LAST of the content rails on purpose. A run-on or a
+            # mid-thought cut is a more specific diagnosis, and keying the
+            # rejection on the vaguer one would hide why the picker is failing.
+            short, short_why = is_one_liner(match.verbatim_quote)
+            if short:
+                _note(rejections, f"one_liner:{short_why}", match.verbatim_quote,
                       proposal.get("lead_in", ""), rejected_samples)
                 continue
             # A span cut one word short of its object leaves the reader hanging,

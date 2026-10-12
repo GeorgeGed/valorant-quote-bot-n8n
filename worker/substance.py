@@ -1157,6 +1157,49 @@ def subject_flag(text: str, lead_in: str = "") -> str:
             "(this also costs the card its second photo)")
 
 
+# George, 12 October, on a deck where 88 of 99 cards were a single line and the
+# one he approved was five: "i want my quote deck to provide quotes that are
+# multiple lines, not just one line - they must all follow the same format like
+# the subroza quote is perfect".
+#
+# The prompt asks for three lines, but a prompt is a request. This is the
+# gate, because the previous floor ("aim for 8-45 words") was also only a request
+# and the deck came back at a median of 153 characters.
+#
+# It REJECTS rather than pads. Padding was measured on 85 real expansions and 69
+# changed the subject or trailed off, so a one-line card is dropped and the
+# picker is sent to find a passage where the speaker actually talked. Fewer
+# cards, every one of them postable — he approved 2 of the 99.
+MIN_LINES = 3
+
+
+def _rendered_lines(text: str) -> int:
+    """How many lines this quote will become on the card.
+
+    Deliberately the SAME call the composer makes, so the gate and the card can
+    never disagree: editorial.split_into_beats splits on terminators, then on a
+    strong internal boundary, then on the capitalisation of unpunctuated speech.
+    Counting full stops instead would have rejected 84 of last night's 99 cards,
+    because Whisper gave them capitals and no terminators at all.
+    """
+    import editorial as _ed
+    body = str(text or "").strip()
+    if not body:
+        return 0
+    try:
+        return len(_ed.split_into_beats(body, max_beats=_ed.beat_budget(body)))
+    except Exception:
+        return len([p for p in re.split(r"(?<=[.!?])\s+", body) if p.strip()])
+
+
+def is_one_liner(text: str) -> tuple[bool, str]:
+    """True when the card would render as fewer than MIN_LINES lines."""
+    n = _rendered_lines(text)
+    if n >= MIN_LINES:
+        return False, ""
+    return True, f"renders as {n} line{'' if n == 1 else 's'}; the deck needs {MIN_LINES}"
+
+
 def lacks_substance(text: str, lead_in: str = "",
                     streamer: str = "") -> tuple[bool, str]:
     """True when the quote would not inform a reader who missed the stream.

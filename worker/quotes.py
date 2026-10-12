@@ -309,8 +309,33 @@ YOUR OUTPUT
 
 exact_quote: Copy the words EXACTLY from the transcript. Do not invent,
 paraphrase, or repair them. If the transcript is garbled, copy the garble — a
-human checks it against the audio afterwards. Aim for 8-45 words, and up to 60
-when you use a cut: long enough to carry a whole thought, short enough to read.
+human checks it against the audio afterwards.
+
+THREE SENTENCES IS THE MINIMUM. Aim for 25-90 words across AT LEAST THREE
+SENTENCES. The old floor here was eight words, and the deck of 12 October shows
+what that produced: 88 of 99 cards were a single line, median 153 characters.
+George: "i want my quote deck to provide quotes that are multiple lines, not
+just one line".
+
+THIS IS A RULE ABOUT WHICH PASSAGE YOU CHOOSE, NOT ABOUT STRETCHING ONE. Do not
+pad a short remark to reach the count — that was measured and it fails: of 85
+attempts to extend a one-line card with the words that followed it, 69 changed
+the subject or trailed into filler. Instead, choose a passage where the speaker
+ALREADY said three sentences about the one thing. If he only gave you one line
+on this subject, it is not a card. Pass it over and find a passage where he
+talked.
+
+This is the card George approved, and it qualified because he genuinely kept
+going — eight sentences, all on the one subject:
+
+  "This is the worst act I've played. By far.
+
+   It's not even close. It's not remotely close.
+
+   This is by far the worst act of all time. I genuinely don't even think any
+   other act even come close to this act. I think this is the worst state
+   Ranked has ever been. Like, times 20."
+        -- Subroza, 11 October
 
 THE BEST LINE HAS TO BE IN THE CARD. This is the note George sent on 23
 September, holding his own post beside the card the deck had sent him — same

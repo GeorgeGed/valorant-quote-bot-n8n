@@ -213,28 +213,33 @@ def test_download_refuses_non_twitch_urls_before_spawning_a_process(tmp_path):
 def test_final_timestamp_comes_from_word_data_not_from_candidate_json(cfg):
     """The model lies about the timestamp; the matcher must overrule it."""
     # Long enough to be a real card: the substance filter rejects stubs, and
-    # rightly so — a six-word fragment describes nothing.
+    # rightly so — a six-word fragment describes nothing. Three sentences,
+    # because the deck will not ship a card that renders as one line.
     words = [
         Word("Sentinels", 8073.10, 8073.55),
         Word("are", 8073.60, 8073.80),
         Word("winning", 8073.85, 8074.40),
         Word("this", 8074.45, 8074.70),
         Word("entire", 8074.75, 8075.20),
-        Word("tournament", 8075.25, 8076.10),
-        Word("because", 8076.15, 8076.50),
-        Word("nobody", 8076.55, 8076.90),
-        Word("else", 8076.95, 8077.20),
-        Word("has", 8077.25, 8077.45),
-        Word("been", 8077.50, 8077.75),
-        Word("this", 8077.80, 8078.00),
-        Word("consistent", 8078.05, 8078.70),
-        Word("all", 8078.75, 8078.95),
-        Word("year", 8079.00, 8079.40),
+        Word("tournament.", 8075.25, 8076.10),
+        Word("Nobody", 8076.15, 8076.50),
+        Word("else", 8076.55, 8076.90),
+        Word("has", 8076.95, 8077.20),
+        Word("been", 8077.25, 8077.45),
+        Word("this", 8077.50, 8077.75),
+        Word("consistent", 8077.80, 8078.40),
+        Word("all", 8078.45, 8078.65),
+        Word("year.", 8078.70, 8079.10),
+        Word("The", 8079.15, 8079.35),
+        Word("bracket", 8079.40, 8079.90),
+        Word("is", 8079.95, 8080.10),
+        Word("already", 8080.15, 8080.60),
+        Word("decided", 8080.65, 8081.20),
     ]
 
     fake_proposal = [
         {
-            "exact_quote": "Sentinels are winning this entire tournament because nobody else has been this consistent all year",
+            "exact_quote": "Sentinels are winning this entire tournament. Nobody else has been this consistent all year. The bracket is already decided",
             "lead_in": "who wins the whole tournament",
             "context": "Discussing the bracket.",
             "reason": "falsifiable claim",
@@ -261,13 +266,13 @@ def test_final_timestamp_comes_from_word_data_not_from_candidate_json(cfg):
     assert candidates, f"expected a verified candidate, rejections={rejections}"
     top = candidates[0]
     assert top["startSeconds"] == 8073.10   # from the word tokens
-    assert top["endSeconds"] == 8079.40
+    assert top["endSeconds"] == 8081.20
     assert top["startSeconds"] != 42.0      # the model's guess was discarded
     # Wording comes from the transcript; a verified team flag may be annotated
     # beside a team name, which is an addition to the card, not a rewording.
     assert re.sub(r"\s*[\U0001F1E6-\U0001F1FF]{2}\s*", " ", top["verbatimQuote"]).strip() == (
-        "Sentinels are winning this entire tournament because nobody else "
-        "has been this consistent all year"
+        "Sentinels are winning this entire tournament. Nobody else "
+        "has been this consistent all year. The bracket is already decided"
     )
     assert top["transcriptConfidence"] >= 0.86
     assert top["timestampMatched"] is True
@@ -561,13 +566,19 @@ def _fns_proposal(quote: str) -> list[dict]:
     }]
 
 
-def test_an_unpunctuated_transcript_still_yields_cards(cfg):
-    """The FNS clip end to end: the run-on rail no longer eats the quote.
+def test_a_flat_unpunctuated_quote_is_dropped_for_length_not_for_run_on(cfg):
+    """The FNS clip end to end, under the three-line floor.
 
-    Four passes over this clip produced 0, 1, 0 and 1 cards, rejections
-    dominated by run_on:no sentence break. The transcript had no punctuation to
-    break on and no pauses either, so the rail had no evidence — and a quote
-    must not be charged for punctuation the document never had.
+    This clip is the worst case the transcriber produces: no punctuation to
+    break on, and a flat alignment with no pauses either. The run-on rail
+    stands down, correctly — a quote must not be charged for punctuation the
+    document never had. But with no terminators, no capitals and no pauses,
+    there is nothing for `split_into_beats` to cut at, so the card can only
+    render as a single line, and the editor does not want single-line cards:
+    "i want my quote deck to provide quotes that are multiple lines".
+
+    So it is dropped — and the assertion that matters is WHY. The run-on rail
+    must still be the thing that stays silent here; the drop is a length call.
     """
     with patch("pipeline.propose_candidates",
                return_value=_fns_proposal(FNS_QUOTE)):
@@ -581,11 +592,10 @@ def test_an_unpunctuated_transcript_still_yields_cards(cfg):
             market_as_of="2026-09-30T00:00:00Z",
         )
 
-    assert candidates, f"the rail is still eating it: {rejections}"
+    assert candidates == []
+    # The run-on rail is still stood down: it is not what dropped this.
     assert not any(reason.startswith("run_on") for reason in rejections)
-    # It ships carrying the reason it has no line breaks, because it has none.
-    notes = " ".join(candidates[0]["verify"])
-    assert "no punctuation at all" in notes
+    assert any(reason.startswith("one_liner") for reason in rejections), rejections
 
 
 def test_a_genuine_run_on_is_still_rejected_by_the_production_pipeline(cfg):
