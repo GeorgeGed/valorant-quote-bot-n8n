@@ -317,6 +317,22 @@ what that produced: 88 of 99 cards were a single line, median 153 characters.
 George: "i want my quote deck to provide quotes that are multiple lines, not
 just one line".
 
+THE THREE SENTENCES MUST BE THREE CONSECUTIVE SENTENCES OF THE TRANSCRIPT,
+copied as ONE UNBROKEN SPAN. Do not assemble a card from sentences that sit
+apart in the transcript, and do not write the second and third sentences
+yourself once you have found the first. Asking for three sentences makes this
+tempting and it has been measured: of 12 proposals that failed the verbatim
+check, 7 had only one to three words in common with the transcript and read
+like clean written English — "his timing and positioning are impeccable",
+"their baiting tactics are spot on". Nobody talks like that. Every one was
+discarded, so the passage was lost and the invention bought nothing.
+
+A span you cannot copy start to finish from one place in the transcript is not
+a card. Real speech repeats itself, backs up and leaves words dangling; if your
+quote reads smoother than the transcript around it, you wrote it. Copy the
+filler and the repetition — the editor would rather cut than discover an
+invention.
+
 THIS IS A RULE ABOUT WHICH PASSAGE YOU CHOOSE, NOT ABOUT STRETCHING ONE. Do not
 pad a short remark to reach the count — that was measured and it fails: of 85
 attempts to extend a one-line card with the words that followed it, 69 changed

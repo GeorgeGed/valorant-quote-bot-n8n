@@ -593,10 +593,43 @@ def reads_as_a_run_on(
             continue
         real_breaks += 1
     if real_breaks == 0:
+        # A mark is not the only thing that breaks a line. compose_card also
+        # breaks unpunctuated speech on its CAPITALISATION, and this rail was
+        # rejecting quotes the card then went on to break cleanly: of 65
+        # run_on-rejected samples saved from four real VODs, 34 split into
+        # three or more readable lines. "I don't think Nongshim needs a change
+        # / Take whatever you want Next year is a completely different format
+        # / We don't even know who's going to be partnered" is three
+        # statements, and the card shows them as three.
+        #
+        # So the question is not "did the transcriber leave a full stop" but
+        # "can this be broken at all" — the same principle as standing the
+        # rail down on a document that never had punctuation, applied to the
+        # evidence the composer actually uses.
+        if _composer_can_break(text):
+            return False, ""
         return True, (
             f"no sentence break: {len(words)} words — unreadable as a card"
         )
     return False, ""
+
+
+def _composer_can_break(text: str) -> bool:
+    """Will the card show this quote as a proper multi-line card?
+
+    Asks the composer's own splitter, so the rail cannot reject text the card
+    visibly breaks. The floor is MIN_LINES, not two, and that matters: the
+    Kicks run-on splits in two at a mid-clause "i think" ("...someone who / i
+    think was almost purely in that supportive element...") which is a false
+    break, and two lines is not a card here anyway. Demanding the full three
+    keeps the rail's verdict and the deck's format the same question.
+    """
+    import editorial as _ed
+    try:
+        beats = _ed.split_into_beats(text, max_beats=_ed.beat_budget(text))
+    except Exception:
+        return False
+    return len(beats) >= MIN_LINES
 
 
 def unpunctuated_card_note(text: str, evidence: BeatEvidence | None) -> str | None:
