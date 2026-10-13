@@ -181,9 +181,25 @@ def test_stance_markers_are_kept():
     assert "obviously" in ed.strip_filler("we obviously played badly")
 
 
-def test_single_word_stutters_collapse():
-    assert ed.strip_filler("the the practices were bad") == "the practices were bad"
-    assert ed.strip_filler("I I think so") == "I think so"
+def test_single_word_stutters_are_kept_so_the_auditor_still_matches():
+    """Stutters used to be collapsed here, and it cost whole cards.
+
+    audit.py compares the card against its transcript span token for token and
+    deliberately keeps repeated words ("repetition is evidence, not filler").
+    Collapsing "every, every" to "every," made the card stop matching its own
+    transcript, so the auditor rejected it outright — three of nine cards on
+    13 October 2026, including johnqt's "I'm leaving the game before the game
+    leaves me". The two sides have to agree on what verbatim means, and the
+    auditor is the one protecting against fabrication, so the composer yields.
+    """
+    assert ed.strip_filler("the the practices were bad") == "the the practices were bad"
+    assert ed.strip_filler("I I think so") == "I I think so"
+
+
+def test_mirrored_filler_phrases_are_still_stripped():
+    """What audit.drop_filler_phrases mirrors may still go: it expects it."""
+    assert "you know" not in ed.strip_filler("it was close, you know, really close")
+    assert "i mean" not in ed.strip_filler("i mean they played well").lower()
 
 
 def test_meaningful_repetition_is_not_a_stutter():

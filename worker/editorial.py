@@ -1196,9 +1196,15 @@ def strip_filler(text: str) -> str:
         bare = re.sub(r"[^a-z']", "", word.lower())
         if bare in FILLER:
             continue
-        # Single-word stutters: "the the", "I I".
-        if kept and re.sub(r"[^a-z']", "", kept[-1].lower()) == bare and bare:
-            continue
+        # Stutters are NOT removed. audit.py deliberately keeps repeated
+        # words — "real speech repeats words for emphasis ... so repetition is
+        # evidence, not filler" — and compares the card against the transcript
+        # span token for token. Collapsing "every, every" to "every," here made
+        # the card stop matching its own transcript, and the auditor then threw
+        # the whole card away. On 13 October that cost three cards out of nine,
+        # including johnqt's "I'm leaving the game before the game leaves me".
+        # A tidier line is not worth a lost card, and the two sides must agree
+        # on what verbatim means.
         kept.append(word)
 
     out = " ".join(kept)
