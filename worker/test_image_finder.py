@@ -784,3 +784,80 @@ def test_an_alias_is_searched_when_the_roster_name_finds_nothing(finder):
     assert [e["id"] for e in solo] == ["1"]
     assert ("emea", "Karmine Corp") in finder.flickr.calls
     assert ("emea", "Karmine") in finder.flickr.calls
+
+
+# ---------------------------------------------------------------- page size
+#
+# 15 October 2026. George's deck carried three "0 unused speaker shoot(s) left"
+# warnings while Riot hold hundreds of photographs of those speakers. The cause
+# was POOL_PER_SEARCH, which asked for one page of 40 per account and query and
+# never turned the page, so a library of 632 became a pool of 12 shoots.
+
+class PagedStub(StubFlickr):
+    """A library bigger than one page, served honestly by per_page."""
+
+    def __init__(self, text, photos):
+        super().__init__({})
+        self.library = photos
+        self.text = text
+        self.pages_asked = []
+
+    def search(self, account, text, per_page=40, page=1):
+        self.calls.append((account, text))
+        self.pages_asked.append(per_page)
+        if text != self.text:
+            return []
+        start = (page - 1) * per_page
+        return self.library[start:start + per_page]
+
+
+def _one_shoot_each(handle, count):
+    """`count` photos of one person, each on its own day, so each is a shoot."""
+    return [
+        make_photo(f"p{i}",
+                   description=(f"{handle} of Team Vitality competes onstage at VALORANT "
+                                f"Champions on October {1 + i % 28:02d}, 2026 in Berlin, Germany."),
+                   datetaken=f"2026-{1 + (i % 9):02d}-{1 + (i % 28):02d} 12:00:00")
+        for i in range(count)
+    ]
+
+
+def test_a_speaker_with_a_deep_library_is_not_reported_exhausted(tmp_path):
+    """90 shoots in the library must not come back as nothing left to use.
+
+    At POOL_PER_SEARCH = 40 this speaker reported zero unused shoots while most
+    of their library had never been seen. The finder has to ask for a page big
+    enough that the rotation has something to choose from.
+    """
+    from hermes_images import finder as finder_module
+
+    handle = "Chronicle"
+    library = _one_shoot_each(handle, 90)
+    stub = PagedStub(handle, library)
+    found = ImageFinder("key", ROSTER, STARS, workdir=tmp_path)
+    found.flickr = stub
+
+    person = found.person(handle)
+    assert person is not None, "fixture roster must carry this handle"
+    solo, group = found._candidates_for_person(person)
+    candidates = solo + group
+
+    assert stub.pages_asked, "the finder never searched"
+    assert min(stub.pages_asked) >= 100, (
+        f"asked Flickr for {min(stub.pages_asked)} per page; a page that small is "
+        f"what made a deep library look exhausted")
+    assert found.rotation.unused_group_count(candidates, handle) > 2, (
+        "a speaker with 90 unused shoots must not be reported as out of photos")
+
+
+def test_the_page_size_is_the_one_the_module_publishes(tmp_path):
+    """The constant and the call stay in step, so neither drifts alone."""
+    from hermes_images import finder as finder_module
+
+    handle = "Chronicle"
+    stub = PagedStub(handle, _one_shoot_each(handle, 5))
+    found = ImageFinder("key", ROSTER, STARS, workdir=tmp_path)
+    found.flickr = stub
+    found._candidates_for_person(found.person(handle))
+
+    assert set(stub.pages_asked) == {finder_module.POOL_PER_SEARCH}

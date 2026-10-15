@@ -35,7 +35,37 @@ from .liquipedia import LiquipediaPhotos
 from .dates import photo_date          # re-exported: the finder's own callers use it
 from .rotation import Rotation
 
-POOL_PER_SEARCH = 40      # candidates pulled per account/query before choosing
+# Candidates pulled per account/query before choosing. Four searches per speaker:
+# their region's account then global, each asked for the handle and the real name.
+#
+# 15 October 2026. This was 40, and it was not Riot's library running out, it was
+# this number. Three speakers on one deck reported "0 unused speaker shoot(s)
+# left" while Riot hold 632 photographs of johnqt and 1,023 of Zellsis: page one
+# of 40 turned those into 12 and 20 shoots.
+#
+# Swept against the live API over the 80 subjects in the rotation ledger. Of the
+# 32 measured before Flickr began refusing the sweep, 21 improved, 1 was
+# unchanged and none got worse. Six of the ten speakers sitting at zero unused
+# shoots gained a real supply:
+#
+#   aspas      18 shoots -> 45,  16 unused -> 43
+#   cryocells  35 -> 62,  33 -> 60
+#   alecks     24 -> 49,  19 -> 44
+#   boaster    15 -> 33,   0 -> 18
+#   ardiis     15 -> 30,   0 -> 15
+#   chronicle  13 -> 31,   0 -> 14
+#
+# The ten apparent regressions were all this sweep being throttled, proved by
+# re-running them at 40: identical zeros, search_failures=4 on every one. A
+# refused search returns [] that reads exactly like an empty library, which is
+# the trap flickr.py already documents.
+#
+# It cannot return less than 40 did. A larger page from the same query is a
+# superset, and the one documented exception — some account/query pairs answer
+# empty at one page size and a full page at another — is already handled by the
+# retry at SMALL_PAGE, which fires whatever this number is. Same four HTTP calls,
+# about 0.3 MB more JSON per speaker.
+POOL_PER_SEARCH = 100
 # How recent a team photo has to be to count as this season. Beyond it a photo of
 # one of the team's current players is the better card: the kit, the stage and
 # usually the roster have all moved on.
