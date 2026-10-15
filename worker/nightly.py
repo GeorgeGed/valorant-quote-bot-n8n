@@ -311,6 +311,33 @@ def _cycle_locked(now: datetime) -> bool:
     return now - taken < CYCLE_LOCK_MAX_AGE
 
 
+def clips_only() -> dict:
+    """Cut cards from the YouTube inbox and stop. No Twitch, no deck, no send.
+
+    George pastes clip links into chat and wants the cards back, and until now
+    the only route to the inbox was the full 05:30 run, which also works the
+    whole Twitch queue and then delivers. That is an hour of transcription and
+    a published deck to answer two one-minute clips.
+
+    The clips land in /data/work as c-clip-<id>.json like any other batch and
+    are pushed to the bucket, so whatever is built next — a preview tonight or
+    the morning deck — reads them with everything else.
+    """
+    started = datetime.now(timezone.utc)
+    summary: dict = {"started_at": started.isoformat(timespec="seconds"),
+                     "mode": "clips-only"}
+    prepare_dirs()
+    pull_state()
+    summary["youtube"] = youtube_pass()
+    # The pre-pass hands the heavy clips to the same queue the VODs use, so
+    # without a drain they sit there unprocessed until the morning.
+    summary["drain"] = drain_everything(
+        until=started + timedelta(minutes=CYCLE_BUDGET_MINUTES))
+    push_state()
+    summary["ok"] = True
+    return summary
+
+
 def cycle() -> dict:
     """Process whatever finished since the last run, and nothing else.
 
@@ -408,9 +435,15 @@ def main() -> int:
                         help="build tomorrow's deck from what is processed so far; deliver and save nothing")
     parser.add_argument("--deliver-only", action="store_true",
                         help="build and publish the deck from what is already processed, skipping the night's work")
+    parser.add_argument("--clips-only", action="store_true",
+                        help="cut cards from the YouTube inbox and stop: no Twitch, no deck, no send")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     try:
+        if args.clips_only:
+            summary = clips_only()
+            print(json.dumps(summary, indent=1, sort_keys=True))
+            return 0
         if args.cycle:
             summary = cycle()
             print(json.dumps(summary, indent=1, sort_keys=True))
