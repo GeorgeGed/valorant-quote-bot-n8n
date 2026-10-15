@@ -14,6 +14,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from substance import (  # noqa: E402
+    _is_bare_callout,
     beat_evidence,
     count_pause_breaks,
     crosses_a_speaker_turn,
@@ -624,6 +625,68 @@ def test_round_action_words_in_ordinary_speech_are_not_comms(quote):
     """
     flagged, why = crosses_into_live_comms(quote)
     assert flagged is False, f"wrongly read as comms ({why}): {quote[:60]}"
+
+
+@pytest.mark.parametrize("quote", [
+    # Roster, contract and transfer talk is the desk's own subject, and five
+    # of the gerunds the comms rails read — trading, holding, saving,
+    # breaking, crossing — are ordinary transfer vocabulary. Every one of
+    # these is a take about a team, in three beats, and every one of them was
+    # rejected as comms before the rails were bounded.
+    "NRG are in a weird spot right now. They said they were trading aspas. "
+    "It's the worst move they could make.",
+    "I think Leaf is underrated honestly. He said they were holding onto him "
+    "for a year. That is just bad management.",
+    "The whole org is a mess. He told me they were saving him for Champions. "
+    "I don't buy it at all.",
+    "This is the best roster they have ever had. They said they were breaking "
+    "the record. I think they do it.",
+    "Honestly the org handled it badly. They said they were crossing the line "
+    "with that. It's so annoying.",
+    # "main" is the main ROSTER as often as it is the A main callout.
+    "Sentinels are so inconsistent. I got moved to main and nobody told me. "
+    "It's the worst feeling genuinely.",
+    "The academy system is broken. We got promoted to main with no warning. "
+    "I think it ruins players.",
+    # One content word is not a callout. A filler in front of a lone gerund
+    # cleared the two-word bar when it counted every word instead.
+    "I feel like this team is done. Just rushing. It's the worst version of "
+    "them honestly.",
+    "They're so passive now. It is just baiting. I think the coach has to go.",
+    "The whole series was tragic. Not holding. It's the worst defensive half "
+    "I have seen.",
+    # Real: coachmini, c-coachmini-2895006027.json. It escaped the unbounded
+    # version only because it sat alone in its span with no second clause to
+    # cross into — and a card has to render three beats, so a card carrying
+    # this would always have had one.
+    "NRG need a change honestly. I said yesterday I think they need some "
+    "ideas to fall back on their attack side when things are breaking. "
+    "It's the worst attack in the league.",
+])
+def test_roster_and_contract_takes_are_not_comms(quote):
+    """The rails must be bounded by SHAPE, never by esports topic.
+
+    Measured over 15,611 spans — 2,222 unique shipped cards from the 58
+    archived decks, 3,208 accepted-at-build quotes and 10,181 rejected samples
+    from the 357 candidate batches — the comms rail rejects 3, and all 3 are
+    the 15 October 2026 defects. These eleven are the shapes that corpus does
+    NOT contain, which is why they have to be asserted rather than counted:
+    the unbounded version rejected all eleven.
+    """
+    flagged, why = crosses_into_live_comms(quote)
+    assert flagged is False, f"wrongly read as comms ({why}): {quote[:60]}"
+
+
+def test_a_bare_callout_needs_two_content_words():
+    """Filler cannot carry a lone gerund over the bar.
+
+    The floor is two CONTENT words. Counting every word instead let any of
+    "just", "no", "not", "it", "is" or "like" stand in for the second one.
+    """
+    assert _is_bare_callout("Droning, droning, not breaking.") is True
+    for filled in ("Just rushing", "No rushing", "Not holding", "I'm trading",
+                   "It is just baiting", "Like, it is just trading"):
+        assert _is_bare_callout(filled) is False, filled
 
 
 def test_rhetorical_advice_to_a_team_is_not_comms():

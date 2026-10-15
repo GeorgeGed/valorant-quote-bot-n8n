@@ -34,6 +34,7 @@ from substance import (  # noqa: E402
     names_nobody_real,
     reads_as_garbled,
     repair_names,
+    swallowed_question_note,
 )
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -1672,12 +1673,21 @@ def main() -> int:
             # live code had ever been asked about. The fix was in production
             # and could not reach it.
             #
-            # Only the comms rail is re-run, not the whole of lacks_substance.
-            # Measured over the 2,222 unique card texts in the 58 archived
-            # decks: this rail rejects 1 of them, which is that defect, while
-            # the full gate rejects 15 — the other 14 being cards George
-            # looked at and shipped. Re-litigating the editor's decisions a
-            # month later is not what this is for.
+            # Only the comms rail re-runs. Measured over the 2,222 unique card
+            # texts in the 58 archived decks, by what each would reject today:
+            #
+            #   crosses_into_live_comms       3  all three are that night's defects
+            #   lacks_substance, all of it   17  the other 14 George shipped
+            #   is_one_liner              1,847
+            #   the whole rail            1,854  = 83% of everything ever shipped
+            #
+            # The 83% is not false positives, it is gate drift: MIN_LINES
+            # post-dates almost the whole archive, so most of those cards are
+            # the one- and two-liners it would now refuse. Re-running the rail
+            # here would empty any older batch that was ever re-collected, and
+            # re-litigating the editor's decisions a month later is not what
+            # this is for. Single-rail is also why this needs no batch-version
+            # stamp to be safe: 3 of 2,222 is the whole blast radius.
             comms, comms_why = crosses_into_live_comms(body)
             if comms:
                 skipped.append(f"{path.name} #{index} ({comms_why})")
@@ -1770,6 +1780,27 @@ def main() -> int:
             invented, note = names_nobody_real(quote.get("verbatimQuote") or "")
             if invented:
                 quote.setdefault("verify", []).append(note)
+
+            # The comms rail above is re-run here because a batch keeps the
+            # gates it was built with. The SAME is true of the notes, and the
+            # fix above did not reach them. Two voices in one card is a note
+            # rather than a rejection — measured at about a third real, far
+            # too thin to drop on — and the route that reads the clauses when
+            # whisper left no question mark went in on 15 October 2026, after
+            # that morning's batches were written. So three cards on that
+            # night's deck crossed a speaker turn and said nothing about it:
+            # #2 (subroza), #9 and #12 (zellsis). #9 is two people talking and
+            # no other rail touches it at all.
+            #
+            # Measured over the 2,224 stored cards in the 58 archived decks:
+            # the note fires on 67, of which 63 were never computed at build
+            # time. A note cannot drop a card, so the only cost is the
+            # editor's eye and the only bug is a second copy — which is why
+            # this checks before appending. A blind append would have made 4
+            # duplicates over the same archive.
+            asked = swallowed_question_note(quote.get("verbatimQuote") or "")
+            if asked and asked not in (quote.get("verify") or []):
+                quote.setdefault("verify", []).append(asked)
 
             if not body:
                 continue

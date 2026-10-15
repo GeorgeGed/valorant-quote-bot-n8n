@@ -857,12 +857,30 @@ _IS_ROUND_ACTION = re.compile(rf"^(?:{_ROUND_ACTION})$", re.I)
 
 
 def _is_bare_callout(clause: str) -> bool:
-    words = _BARE_WORD.findall(clause)
-    if len(words) < 2:
+    # The floor is two CONTENT words, which is what the paragraph above says
+    # and what the first version of this did not do: it counted every word, so
+    # any filler in front of a lone action cleared the bar. "Just rushing",
+    # "No rushing", "Not holding", "I'm trading" and "Like, it is just
+    # trading" all read as comms on one content word. Measured below: this is
+    # the whole hole, and closing it costs nothing on the real defect, whose
+    # content words are droning/droning/breaking.
+    content = [w for w in _BARE_WORD.findall(clause)
+               if w.lower() not in _CALLOUT_FILLER]
+    if len(content) < 2:
         return False
-    content = [w for w in words if w.lower() not in _CALLOUT_FILLER]
-    return bool(content) and all(_IS_ROUND_ACTION.match(w) for w in content)
+    return all(_IS_ROUND_ACTION.match(w) for w in content)
 
+
+# Where a player can be pushed to inside a round. Deliberately NOT
+# _ROUND_POSITION, which this rail used to borrow: that set carries "main",
+# for the "A main" callout, but bare "main" is also the main ROSTER, and
+# roster moves are the desk's own subject. "I got moved to main", "We got
+# promoted to main" and "I was benched to main" all read as a narrated round
+# on the borrowed set. "long" and "short" come out for the same reason — "a
+# long, long time" runs through the good cards — and neither buys any recall
+# here. The callout sense of "main" only ever appears as A/B/C main, which has
+# no roster reading, so that form stays.
+_NARRATED_POSITION = r"mid|site|heaven|flank|spawn|rafters|nest|[abc]\s+main"
 
 # "And then I got pushed to mid" — the speaker narrating what the round did to
 # him, in the middle of talking about something else. Requires the round
@@ -871,17 +889,40 @@ def _is_bare_callout(clause: str) -> bool:
 _ROUND_SELF_NARRATION = re.compile(
     rf"^\s*(?:and\s+|then\s+|so\s+|but\s+){{0,2}}(?:i|we)\s+"
     rf"(?:got|get|just\s+got|was|were)\s+\w+ed\s+"
-    rf"(?:to|on|into|out\s+of|off)\s+(?:the\s+)?(?:{_ROUND_POSITION})\b",
+    rf"(?:to|on|into|out\s+of|off)\s+(?:the\s+)?(?:{_NARRATED_POSITION})\b",
     re.I,
 )
 
 # "We didn't say we were rushing" / "We said we were contacting" — the comms
 # argument itself, quoted. Needs both the reporting verb and a round action,
 # so "I said their defaults were bad" stays a take.
+# The ".*" this used to carry between the reporting verb and the round action
+# admitted any clause with an esports gerund anywhere in it, and five of the
+# gerunds above — trading, holding, saving, breaking, crossing — are ordinary
+# roster and contract vocabulary. "They said they were trading aspas", "He
+# said they were holding onto him for a year", "He told me they were saving
+# him for Champions" and "They said they were breaking the record" are all
+# transfer news and all read as comms. The corpus has one real span a single
+# token away from this: coachmini's "Like I said yesterday I think they need
+# some ideas to fall back on their attack side when things are breaking"
+# (c-coachmini-2895006027.json), which survives only because "Like" happens to
+# sit in front of the anchor.
+#
+# Two bounds replace the ".*", and the defect needs neither relaxed:
+#   - the reported speech FRAME must follow the reporting verb directly —
+#     a pronoun and "was"/"were", as in "we were rushing";
+#   - the round action must END the clause, give or take a bare round object
+#     or position ("I said I was rushing B"). "trading aspas", "holding onto
+#     him for a year" and "breaking the record" all carry a tail that is
+#     neither, which is exactly what tells transfer news from comms.
 _REPORTED_COMMS = re.compile(
     rf"^\s*(?:and\s+|but\s+|so\s+)?(?:i|we|he|they)\s+"
-    rf"(?:said|didn'?t\s+say|told|called|was\s+saying|were\s+saying)\b"
-    rf".*\b(?:{_ROUND_ACTION})\b",
+    rf"(?:said|didn'?t\s+say|told|was\s+saying|were\s+saying)\s+"
+    rf"(?:me\s+|him\s+|her\s+|them\s+|us\s+|you\s+)?"
+    rf"(?:i|we|he|they|you)\s+(?:was|were|am|are)\s+"
+    rf"(?:{_ROUND_ACTION})"
+    rf"(?:\s+(?:the\s+|a\s+)?(?:{_ROUND_OBJECT}|{_NARRATED_POSITION}))?"
+    rf"[\s,.!?]*$",
     re.I,
 )
 
@@ -937,15 +978,31 @@ def crosses_into_live_comms(text: str) -> tuple[bool, str]:
     are cards 2, 9 and 11, which are the turn-crossing shape and are noted by
     swallowed_question_note instead.
 
-    Re-measured the same evening, after the three non-imperative rails above
-    were added, over every span I could reach: 2,222 unique card texts from
-    the 58 archived decks, 740 quotes from a 90-batch sample of the candidate
-    work files, and 2,369 of those batches' rejected samples. 4,802 spans.
-    Each new rail fires on exactly one of them and it is the card it was
-    written for — bare callout on card 4, self-narration and reported comms
-    both on card 8. No false positive. The near-misses the comments above
-    record ("Back in my days, brother", "Just go back to rushing bombsites",
-    "Go back to B and never touch this damn site ever again") stay clear.
+    Re-measured the same evening over every span in the bucket, after the
+    three non-imperative rails above were added and then BOUNDED: 2,222 unique
+    card texts from the 58 archived decks, 3,208 accepted-at-build quotes and
+    10,181 rejected samples from all 357 candidate work files. 15,611 spans.
+
+        rails                           shipped   accepted   rejected
+        imperative only                 1/2,222    1/3,208    0/10,181
+        + the three, unbounded          3/2,222    3/3,208    1/10,181
+        + the three, bounded            3/2,222    3/3,208    0/10,181
+
+    All three hits are the 15 October 2026 defects: cards 7, 10 and 12 of that
+    deck. No false positive in 15,611 spans, and the one rejected-corpus hit
+    the bounds give up ("It's like I'm playing fucking Abyss again Just
+    rotating", c-zellsis-2889211184.json) was already rejected at build for
+    no_substance, so it costs no card.
+
+    The unbounded version measured clean only because this corpus holds no
+    roster news. It rejected eleven of the near-miss shapes in
+    test_roster_and_contract_takes_are_not_comms, including a realistic card
+    built on a REAL coachmini clause, and that is what the bounds are for: a
+    rail keyed on esports topic rather than on grammatical shape has a corpus
+    for an alibi, not a defence. The near-misses the comments above record
+    ("Back in my days, brother", "Just go back to rushing bombsites", "Go back
+    to B and never touch this damn site ever again") stay clear, along with
+    the 69 near-miss texts collected from the sweep of the archive.
     """
     clauses = speech_clauses(text)
     commands = [c for c in clauses if _is_live_comms(c)]
