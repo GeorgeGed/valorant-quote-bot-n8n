@@ -16,12 +16,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from substance import (  # noqa: E402
     beat_evidence,
     count_pause_breaks,
+    crosses_a_speaker_turn,
+    crosses_into_live_comms,
     ends_mid_sentence,
     lacks_substance,
     lead_in_overreaches,
     reads_as_a_run_on,
     repeated_sentence_note,
+    speech_clauses,
     substance_score,
+    swallowed_question_note,
     unpunctuated_card_note,
 )
 
@@ -444,3 +448,232 @@ def test_the_note_does_not_reject_a_rhetorical_question():
     )
     assert swallowed_question_note(rhetorical) is not None
     assert lacks_substance(rhetorical, "why PRX keep losing won rounds")[0] is False
+
+
+# --------------------------------------------------- one person, one thing
+#
+# George's deck of 15 October 2026 carried four cards that are not a quote.
+# The verbatim text of each is below, from the batch files in the state
+# bucket, because the exact words are the whole test:
+#   gs://polymarketval-quote-state/work/c-subroza-2900689388.json
+#   gs://polymarketval-quote-state/work/c-zellsis-2901016504.json
+#   gs://polymarketval-quote-state/work/c-johnqtcs-2900291990.json
+
+# Card 7. A rant about Riot's anti-cheat with two rounds of comms in the
+# middle of it. The AWP has nothing to do with anti-cheat.
+CARD_7_ANTI_CHEAT = (
+    "They're not doing shit dude, every fucking game is shit Alright guys get "
+    "up Get the AWP man, get the AWP I fucking hate that shit, it's so "
+    "annoying, it's so annoying to open twitter and then I see them brag about "
+    "how like, some shit they did And they're fucking useless, holy shit bro, "
+    "no hate"
+)
+
+# Card 9. Two people talking about the Champions schedule, bylined to Zellsis.
+CARD_9_SCHEDULE = (
+    "Am I rooting for LOUD 🇧🇷 or 100 Thieves 🇺🇸 I'm rooting for LOUD in the "
+    "upper final and then They sleep and then play the same day Yeah so they "
+    "play at 12 a m finish sleep and then play at 11 Right Yeah but that's not "
+    "the same time for them though is it That's going to be like a night time "
+    "game and then a morning time game maybe Well yeah but it's the same shit "
+    "though Yeah it has to be yeah"
+)
+
+# Card 11. A chat question read aloud and answered, then comms, then the take.
+CARD_11_MAP_POOL = (
+    "Thoughts on the map change You like them Nope Bro this might this might "
+    "We didn't say we were rushing We said we were contacting This might "
+    "become the worst This might become the worst And then I got pushed to mid "
+    "The worst map pull ever lowkey"
+)
+
+# Card 2. Repeats itself, then turns on chat mid-thought.
+CARD_2_RADIANT = (
+    "Every game Every game is gonna be something Every game is gonna be "
+    "something It's a NoCom DC Quintree Thunderpik Just pick your poison "
+    "brother Why are you guys getting excited It's even possible for me to get "
+    "Radiant this stream"
+)
+
+# The cards on the same deck that read fine. None of them may be touched by
+# either rail: they are the standard, and a gate that costs these is worse
+# than the defect it fixes.
+GOOD_CARDS_15_OCT = [
+    pytest.param(
+        "I genuinely think I have the hardest Valorant games of all time Like "
+        "no joke I have the hardest Valorant games I play this game on "
+        "legendary mode every day",
+        "his ranked games being cursed",
+        id="card 1: repeats himself, which the auditor keeps on purpose",
+    ),
+    pytest.param(
+        "I just can't Like this is why I hate playing Ecos Cause it's like Like "
+        "next time every time I play Ecos I'm gonna just go and fight and just "
+        "play like a moron",
+        "why he hates eco rounds",
+        id="card 3: first person throughout",
+    ),
+    pytest.param(
+        "This agent is so shit. What does my agent even do? My abilities are so "
+        "bad.",
+        "his agent feeling useless",
+        id="card 5: asks his OWN question and answers it",
+    ),
+    pytest.param(
+        "Honestly playing this Agent when I don't even want to play the game is "
+        "like questionable Like He nades Why would I buy any of his utility Why "
+        "should I even do it",
+        "refusing to buy the agent utility",
+        id="card 6: rhetorical questions, all first person",
+    ),
+    pytest.param(
+        "Oh my god bro These guys belong to the fucking Taliban I swear Who "
+        "actually made this Agent The worst part they actually were testing it "
+        "for months They were like yeah shape this shit This is good I'm "
+        "surprised they Haven't buffed him at all",
+        "Riot shipping a bad agent",
+        id="card 8: 'bro' as a particle, and reported speech of Riot",
+    ),
+    pytest.param(
+        "Sky is just the most broken, broken agent in the game, possibly. "
+        "Droning, droning, not breaking. It's on me, it's on me.",
+        "Skye being overpowered",
+        id="card 10: comms-flavoured words, still one voice",
+    ),
+]
+
+
+@pytest.mark.parametrize("quote,lead_in", GOOD_CARDS_15_OCT)
+def test_the_good_cards_of_15_october_survive_both_rails(quote, lead_in):
+    """Cards 1, 3, 5, 6, 8 and 10 read fine and must not be rejected."""
+    thin, why = lacks_substance(quote, lead_in, streamer="subroza")
+    assert not thin, f"wrongly rejected ({why}): {quote[:60]}"
+    assert crosses_into_live_comms(quote)[0] is False
+    assert crosses_a_speaker_turn(quote)[0] is False, (
+        f"wrongly read as two voices: {crosses_a_speaker_turn(quote)[1]}")
+
+
+def test_a_rant_that_turns_into_comms_is_rejected():
+    """Card 7: "Get the AWP man" is not part of a take about anti-cheat.
+
+    Every word verifies against the transcript, so the auditor stays quiet and
+    the reader gets a card that changes subject twice. This is the only one of
+    the four bad cards on the deck whose fault can be proved from the words.
+    """
+    flagged, why = crosses_into_live_comms(CARD_7_ANTI_CHEAT)
+    assert flagged
+    assert why.startswith("live comms:")
+    assert "AWP" in why or "get up" in why
+    # and it reaches the caller through the rail the pipeline already runs
+    thin, thin_why = lacks_substance(
+        CARD_7_ANTI_CHEAT, "Riot anti-cheat staff being useless", streamer="subroza")
+    assert thin and thin_why.startswith("live comms:")
+
+
+def test_rhetorical_advice_to_a_team_is_not_comms():
+    """Sideshow's whole quote IS the imperative, so nothing crossed.
+
+    "Go back to B and never touch this damn site ever again", on EDG failing
+    on A site, is advice to a team he is watching. One register, one topic, a
+    good card. Requiring a command clause AND an opinion clause in the same
+    span is what keeps it, and it is why this rail can reject at all.
+    """
+    assert crosses_into_live_comms(
+        "Go back to B and never touch this damn site ever again")[0] is False
+
+
+@pytest.mark.parametrize("quote", [
+    # "Back in my days" is a date, not an order. These matched when the rail
+    # allowed bare adverbs ("in", "out", "back", "up") after a command verb.
+    "Dude, the prices are fucked, eh? The price of the GPUs and the RAM? "
+    "They're so fucked. Back in my days, brother. For 2,000, 000 you had a "
+    "supercomputer",
+    "Just go back to rushing bombsites and praying Like I don't know what "
+    "we're doing on these defaults",
+    # "bro" and "man" are sentence-final particles in this scene, never
+    # vocatives. Keying on a nearby vocative fired on 38 of 3240 real cards
+    # and only about three of them were commands.
+    "The teams just need to get better man the understanding is just not great",
+    "They need to get rid of this agent, bro.",
+    "I need stax back on Harbor bro. I think it's our only chance.",
+    "I wonder how that one's going to turn out bro",
+    "Every time I watch around this map bro I actually wanna fall asleep bro",
+    "Look guys, I understand all of the positives of losing for NRG.",
+])
+def test_ordinary_speech_is_not_read_as_comms(quote):
+    """The lexicon may not turn a discourse particle into an order."""
+    flagged, why = crosses_into_live_comms(quote)
+    assert flagged is False, f"wrongly read as comms ({why}): {quote[:60]}"
+
+
+def test_a_real_command_is_still_caught_in_a_span_of_opinion():
+    """The rail has to have teeth beyond the one card that produced it."""
+    assert crosses_into_live_comms(
+        "I think Riot's anti cheat is useless They do nothing about it "
+        "Push mid now It's so annoying")[0] is True
+    assert crosses_into_live_comms(
+        "It's the worst meta we've had Save your ult I'm so tired of it")[0] is True
+
+
+@pytest.mark.parametrize("quote,lead_in", [
+    pytest.param(CARD_9_SCHEDULE, "Champions schedule forcing same-day turnaround",
+                 id="card 9: tag question answered by a second voice"),
+    pytest.param(CARD_11_MAP_POOL, "the new map pool changes",
+                 id="card 11: chat question read aloud, answered 'Nope'"),
+    pytest.param(CARD_2_RADIANT, "why Radiant is impossible today",
+                 id="card 2: turns on chat mid-thought"),
+])
+def test_two_voices_are_noted_when_the_transcript_has_no_question_mark(quote, lead_in):
+    """Cards 2, 9 and 11 carry no "?" at all, and used to go out silently.
+
+    Whisper returned all three of those streams unpunctuated, so the rail that
+    looks for a question mark could not see them. It fired on card 5 instead,
+    which is johnqt asking his own question and a card the desk wanted.
+    """
+    assert "?" not in quote, "the point of this case is the missing mark"
+    note = swallowed_question_note(quote)
+    assert note and "two people" in note
+    assert "listen to the clip" in note.lower()
+    # NOTED, never rejected: about half of the 46 this route found on the
+    # 339-batch corpus are the speaker's own rhetorical question to chat.
+    assert lacks_substance(quote, lead_in, streamer="zellsis")[0] is False
+
+
+def test_the_punctuated_route_is_unchanged():
+    """Card 5 still gets the original note, and still ships.
+
+    "What does my agent even do?" is johnqt answering himself. The note says
+    check who asked, which is the right amount of doubt for a signal this
+    weak; rejecting it would cost a card the desk wanted.
+    """
+    note = swallowed_question_note(
+        "This agent is so shit. What does my agent even do? My abilities are "
+        "so bad.")
+    assert note and "asks a question and then answers it" in note
+
+
+def test_a_generic_you_is_not_somebody_being_addressed():
+    """"You just get humbled sometimes" is an APPROVED card.
+
+    Half of this scene's best takes use "you" to mean "one". Counting those as
+    a second person would have cost the gate every one of them.
+    """
+    assert crosses_a_speaker_turn(
+        "You just get humbled sometimes. It's a good thing to get humbled now. "
+        "Better to do it now.")[0] is False
+    assert crosses_a_speaker_turn(
+        "When you play ranked you get smurfs every single game and it is "
+        "killing the game for everybody")[0] is False
+
+
+def test_a_question_that_is_the_last_thing_said_is_left_alone():
+    """Nobody answered it, so nobody else has spoken."""
+    assert crosses_a_speaker_turn("PRX are washed Do you see it")[0] is False
+
+
+def test_clauses_do_not_split_on_a_team_name():
+    """Team names are ALL CAPS, and splitting on them would break every card."""
+    parts = speech_clauses("I think NRG and PRX and EDG are the best three here")
+    assert len(parts) == 1
+    # a capitalised ordinary word still starts a new beat
+    assert len(speech_clauses("they are so bad Every game is the same")) == 2

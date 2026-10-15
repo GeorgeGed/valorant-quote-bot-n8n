@@ -668,21 +668,280 @@ def swallowed_question_note(text: str) -> str | None:
     rate. George reads every card, so the cheap and honest move is to point at
     it. A question that is the LAST thing said is left alone: there is no
     answer after it, so nobody else has spoken.
+
+    It needed a second route. Asking for a "?" means this rail can only see a
+    question the transcriber punctuated, and on George's deck of 15 October
+    2026 it got the answer exactly backwards: it fired on card 5 ("This agent
+    is so shit. What does my agent even do?"), which is johnqt asking his own
+    question and a card the desk wanted, and said nothing about cards 2, 9 and
+    11, which really are two voices:
+
+        card 9  "...that's not the same time for them though is it / Well yeah
+                 but it's the same shit though"      (zellsis and someone else)
+        card 11 "Thoughts on the map change You like them Nope"  (chat, read out)
+        card 2  "Just pick your poison brother Why are you guys getting excited"
+
+    None of those three carries a single "?" — whisper returned all three
+    streams unpunctuated. crosses_a_speaker_turn reads the clauses instead, and
+    only counts a "you" that is aimed at somebody, because the generic "you"
+    that means "one" is all over the approved cards.
+
+    Measured over the 339 batches in the state bucket, 15 October 2026: the new
+    route fires on 46 of 3240 accepted quotes (1.4%). Reading all 46, about
+    half are real turn crossings and about half are the speaker's own
+    rhetorical question to chat ("What do you bet against Nongshim? They're
+    literally the best team in the world"). That is far too thin to reject on —
+    it is the same trap as the overlap gate, which the sweep that followed
+    found 81% wrong — so it stays a note, and the note names the question and
+    the answer so George can settle it by eye.
     """
     body = str(text or "").strip()
     if not body:
         return None
     parts = [p for p in re.split(r"(?<=[.!?])\s+", body) if p.strip()]
-    if len(parts) < 2:
-        return None
-    asked = [p for p in parts[:-1] if p.rstrip().endswith("?")]
-    if not asked:
-        return None
-    return (
-        "this quote asks a question and then answers it — on a stream with a "
-        f"host that is usually two people talking ({asked[0].strip()[:60]!r}). "
-        "Check who asked before posting."
+    asked = [p for p in parts[:-1] if p.rstrip().endswith("?")] if len(parts) >= 2 else []
+    if asked:
+        return (
+            "this quote asks a question and then answers it — on a stream with a "
+            f"host that is usually two people talking ({asked[0].strip()[:60]!r}). "
+            "Check who asked before posting."
+        )
+    crossed, why = crosses_a_speaker_turn(body)
+    if crossed:
+        return (
+            f"this may be two people, not one: {why}. The transcriber left no "
+            "question mark to go on, so listen to the clip and check nobody "
+            "else is speaking before posting."
+        )
+    return None
+
+
+# ---------------------------------------------------------------- one voice
+#
+# George's deck of 15 October 2026 shipped four cards that are not a quote at
+# all. Two shapes, and they need different answers:
+#
+#   Card 7 (subroza, on Riot's anti-cheat) stops being an opinion halfway
+#   through and becomes live comms to his team: "They're not doing shit dude,
+#   every fucking game is shit / Alright guys get up / Get the AWP man, get the
+#   AWP / I fucking hate that shit". The AWP has nothing to do with anti-cheat.
+#
+#   Cards 9 and 11 (zellsis) and card 2 (subroza) cross a speaker turn: a chat
+#   question read aloud and answered, or two people talking published as one
+#   quote.
+#
+# The first shape can be proved from the words and is REJECTED below. The
+# second cannot, and is NOTED by swallowed_question_note instead — see the
+# measurement in its docstring.
+
+
+def speech_clauses(text: str) -> list[str]:
+    """Split stream speech into clause-ish beats.
+
+    Whisper hands these transcripts capitals and almost no terminators, so a
+    clause boundary is a terminator OR a capitalised word mid-line. Counting
+    only terminators finds one clause in a 60-word zellsis span and sees
+    nothing at all.
+
+    An ALL-CAPS token is not a boundary, because team names (NRG, PRX, EDG,
+    G2) are written that way and would split every card about a team. A
+    capitalised player name still over-splits, which costs this rail recall
+    and never costs it precision: a command cut away from its object stops
+    matching, so the quote survives.
+    """
+    body = re.sub(r"\s+", " ", str(text or "").strip())
+    if not body:
+        return []
+    out: list[str] = []
+    for segment in re.split(r"(?<=[.!?])\s+", body):
+        buf: list[str] = []
+        for word in segment.split():
+            if buf and len(buf) >= 2 and re.match(r"^[A-Z][a-z']", word):
+                out.append(" ".join(buf))
+                buf = [word]
+            else:
+                buf.append(word)
+        if buf:
+            out.append(" ".join(buf))
+    return [c for c in out if c.strip()]
+
+
+# Verbs a player barks at his team inside a live round.
+_COMMAND = (
+    r"get|grab|pick|take|drop|buy|save|push|go|rush|rotate|hold|swing|peek|"
+    r"jiggle|plant|defuse|flash|smoke|molly|wall|res|revive|watch|cover|"
+    r"clear|boost|lurk|dash|send"
+)
+
+# Complements that only exist inside a live round. Weapons, utility, and the
+# positions players call.
+#
+# Generic adverbs were tried here and had to come out. "in", "out", "back",
+# "up" and "around" turned ordinary speech into comms: "Back in my days,
+# brother" (subroza, on GPU prices) and "Just go back to rushing bombsites"
+# (shanks, on T1's defaults) both matched, and neither is a command.
+_ROUND_OBJECT = (
+    r"awp|op|operator|vandal|phantom|sheriff|ghost|classic|spectre|judge|"
+    r"bucky|odin|ares|marshal|marshall|outlaw|bulldog|guardian|frenzy|shorty|"
+    r"stinger|spike|ult|ultimate|flash|flashes|smoke|smokes|molly|mollies|"
+    r"wall|orb|util|utility|armor|armour|shield|shields|creds|bomb|defuse"
+)
+_ROUND_POSITION = r"mid|site|long|short|heaven|flank|spawn|main|lurk|rafters|nest"
+
+# Fillers and vocatives that can sit in front of a command.
+#
+# This scene uses "bro", "man", "guys" and "chat" as SENTENCE-FINAL particles,
+# not as vocatives, so they are allowed here as lead-in noise and are never
+# themselves the signal. An earlier version keyed on a nearby vocative and
+# fired on 38 of 3240 real cards, of which about three were commands:
+# "I wonder how that one's going to turn out bro", "the teams just need to get
+# better man", "They need to get rid of this agent, bro".
+_COMMS_LEAD = (
+    r"(?:alright|all right|ok|okay|right|yo|hey|come on|just|and|so|but|now|"
+    r"dude|bro|man|guys|boys|brother|chat|please)"
+)
+_COMMS_DET = r"(?:the\s+|a\s+|my\s+|your\s+|his\s+|that\s+|this\s+|some\s+|me\s+(?:a|the)\s+)?"
+
+# A clause-initial command with a round object: "Get the AWP man", "push mid".
+_LIVE_COMMS = re.compile(
+    rf"^\s*(?:{_COMMS_LEAD}[,\s]+){{0,2}}"
+    rf"(?:{_COMMAND})\s+{_COMMS_DET}"
+    rf"(?:(?:{_ROUND_OBJECT})|(?:{_ROUND_POSITION}))\b",
+    re.I,
+)
+
+# "Alright guys get up" — telling a downed teammate to stand. A fixed comms
+# phrase, and the one place a bare adverb is allowed, because "get up" has no
+# innocent reading inside a span of opinion.
+_GET_UP = re.compile(rf"^\s*(?:{_COMMS_LEAD}[,\s]+){{0,3}}(?:get|stand)\s+up\b", re.I)
+
+# The register a card is supposed to be in: the speaker asserting something.
+_OPINION_CLAUSE = re.compile(
+    r"\bi think\b|\bi feel\b|\bi hate\b|\bi love\b|\bi'?m\b|\bi don'?t\b|"
+    r"\bhonestly\b|\bgenuinely\b|\bi believe\b|\bi reckon\b|"
+    r"\bthey'?re\b|\bit'?s\b|\bis so\b|\bare so\b|\bthe worst\b|\bthe best\b",
+    re.I,
+)
+
+
+def _is_live_comms(clause: str) -> bool:
+    return bool(_LIVE_COMMS.search(clause) or _GET_UP.search(clause))
+
+
+def crosses_into_live_comms(text: str) -> tuple[bool, str]:
+    """True when a span of opinion also contains a command to a teammate.
+
+    The card is meant to be one person saying one thing. Card 7 of the 15
+    October 2026 deck is a rant about Riot's anti-cheat with two rounds of
+    comms wedged into the middle of it, and every word verifies, so the
+    auditor stays quiet and the reader gets a card about an AWP.
+
+    A CROSSING is required, not just a command. "Go back to B and never touch
+    this damn site ever again" (sideshow, on EDG's A site) is the whole quote:
+    rhetorical advice to a team he is watching, one register, no crossing, and
+    a good card. Requiring a command clause AND an opinion clause in the same
+    span is what separates the two, and it is the whole reason this rejects
+    rather than notes.
+
+    Measured over the 339 batches in the state bucket, 15 October 2026:
+    1 of 3240 accepted quotes (card 7, the defect) and 0 of 10,395 rejected
+    samples. No false positive in 13,635 real spans. On this deck it rejects
+    card 7 and nothing else; cards 1, 3, 5, 6, 8 and 10 are untouched, and so
+    are cards 2, 9 and 11, which are the turn-crossing shape and are noted by
+    swallowed_question_note instead.
+    """
+    clauses = speech_clauses(text)
+    commands = [c for c in clauses if _is_live_comms(c)]
+    if not commands:
+        return False, ""
+    opinions = [c for c in clauses if not _is_live_comms(c) and _OPINION_CLAUSE.search(c)]
+    if not opinions:
+        return False, ""
+    return True, (
+        f"live comms: {commands[0].strip()[:48]!r} is a command to a teammate, "
+        f"not part of {opinions[0].strip()[:48]!r} — two things in one card"
     )
+
+
+# ------------------------------------------------------- crossing a turn
+#
+# "you" is the problem word. Half of this scene's best takes use it to mean
+# "one" — "You just get humbled sometimes" is an APPROVED card — so a quote
+# only crosses a turn when the "you" is aimed at somebody. These are the
+# frames where it means "one", checked before any address is counted.
+_GENERIC_YOU = re.compile(
+    r"\bif you\b|\bwhen you\b|\bwhenever you\b|\bonce you\b|\bbefore you\b|"
+    r"\bunless you\b|\bthan you\b|\blike you\b|\bwhat you\b|"
+    r"\byou just (?:get|have|gotta|end up|start|need)\b|"
+    r"\byou know\b|\byou can tell\b|\byou see\b|\byou end up\b|\byou start\b|"
+    r"\byou have to\b|\byou gotta\b|\byou need to\b|\byou never\b|"
+    r"\byou always\b|\byou can'?t\b|\byou'?re like\b|"
+    r"\byou don'?t (?:even )?(?:know|realise|realize|get)\b",
+    re.I,
+)
+_SECOND_PERSON = re.compile(r"\byou\b|\byour\b|\byou guys\b|\by'?all\b", re.I)
+
+_WH = r"what|why|how|where|who|whose|which|when"
+_AUX = (
+    r"is|are|was|were|am|do|does|did|can|could|will|would|should|shall|have|"
+    r"has|had|ain'?t|don'?t|doesn'?t|didn'?t|can'?t|won'?t|wouldn'?t|"
+    r"shouldn'?t|haven'?t|hasn'?t|isn'?t|aren'?t|wasn'?t|weren'?t"
+)
+# A clause that opens like a question, with or without the mark whisper lost.
+_QUESTION_HEAD = re.compile(
+    rf"^\s*(?:so|and|but|like|ok|okay|alright|well)?\s*(?:{_WH})\b"
+    rf"|^\s*(?:{_AUX})\s+you\b",
+    re.I,
+)
+# A tag question. Only another person can answer "is it" or "isn't he", so a
+# tag with speech after it is two voices by construction.
+_TAG_QUESTION = re.compile(rf"\b(?:{_AUX})\s+(?:it|he|she|they|you|we|i)\s*\??\s*$", re.I)
+_TAG_THOUGH = re.compile(rf"\bthough\s+(?:{_AUX})\s+(?:it|he|she|they|you|we)\b", re.I)
+# A bare yes/no opening the next clause. A rhetorical question gets answered
+# with a statement; "Nope" and "No" answer somebody else's question.
+_BARE_ANSWER = re.compile(
+    r"^(?:nope|yep|yup|nah|no|yes|yeah|right|correct|exactly)\b", re.I)
+
+
+def _addressed_second_person(clause: str) -> bool:
+    """A "you" aimed at a listener rather than meaning "one"."""
+    generic = [m.span() for m in _GENERIC_YOU.finditer(clause)]
+    return any(
+        not any(a <= m.start() < b for a, b in generic)
+        for m in _SECOND_PERSON.finditer(clause)
+    )
+
+
+def crosses_a_speaker_turn(text: str) -> tuple[bool, str]:
+    """True when a span looks like a question somebody ELSE answered.
+
+    Two routes, both needing speech after the question so there is an answer
+    in the span at all:
+
+      * a clause aimed at a second person that is shaped like a question, or
+        is followed by a bare "Nope"/"No"/"Yes";
+      * a tag question, which nobody asks themselves.
+
+    This is the signal behind cards 2, 9 and 11 of the 15 October 2026 deck.
+    It does NOT reject — see swallowed_question_note for the measurement.
+    """
+    clauses = speech_clauses(text)
+    for i, clause in enumerate(clauses[:-1]):
+        following = clauses[i + 1]
+        if _TAG_QUESTION.search(clause) or _TAG_THOUGH.search(clause):
+            return True, (
+                f"{clause.strip()[:52]!r} is a tag question, answered by "
+                f"{following.strip()[:40]!r}"
+            )
+        if not _addressed_second_person(clause):
+            continue
+        shaped = bool(_QUESTION_HEAD.search(clause)) or clause.rstrip().endswith("?")
+        if shaped or _BARE_ANSWER.match(following):
+            return True, (
+                f"{clause.strip()[:52]!r} is aimed at someone else and "
+                f"{following.strip()[:40]!r} answers it"
+            )
+    return False, ""
 
 
 # Words that only exist because the transcriber failed. A card containing one
@@ -1288,6 +1547,15 @@ def lacks_substance(text: str, lead_in: str = "",
     # else is worth asking about it.
     garbled, why = reads_as_garbled(text)
     if garbled:
+        return True, why
+
+    # One person, saying one thing. A rant that turns into "Get the AWP man"
+    # is two things, and no lead-in can cover both. Card 7 of the 15 October
+    # 2026 deck shipped that way; this is the only one of the four bad cards
+    # on that deck whose fault can be PROVED from the words, so it is the only
+    # one rejected. Cards 2, 9 and 11 are noted by swallowed_question_note.
+    comms, why = crosses_into_live_comms(text)
+    if comms:
         return True, why
 
     s = substance_score(text)

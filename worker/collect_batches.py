@@ -1237,6 +1237,282 @@ def shared_phrase_owner(
     return None
 
 
+# ---------------------------------------------------------------------------
+# 15 October 2026. Six of twelve cards, two complaints.
+#
+# George's deck that morning had johnqt calling the new agent bad four times
+# ("This agent is so shit", "playing this Agent ... is like questionable",
+# "Who actually made this Agent", "This Agent actually makes me so angry") and
+# Subroza saying his ranked lobbies were unwinnable twice ("I have the hardest
+# Valorant games of all time", "Just pick your poison brother").
+#
+# duplicate_owner cannot see that, and no threshold will teach it. Measured on
+# the three real batches of that night, the strongest same-speaker word overlap
+# inside the agent cluster is 0.200 (shared meaningful words: "agent", "bad")
+# against a 0.5 threshold, and the Subroza pair is 0.061 ("every", "game").
+# Coming down far enough to catch 0.200 would first merge Subroza's anti-cheat
+# card with his Radiant card at 0.122, and those are two different takes. The
+# words are not the signal here. The SUBJECT is.
+#
+# So this gate asks two questions of the speaker's own words and drops only
+# when both answer yes:
+#
+#   SUBJECT  does the quote point at the same thing — a named agent, gun or
+#            map, the agent he is playing, the ranked ladder, the map pool,
+#            anti-cheat, the servers, eco rounds?
+#   VERDICT  does it say the same KIND of thing about it — it is bad, it is
+#            overpowered, it is underpowered, it is boring, it is unwinnable,
+#            it is the best?
+#
+# Subject alone is not enough, and that is the whole difficulty. Subroza's
+# "ranked is boring, I want to go watch Reels" and his "ranked is the hardest
+# it has ever been" are both about ranked and they are two different cards. A
+# subject-only version of this was tried first and cut that pair as well: on
+# this deck it was 3 right and 2 wrong.
+#
+# Per speaker, never across speakers. Two streamers both calling the new agent
+# bad is a story about the agent; one streamer saying it four times is one card.
+#
+# MEASURED on every VOD batch in the state bucket — 247 files, the 195 of them
+# that produced a card, 2530 quotes. Each batch is judged on its own because a
+# deck only ever sees one VOD per speaker. 5 cards dropped, 0.2% of the pool,
+# and judged one by one all 5 are the same take as the card that kept the slot:
+# the four on this deck plus ardiis predicting the post-Neon-nerf meta twice in
+# one stream. 50 other same-speaker same-subject pairs were left alone, and a
+# read of 14 of them found no repeat among them. Not one of the 5 drops was
+# within reach of the word-overlap gate; the highest overlap was 0.200.
+#
+# This is NOT the overlap gate that was swept and rejected on 11 October. That
+# one judged words the picker had ADDED to a quote and was wrong 81% of the
+# time. This one never touches a quote's text. It decides which of two
+# finished, audited cards keeps the slot, and it reports the one it dropped.
+
+# A specific name beats a generic one: "Skye is the most broken agent in the
+# game" is about Skye, not about agents. SUBJECTS is searched in order and the
+# first hit wins, so the named-thing patterns come first.
+#
+# (?![\w']) is load-bearing. Without it the first run read johnqt's "I'm
+# surprised they Haven't buffed him at all" as the map Haven and the card
+# escaped the gate.
+_SUBJECT_END = r"(?![\w'])"
+AGENT_NAME = re.compile(
+    r"\b(?:Astra|Breach|Brimstone|Chamber|Clove|Cypher|Deadlock|Fade|Gekko|"
+    r"Harbor|Iso|Jett|KAY/?O|Killjoy|Neon|Omen|Phoenix|Raze|Reyna|Sage|"
+    r"Skye|Sky|Sova|Tejo|Viper|Vyse|Waylay|Yoru)" + _SUBJECT_END,
+    re.I,
+)
+GUN_NAME = re.compile(
+    r"\b(?:Vandal|Phantom|Operator|Odin|Ares|Judge|Bucky|Sheriff|Ghost|"
+    r"Frenzy|Classic|Shorty|Marshal|Outlaw|Guardian|Bulldog|Spectre|Stinger)"
+    + _SUBJECT_END,
+    re.I,
+)
+SUBJECT_MAP_NAME = re.compile(NAMED_MAP.pattern + _SUBJECT_END, re.I)
+MAP_POOL_TOPIC = re.compile(
+    r"\b(?:map pool|map rotation|map change|map pull|every map)\b", re.I)
+# "my games" and "these games" are how a streamer says "the lobbies I am
+# getting": Subroza's card reads "I have the hardest Valorant games of all
+# time" and never says the word ranked.
+RANKED_LADDER_TOPIC = re.compile(
+    r"\b(?:ranked|radiant|immortal|ascendant|matchmaking|mmr|elo|lobby|"
+    r"lobbies|derank\w*|rank up|climb(?:ing)?)\b"
+    r"|\b(?:my|these|those|the)\s+(?:valorant\s+)?(?:games|lobbies|matches)\b"
+    r"|\bvalorant games\b",
+    re.I,
+)
+ANTICHEAT_TOPIC = re.compile(
+    r"\b(?:anti-?cheat|cheater\w*|cheating|hacker\w*|vanguard)\b", re.I)
+SERVER_TOPIC = re.compile(
+    r"\b(?:servers?|ping|packet loss|lag(?:gy|ging)?|tick rate)\b", re.I)
+ECO_TOPIC = re.compile(
+    r"\b(?:ecos?|eco rounds?|save rounds?|force buy)\b", re.I)
+# Last in the list: any card that named an actual agent already matched above,
+# so reaching this means "the agent", "this character" — the one he is playing.
+AGENT_TOPIC = re.compile(r"\b(?:agents?|characters?)\b", re.I)
+
+# (key, pattern, names_the_thing). When the pattern names the thing, the match
+# itself goes into the key, so "agent:jett" and "agent:skye" stay apart while
+# every unnamed "this agent" lands on the same "agent".
+SUBJECTS: tuple[tuple[str, re.Pattern[str], bool], ...] = (
+    ("map", SUBJECT_MAP_NAME, True),
+    ("agent", AGENT_NAME, True),
+    ("gun", GUN_NAME, True),
+    ("map-pool", MAP_POOL_TOPIC, False),
+    ("anticheat", ANTICHEAT_TOPIC, False),
+    ("servers", SERVER_TOPIC, False),
+    ("eco", ECO_TOPIC, False),
+    ("ranked-ladder", RANKED_LADDER_TOPIC, False),
+    ("agent", AGENT_TOPIC, False),
+)
+# Whisper writes both. Two cards about the same agent must land on one key.
+SUBJECT_ALIAS = {"sky": "skye", "kayo": "kay/o"}
+
+# Bare "shit" is ambient in a Twitch VOD — Subroza's anti-cheat card alone has
+# "that shit" twice — so it counts as a verdict only in predicate position,
+# where it is the thing being said about the subject.
+_VERDICT_PREDICATE = (
+    r"(?:is|are|was|were|'s|'re|so|looks?|feels?|plays?|seems?|becomes?)"
+    r"\s+(?:so\s+|really\s+|actually\s+|just\s+|fucking\s+|genuinely\s+|"
+    r"pretty\s+|kinda\s+|like\s+|that\s+)*"
+)
+VERDICT_BAD = re.compile(
+    r"\b(?:bad|awful|terrible|worst|garbage|trash|useless|horrible|dogshit|"
+    r"questionable|unplayable|ruined|dog ?water)\b"
+    r"|\b(?:I|we|everyone)\s+(?:fucking\s+|just\s+|really\s+)*hate\b"
+    r"|\b" + _VERDICT_PREDICATE + r"shit\b"
+    r"|\bfucked\s+(?:it\s+)?up\b"
+    r"|\bmakes?\s+me\s+(?:so\s+)?(?:angry|mad)\b",
+    re.I,
+)
+VERDICT_OVERPOWERED = re.compile(
+    r"\b(?:broken|busted|overpowered|over ?powered|too strong|too good|"
+    r"needs? a nerf|nerf(?:ed|s|ing)?)\b",
+    re.I,
+)
+VERDICT_UNDERPOWERED = re.compile(
+    r"\b(?:underpowered|too weak|needs? a buff|buff(?:ed|s|ing)?)\b", re.I)
+VERDICT_BORING = re.compile(
+    r"\b(?:boring|stale|snoozefest|nothing happens|walk around)\b", re.I)
+VERDICT_UNWINNABLE = re.compile(
+    r"\b(?:hardest|impossible|unwinnable|legendary mode|pick your poison|"
+    r"rigged|cursed|no chance)\b|\bcan'?no?t win\b",
+    re.I,
+)
+VERDICT_BEST = re.compile(
+    r"\b(?:most fun|goated|favou?rite)\b"
+    r"|\bbest\s+(?:\w+\s+)?(?:agent|gun|weapon|map|duelist|controller|"
+    r"sentinel|in the game)\b",
+    re.I,
+)
+
+VERDICTS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("overpowered", VERDICT_OVERPOWERED),
+    ("unwinnable", VERDICT_UNWINNABLE),
+    ("boring", VERDICT_BORING),
+    ("underpowered", VERDICT_UNDERPOWERED),
+    ("bad", VERDICT_BAD),
+    ("best", VERDICT_BEST),
+)
+
+# A verdict word inside a denial is the opposite verdict. sliggytv's "I don't
+# think their map pool's that bad" was read as a map-pool complaint and merged
+# with a card about an open group draw; it is a DEFENCE of T1's map pool.
+_NEGATED_VERDICT = re.compile(
+    r"\b(?:not|never|hardly|barely|isn'?t|aren'?t|wasn'?t|don'?t|doesn'?t|"
+    r"didn'?t|no)\b(?:\s+\w+){0,3}\s*$",
+    re.I,
+)
+# "I don't think X is bad" puts the denial five or six words from the verdict,
+# past the window above. Kept separate rather than widening that window,
+# because widening it to reach this also swallowed johnqt's "when I don't even
+# want to play the game is like questionable", where the denial is on "want".
+_DENIED_OPINION = re.compile(
+    r"\b(?:I|we)\s+(?:really\s+|honestly\s+)?(?:do\s?n'?t|do not)\s+"
+    r"(?:think|feel|reckon)\b[^.?!]*$",
+    re.I,
+)
+# ardiis saying "I think I'm bad to my viewers bro" while a top 50 Radiant game
+# plays is a verdict on himself, not on the ladder. It was merged with his
+# separate card about ranked paranoia over high pings before this.
+_SELF_ASSESSMENT = re.compile(
+    r"\b(?:I'?m|I am|I was|I look(?:ed)?|I play(?:ed)?|I feel)\b"
+    r"(?:\s+(?:so|really|actually|just|pretty|kinda|fucking|genuinely))*\s*$",
+    re.I,
+)
+
+
+def _verdict_is_stated(pattern: re.Pattern[str], quote: str) -> bool:
+    """True when the quote states this verdict about something other than itself."""
+    for hit in pattern.finditer(quote):
+        before = quote[: hit.start()]
+        if (_NEGATED_VERDICT.search(before) or _DENIED_OPINION.search(before)
+                or _SELF_ASSESSMENT.search(before)):
+            continue
+        return True
+    return False
+
+
+def take_subject(quote: str) -> str:
+    """What this card is about, as one key, or "" when nothing recognisable.
+
+    Read from the QUOTE and never from the lead-in. The lead-in is the model's
+    paraphrase, and the deck already refuses to let it into evidence scoring
+    for the same reason: a lead-in reading "VCT Champions grand final
+    historical fact from August" has sat on top of a quote about Clove. A card
+    must not lose its slot over a sentence the speaker did not say.
+
+    The cost is real and accepted. Subroza's "What happened to the game I love
+    yeah it's just so bad" says nothing about ranked in the speaker's own
+    words, so it survives next to his "this is the worst state Ranked has ever
+    been" even though the two are one take. Erring toward more cards is the
+    house rule.
+    """
+    for name, pattern, names_the_thing in SUBJECTS:
+        hit = pattern.search(quote)
+        if not hit:
+            continue
+        if names_the_thing:
+            word = hit.group(0).lower()
+            return f"{name}:{SUBJECT_ALIAS.get(word, word)}"
+        return name
+    return ""
+
+
+def stated_verdicts(quote: str) -> frozenset[str]:
+    """Which kinds of verdict this quote states about its subject."""
+    return frozenset(
+        name for name, pattern in VERDICTS
+        if _verdict_is_stated(pattern, quote)
+    )
+
+
+def take_key(quote: str) -> tuple[str, frozenset[str]]:
+    """The (subject, verdicts) pair that identifies this take.
+
+    A card that names a real player or team is exempt, subject left empty. Two
+    different criticisms of the same team share a subject and a register and
+    are still two cards — "they're overheating individually" and "they play
+    70% of the round well and 30% abysmally" are both PRX takes and the deck
+    tests already defend them. curry's "NRG are unbelievably good on this map"
+    and his "the veto here is just terrible" were merged on map:lotus before
+    this exemption; they are a performance read and a veto read.
+    """
+    if names_someone(quote):
+        return "", frozenset()
+    return take_subject(quote), stated_verdicts(quote)
+
+
+def same_take(first: tuple[str, frozenset[str]],
+              second: tuple[str, frozenset[str]]) -> bool:
+    """One card, said twice: same subject and at least one verdict in common."""
+    subject, verdicts = first
+    other_subject, other_verdicts = second
+    if not subject or subject != other_subject:
+        return False
+    return bool(verdicts & other_verdicts)
+
+
+def repeat_take_owner(
+    candidate: tuple[str, frozenset[str]],
+    streamer: str,
+    seen: list[tuple[tuple[str, frozenset[str]], str]],
+) -> str | None:
+    """The card by this speaker already carrying this take, or None.
+
+    Scoped to one speaker on purpose. Shaped like duplicate_owner and called
+    from the same loop, which already runs in score order, so the survivor is
+    the speaker's strongest version rather than whichever came first.
+    """
+    if not candidate[0] or not candidate[1]:
+        return None
+    for other, owner in seen:
+        if owner != streamer:
+            continue
+        if same_take(other, candidate):
+            return owner
+    return None
+
+
 def mark_cross_stream_shared_audio(
     collected: list[dict],
     owner: str,
@@ -1497,7 +1773,12 @@ def main() -> int:
     exact_seen: dict[str, str] = {}
     prints: list[tuple[frozenset[str], str]] = []
     phrase_prints: list[tuple[str, str]] = []
+    takes: list[tuple[tuple[str, frozenset[str]], str]] = []
     dropped_dupes: list[str] = list(excluded)
+    # Reported apart from dropped_dupes, which prints only its first eight
+    # lines. A repeated take is a card George would otherwise have seen, so
+    # every one of these is named in full.
+    dropped_repeats: list[str] = []
 
     for quote in pool:
         body = quote["verbatimQuote"].strip()
@@ -1520,9 +1801,20 @@ def main() -> int:
                 )
             dropped_dupes.append(f"{quote['_streamer']} repeats {owner}: {body[:44]}")
             continue
+        take = take_key(body)
+        take_owner = repeat_take_owner(take, quote["_streamer"], takes)
+        if take_owner:
+            subject, verdicts = take
+            dropped_repeats.append(
+                f"{quote['_streamer']} already has this take "
+                f"({subject}: {'/'.join(sorted(verdicts))}) on a stronger "
+                f"card: {body[:80]}"
+            )
+            continue
         exact_seen[key] = quote["_streamer"]
         prints.append((fp, quote["_streamer"]))
         phrase_prints.append((body, quote["_streamer"]))
+        takes.append((take, quote["_streamer"]))
         collected.append(quote)
 
     if args.per_streamer:
@@ -1579,6 +1871,8 @@ def main() -> int:
         print(f"  {len(dropped_dupes)} duplicate(s) dropped:")
         for note in dropped_dupes[:8]:
             print(f"    {note}")
+    for note in dropped_repeats:
+        print(f"  REPEATED TAKE {note}")
     for note in skipped:
         print(f"  SKIPPED {note}")
     for note in batch_warnings:

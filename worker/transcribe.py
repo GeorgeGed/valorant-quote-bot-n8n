@@ -13,10 +13,12 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import time
+from difflib import SequenceMatcher
 from pathlib import Path
 
-from matching import Word
+from matching import Word, normalize_token
 from budget import default_ledger
 
 log = logging.getLogger("vqd.transcribe")
@@ -68,35 +70,185 @@ def _words_from_openai(payload, offset: float) -> list[Word]:
     return words
 
 
-def _restore_punctuation(words: list[Word], segments) -> list[Word]:
-    """Re-attach punctuation from segment text onto the word tokens.
+# Sentence punctuation a segment token may donate back to a word. Brackets and
+# quote marks are the segment text's own layout, not something the speaker said,
+# so they are never copied onto a word.
+_TAIL_PUNCT = re.compile(r"[.,!?;:]+$")
 
-    Matching is positional and word-for-word: a token is only ever given back
-    trailing punctuation that the segment text already had. No word is added,
-    removed, or changed.
+# "..." is reserved: matching.find_quote uses it to mark a stretch the card left
+# out, so a run of dots donated from the segment text would read to a viewer as
+# an edit that never happened. A run collapses to one full stop.
+_DOT_RUN = re.compile(r"\.{2,}")
+
+# One segment token can cover several word tokens. whisper-1 wrote Zellsis
+# spelling his name out as the single token "p-o-p-m-o-n-z?" against seven word
+# tokens, so the grouping window has to be wider than a hyphenated pair.
+_MAX_GROUP = 8
+
+# A token's own letters, with the punctuation around it taken off, so "money,"
+# and "(yeah)" can be compared with a word letter for letter.
+_SPELLING_EDGE = re.compile(r"^[^\w']+|[^\w']+$")
+
+
+def _segment_field(segment, name):
+    """Read a field from a segment that may be an SDK object or a plain dict."""
+    if isinstance(segment, dict):
+        return segment.get(name)
+    return getattr(segment, name, None)
+
+
+def _segment_tokens(segments) -> list[tuple[str, str, str]]:
+    """Flatten the segment text into (comparison form, trailing punctuation, spelling).
+
+    The comparison form is matching.normalize_token, the same normalisation the
+    quote matcher uses, so a word can only ever be paired with a segment token
+    that reduces to the identical letters.
+
+    The spelling is the token with its surrounding punctuation stripped. It is
+    carried for CASE only, and only where the letters already match: see the
+    capitals note in _restore_punctuation.
     """
-    import re as _re
-
-    def seg_field(seg, name):
-        return getattr(seg, name, None) if not isinstance(seg, dict) else seg.get(name)
-
-    restored = list(words)
-    cursor = 0
+    items: list[tuple[str, str, str]] = []
     for segment in segments:
-        text = seg_field(segment, "text") or ""
-        tokens = text.split()
-        for token in tokens:
-            if cursor >= len(restored):
-                break
-            bare = _re.sub(r"^[^\w']+|[^\w']+$", "", token)
-            current = restored[cursor]
-            if bare.lower() == current.text.lower().strip():
-                # Keep the segment's punctuation, keep the word's own spelling.
-                restored[cursor] = Word(token.strip(), current.start, current.end)
-                cursor += 1
-            elif bare and current.text and bare.lower().startswith(current.text.lower()[:3]):
-                restored[cursor] = Word(token.strip(), current.start, current.end)
-                cursor += 1
+        text = _segment_field(segment, "text") or ""
+        for token in text.split():
+            found = _TAIL_PUNCT.search(token)
+            tail = _DOT_RUN.sub(".", found.group(0)) if found else ""
+            normalized = normalize_token(token)
+            if normalized:
+                items.append((normalized, tail, _SPELLING_EDGE.sub("", token)))
+    return items
+
+
+def _group_end(parts: list[str], start: int, stop: int, target: str) -> int | None:
+    """Index of the last part whose run from `start` spells `target` exactly.
+
+    Used in both directions: several word tokens making up one segment token,
+    and several segment tokens making up one word token.
+    """
+    if not target:
+        return None
+    accumulated = ""
+    for index in range(start, min(stop, start + _MAX_GROUP)):
+        accumulated += parts[index]
+        if accumulated == target:
+            return index
+        if len(accumulated) >= len(target):
+            return None
+    return None
+
+
+def _restore_punctuation(words: list[Word], segments) -> list[Word]:
+    """Re-attach punctuation and capitals from segment text onto the words.
+
+    A word is only ever given back the trailing punctuation, and the capital,
+    that the segment text already had around that same word. Nothing is added,
+    removed, or respelled.
+
+    15 October 2026. The previous version walked a single cursor and advanced it
+    only on a match, so the first word the segment text did not account for
+    parked the cursor for good and every later word in the chunk came out bare.
+    Measured on George's 15 October deck: 55,076 of the 67,128 transcript words
+    across the three VODs carried no punctuation (82%), and punctuation survived
+    only a prefix of each 19.5-minute chunk before dying — 267s into JohnQT's
+    chunk 6, which is exactly why card 5 ("This agent is so shit." at +203s) is
+    punctuated and card 6 (+1007s) is word soup from the same chunk and speaker.
+    All 13 quotes in the three batch files fit that prefix rule.
+
+    What parked the cursor was usually a hyphenated compound: whisper-1 writes
+    "off-angle." as one segment token while the word array splits it into "off"
+    and "angle". The old fuzzy branch then matched on a three-character prefix,
+    which both respelled "off" as "off-angle." (a word the speaker never said,
+    and the module promised never to write) and left "angle" parked with nothing
+    to match it. That rewrite put 25 invented tokens into this deck's three
+    transcripts, among them "one-way way", "re-smoke smoke", "Yep-ers. ers",
+    "anti-cheat cheaters" and "1-4. 4".
+
+    Alignment now runs through difflib, which resyncs after a divergence instead
+    of jamming on it, and the grouping cases are matched exactly rather than by
+    prefix, so a compound donates its full stop to the LAST word of the group
+    where a reader expects it and no word is respelled.
+    """
+    seg_items = _segment_tokens(segments)
+    if not seg_items:
+        return list(words)
+
+    word_norms = [normalize_token(w.text) for w in words]
+    restored = list(words)
+
+    def attach(index: int, item: tuple[str, str, str]) -> None:
+        """Give one word back the mark and the capital the segment text had."""
+        if not word_norms[index]:
+            return
+        _, tail, spelling = item
+        current = restored[index]
+        text = current.text.strip()
+        if not text:
+            return
+        # Capitals, where the letters are already identical. Whisper hands this
+        # worker a word array with neither punctuation nor capitals and writes
+        # both only into the segment text: in JohnQT's chunk 0 of 13 October the
+        # old cursor died at t=46s, and every one of the ~1,180 stored words
+        # after it, to the end of that chunk, is bare lowercase, including 57
+        # standalone "i". The 840 capitalised "I" in that same file are all ones
+        # the old code copied over from the segment text.
+        #
+        # 15 October 2026. The rewrite above stopped copying the segment token,
+        # which killed the respelling and the capitals together. Rebuilding all
+        # 13 quotes of George's deck through it: every one came out entirely
+        # lowercase ("i genuinely think i have the hardest valorant games of all
+        # time", "sky is just the most broken"), which is 13 unpostable cards,
+        # and two rails downstream read capitals as evidence —
+        # editorial.unknown_capitalised_names, which caught the three invented
+        # names on this deck (NoCom, Quintree, Thunderpik), and
+        # substance.speech_clauses, which breaks a clause on a mid-line capital.
+        #
+        # Case is presentation, not wording: audit.py compares lower-cased
+        # words, so this cannot move a quote away from its transcript. It is
+        # still kept strictly ADDITIVE — the segment's spelling is taken only
+        # when it is the same letters in the same order and it CAPITALISES
+        # something the word left lower case, so no word is ever respelled and
+        # no capital the word already had is taken away.
+        if (spelling and spelling.lower() == text.lower()
+                and spelling != text and spelling.lower() != spelling):
+            text = spelling
+        # Leave a word that already ends in punctuation alone. Only the tail is
+        # ever touched: a LEADING dot is load-bearing, because audit.py keeps
+        # ".6" and "6" apart on purpose.
+        if tail and text[-1] not in ".,!?;:":
+            text = text + tail
+        if text != current.text.strip():
+            restored[index] = Word(text, current.start, current.end)
+
+    seg_norms = [item[0] for item in seg_items]
+    opcodes = SequenceMatcher(None, word_norms, seg_norms, autojunk=False).get_opcodes()
+    for tag, word_lo, word_hi, seg_lo, seg_hi in opcodes:
+        if tag == "equal":
+            for offset in range(word_hi - word_lo):
+                attach(word_lo + offset, seg_items[seg_lo + offset])
+        elif tag == "replace":
+            # The two streams disagree here. That is usually about grouping
+            # rather than wording, so try both groupings before giving up; a
+            # real disagreement costs only this stretch, not the whole chunk.
+            word_at, seg_at = word_lo, seg_lo
+            while word_at < word_hi and seg_at < seg_hi:
+                end = _group_end(word_norms, word_at, word_hi, seg_norms[seg_at])
+                if end is not None:
+                    attach(end, seg_items[seg_at])
+                    word_at, seg_at = end + 1, seg_at + 1
+                    continue
+                end = _group_end(seg_norms, seg_at, seg_hi, word_norms[word_at])
+                if end is not None:
+                    attach(word_at, seg_items[end])
+                    word_at, seg_at = word_at + 1, end + 1
+                    continue
+                # Genuinely different wording. Step both and let the next pair
+                # resync rather than parking on this one.
+                word_at += 1
+                seg_at += 1
+        # "delete" (a word the segment text never had) and "insert" (a segment
+        # token with no word) have nothing to attach. Skipping them IS the
+        # resync the old cursor could not do.
     return restored
 
 

@@ -1426,6 +1426,43 @@ NOT_A_NAME_VOCABULARY = frozenset({
         "rwanda", "berlin", "germany", "france", "poland", "turkey", "sweden",
         "iceland", "london", "paris", "madrid", "tokyo", "seoul", "shanghai",
         "toronto", "america", "canada", "england", "europe", "asia",
+        # Measured on George's deck of 15 October 2026, which raised 14 of these
+        # notes across 13 cards and only 3 of them named anything real.
+        #
+        # "agent" is the game's most used noun and it was missing while all 25
+        # agent CHARACTER names above were present, so every card that argued
+        # about a character asked George to confirm "Agent" against roster.json.
+        # Three cards on one deck: "Who actually made this Agent", "playing this
+        # Agent when I don't even want to play", "This Agent is so Like actually".
+        "agent", "agents",
+        # The AWP, which is a gun. Subroza is an ex-CS pro and says it 46 times
+        # in the 14 October VOD alone. Deliberately only this gun and not a
+        # general weapon list: "scout" and "deagle" are guns too, but they are
+        # also plausible handles, and an entry here silences the warning for
+        # good. "utility" is the game's word for what an agent's kit buys.
+        "awp", "utility", "util",
+        # Streamer shorthand built on a weapon: "those Op Simulator walk around
+        # games". "op" was already here; the second half of the compound was not.
+        "simulator",
+        # Skye's and Fade's drone, which is an ability like the flash and the
+        # molly already above. roster.json happens to list a player called
+        # Drone, so the bare word was cleared and the inflections were not:
+        # zellsis's Skye card, "Droning, droning, not breaking", escaped only
+        # because the transcriber had punctuated that one line.
+        "drone",
+        # Platforms and their feeds, on the same footing as twitch and youtube
+        # above. "I want to go on my phone and watch Reels" flagged Reels.
+        "reels", "shorts", "tiktok", "instagram", "insta",
+        # 'cause, meaning because, which was already here in its full spelling.
+        # "I hate playing Ecos Cause it's like" flagged Cause.
+        "cause",
+        # Answer words, alongside the no/yeah/yes/okay already above. "Thoughts
+        # on the map change You like them Nope" flagged Nope.
+        "nope", "nah", "yep", "yup",
+        # Ordinary adjectives, the same class as the bad/good/better run above.
+        # "I think 1 4 Team burn Unfortunate I think franchise could have been
+        # so good" flagged Unfortunate.
+        "unfortunate",
     })
 
 
@@ -1435,12 +1472,62 @@ def unknown_capitalised_names(text: str) -> list[str]:
     Treat every name as unverified until checked against the roster. Words that
     are capitalised only because they start a sentence are skipped — they are
     grammar, not names.
+
+    An inflected form of an ordinary word is still an ordinary word, so "Ecos"
+    is cleared by "eco" and "Droning" by "drone". Before this, the vocabulary
+    only matched the exact spelling, and the list had grown eight hand-written
+    pairs to work around it: ult/ults, scrim/scrims, flash/flashes,
+    duelist/duelists, lurker/lurkers, sentinel/sentinels, group/groups,
+    anyway/anyways. Every entry now covers its own plural without one.
+
+    Measured against all 4117 roster spellings on 15 October 2026: six of them
+    reduce to a vocabulary word (doubled, faded, kicks, mates, samed, vandals),
+    and all six are cleared by the roster check above this anyway, so the
+    de-inflection costs no real name that roster.json already knows.
     """
     known = roster_name_forms()
     common = NOT_A_NAME_VOCABULARY
 
+    def ordinary(low: str) -> bool:
+        """True when the word, or the word it is inflected from, is vocabulary.
+
+        Only regular grammatical endings, and only ever used to look a stem up
+        in the vocabulary, never to accept a word on its own. -er and -est are
+        left out because they cleared nothing on the 15 October deck. An ending
+        that buys no measured flag only widens what this check can miss.
+        """
+        if low in common:
+            return True
+        stems: list[str] = []
+        if low.endswith("ies"):
+            stems.append(low[:-3] + "y")
+        if low.endswith("es"):
+            stems += [low[:-2], low[:-1]]
+        if low.endswith("s") and not low.endswith("ss"):
+            stems.append(low[:-1])
+        if low.endswith("ing"):
+            stems += [low[:-3], low[:-3] + "e"]
+        if low.endswith("ed"):
+            stems += [low[:-2], low[:-1]]
+        if low.endswith("ily"):
+            stems.append(low[:-3] + "y")
+        if low.endswith("ly"):
+            stems.append(low[:-2])
+        # A two-letter stem is an accident, not a word. The vocabulary holds
+        # i, we, he, it, no, so, my, op, na, eu, so without this guard any
+        # three-letter unknown ending in s would be cleared: "Nos" by "no",
+        # "Wes" by "we". Erring towards keeping the warning.
+        return any(len(stem) >= 3 and stem in common for stem in stems)
+
     # A word is only suspicious if it appears capitalised somewhere OTHER than
     # the start of a sentence.
+    #
+    # This is weaker than it looks and must not be relied on. The card body
+    # reaches this function as ONE line with the beat breaks not yet inserted,
+    # so on George's deck of 15 October all 13 bodies were single-line and the
+    # two guards below fired for exactly one of them, the only card the
+    # transcriber had punctuated at all. Whichever way the punctuation at source
+    # is going, the vocabulary has to carry this check on its own.
     mid_sentence: set[str] = set()
     for match in re.finditer(r"(?<![.!?]\s)(?<!^)\b([A-Z][a-zA-Z0-9]{2,})\b", text, re.M):
         mid_sentence.add(match.group(1))
@@ -1448,7 +1535,7 @@ def unknown_capitalised_names(text: str) -> list[str]:
     found: list[str] = []
     for word in mid_sentence:
         low = word.lower()
-        if low in known or low in common or word in found:
+        if low in known or ordinary(low) or word in found:
             continue
         found.append(word)
     return sorted(found)

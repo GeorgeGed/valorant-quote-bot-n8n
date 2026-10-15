@@ -825,6 +825,85 @@ def test_a_real_surname_is_still_flagged():
         "Larry Banks might be the worst pro player I've ever played")
 
 
+def test_game_words_are_not_names_on_the_15_october_deck():
+    """Verbatim quote bodies from George's deck of 15 October 2026.
+
+    That deck raised 14 of these notes across 13 cards and only 3 of them named
+    anything real, so the note was on nine cards and worth reading on one. The
+    worst of it was "Agent": all 25 agent CHARACTER names were vocabulary while
+    the word agent itself was not, so three cards arguing about a character each
+    asked George to confirm "Agent" against roster.json.
+
+    Taken from the batch files, not from the paste:
+    gs://polymarketval-quote-state/work/c-{subroza,johnqtcs,zellsis}-*.json
+    """
+    quotes = [
+        # johnqt, Riot shipping a bad agent / refusing to buy its utility.
+        "Who actually made this Agent The worst part they actually were testing"
+        " it for months",
+        "Honestly playing this Agent when I don't even want to play the game is"
+        " like questionable Like He nades Why would I buy any of his utility",
+        "This Agent is so Like actually It makes me so angry",
+        # johnqt, eco rounds. "Ecos" is cleared by "eco", "Cause" by itself.
+        "I hate playing Ecos Cause it's like Like next time every time I play"
+        " Ecos I'm gonna just go and fight and just play like a moron",
+        # subroza, Riot anti-cheat. He says AWP 46 times in the 14 October VOD.
+        "Alright guys get up Get the AWP man, get the AWP I fucking hate that",
+        # subroza, ranked becoming Op Simulator.
+        "Those like Op Simulator walk around games like holy fuck I genuinely"
+        " like want to go on my phone and watch Reels Like it's so boring",
+        # zellsis, map pool and franchising.
+        "Thoughts on the map change You like them Nope Bro this might this might",
+        "Franchise was alright But I think 1 4 Team burn Unfortunate I think"
+        " franchise could have been so good",
+    ]
+    for quote in quotes:
+        assert ed.unknown_capitalised_names(quote) == [], quote
+
+
+def test_the_names_a_reader_cannot_check_still_reach_a_human():
+    """The same deck's one real catch, which the fix above must not swallow.
+
+    subroza listing the lobby he had just loaded into: "It's a NoCom DC
+    Quintree Thunderpik Just pick your poison brother". Three spellings nobody
+    can confirm without looking them up, which is exactly what the note is for.
+    """
+    found = ed.unknown_capitalised_names(
+        "It's a NoCom DC Quintree Thunderpik Just pick your poison brother")
+    assert "NoCom" in found and "Quintree" in found and "Thunderpik" in found
+
+
+def test_an_inflected_ordinary_word_is_still_ordinary():
+    """One rule instead of a hand-written pair per plural.
+
+    The list had grown eight of those pairs to work around exact matching, so
+    every new plural shipped a note until somebody added it. These all pass on
+    the stem alone.
+    """
+    for quote in [
+        "I hate playing Ecos every time",          # eco
+        "they were Droning the site",              # drone
+        "he kept Ulting for no reason",            # ult
+        "we lost all our Scrims this week",        # scrim
+        "the Duelists are not pulling their weight",
+        "Honestly I was Flashing myself",          # flash
+        "throwing Mollies into the site",          # molly
+    ]:
+        assert ed.unknown_capitalised_names(quote) == [], quote
+
+
+def test_a_short_unknown_is_not_cleared_by_a_two_letter_stem():
+    """The stem has to be a word, not an accident of chopping a letter off.
+
+    The vocabulary holds we, he, it, no, so, my, op, na and eu, so stemming
+    without a length guard would clear any three-letter unknown ending in s.
+    Three-letter handles are everywhere, so "Nas" must not be cleared by the
+    region entry "na". The cost of the guard is that "Ops" keeps its note.
+    """
+    assert "Nas" in ed.unknown_capitalised_names("I played with Nas yesterday")
+    assert "Jasonn" in ed.unknown_capitalised_names("I think Jasonn played well")
+
+
 def test_a_team_that_does_not_exist_is_flagged_as_a_mangling():
     """Each of these shipped on a card as a team name no reader would recognise."""
     assert ed.detect_name_manglings("NRG maybe Piprek Maybe throw in G2 there")
