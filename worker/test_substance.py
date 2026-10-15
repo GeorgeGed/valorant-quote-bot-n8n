@@ -534,18 +534,22 @@ GOOD_CARDS_15_OCT = [
         "Riot shipping a bad agent",
         id="card 8: 'bro' as a particle, and reported speech of Riot",
     ),
-    pytest.param(
-        "Sky is just the most broken, broken agent in the game, possibly. "
-        "Droning, droning, not breaking. It's on me, it's on me.",
-        "Skye being overpowered",
-        id="card 10: comms-flavoured words, still one voice",
-    ),
 ]
+
+# Card 10. Read as "comms-flavoured words, still one voice" when this file was
+# written, and shipped again on the rebuilt deck that evening. George looked at
+# it and called it a splice, which it is: the middle beat is the round narrated
+# in gerunds, and "It's on me" is him taking the death. Only the first sentence
+# is about Skye, and on its own it is one line, so there is no card to save.
+CARD_10_SKYE = (
+    "Sky is just the most broken, broken agent in the game, possibly. "
+    "Droning, droning, not breaking. It's on me, it's on me."
+)
 
 
 @pytest.mark.parametrize("quote,lead_in", GOOD_CARDS_15_OCT)
 def test_the_good_cards_of_15_october_survive_both_rails(quote, lead_in):
-    """Cards 1, 3, 5, 6, 8 and 10 read fine and must not be rejected."""
+    """Cards 1, 3, 5, 6 and 8 read fine and must not be rejected."""
     thin, why = lacks_substance(quote, lead_in, streamer="subroza")
     assert not thin, f"wrongly rejected ({why}): {quote[:60]}"
     assert crosses_into_live_comms(quote)[0] is False
@@ -568,6 +572,58 @@ def test_a_rant_that_turns_into_comms_is_rejected():
     thin, thin_why = lacks_substance(
         CARD_7_ANTI_CHEAT, "Riot anti-cheat staff being useless", streamer="subroza")
     assert thin and thin_why.startswith("live comms:")
+
+
+def test_a_bare_round_callout_is_rejected():
+    """Card 10: "Droning, droning, not breaking." is the round, not a take.
+
+    Nothing here is imperative, so every rail built for card 7 was blind to
+    it and the card shipped twice. A beat with no subject, no tense and no
+    stance — only round actions — is the speaker calling what he can see.
+    """
+    flagged, why = crosses_into_live_comms(CARD_10_SKYE)
+    assert flagged
+    assert "round callout" in why
+    thin, thin_why = lacks_substance(
+        CARD_10_SKYE, "Skye being overpowered", streamer="zellsis")
+    assert thin and thin_why.startswith("live comms:")
+
+
+def test_comms_quoted_back_and_a_narrated_round_are_rejected():
+    """Card 11: the comms argument, and him telling us where he died.
+
+    "We didn't say we were rushing / We said we were contacting" is the round
+    being argued about, and "And then I got pushed to mid" is what happened to
+    him in it. Neither is about the map pool, which is what the card claims.
+    """
+    flagged, why = crosses_into_live_comms(CARD_11_MAP_POOL)
+    assert flagged
+    assert "comms argument quoted back" in why or "narrating his own round" in why
+    thin, _ = lacks_substance(
+        CARD_11_MAP_POOL, "the new map pool changes", streamer="zellsis")
+    assert thin
+
+
+@pytest.mark.parametrize("quote", [
+    # The gerund list may not fire on a gerund used in ordinary speech. Each
+    # of these carries a round action word inside a real take.
+    "Just go back to rushing bombsites and praying Like I don't know what "
+    "we're doing on these defaults",
+    "I think holding that angle is the whole problem with how they play it",
+    "Trading is the one thing this team has never been good at honestly",
+    "We were contacting the org for weeks and nobody answered us",
+    "I got dropped from the team and nobody told me why",
+    "We got pushed around all series and I have no excuse for it",
+])
+def test_round_action_words_in_ordinary_speech_are_not_comms(quote):
+    """A gerund is only comms when the clause is NOTHING but gerunds.
+
+    Measured over 4,802 spans — 2,222 shipped cards, 740 candidate quotes and
+    2,369 rejected samples — the three non-imperative rails fire on three, and
+    all three are the cards they were written for.
+    """
+    flagged, why = crosses_into_live_comms(quote)
+    assert flagged is False, f"wrongly read as comms ({why}): {quote[:60]}"
 
 
 def test_rhetorical_advice_to_a_team_is_not_comms():
@@ -634,8 +690,21 @@ def test_two_voices_are_noted_when_the_transcript_has_no_question_mark(quote, le
     note = swallowed_question_note(quote)
     assert note and "two people" in note
     assert "listen to the clip" in note.lower()
-    # NOTED, never rejected: about half of the 46 this route found on the
-    # 339-batch corpus are the speaker's own rhetorical question to chat.
+
+
+@pytest.mark.parametrize("quote,lead_in", [
+    pytest.param(CARD_9_SCHEDULE, "Champions schedule forcing same-day turnaround",
+                 id="card 9"),
+    pytest.param(CARD_2_RADIANT, "why Radiant is impossible today", id="card 2"),
+])
+def test_a_swallowed_question_alone_is_noted_and_not_rejected(quote, lead_in):
+    """The turn-crossing signal NOTES; it never holds a card on its own.
+
+    About half of the 46 this route found on the 339-batch corpus are the
+    speaker's own rhetorical question to chat, so a hold would cost as many
+    cards as it saved. Card 11 is not here because a SECOND rail reaches it —
+    see the test below — not because this one changed its mind.
+    """
     assert lacks_substance(quote, lead_in, streamer="zellsis")[0] is False
 
 

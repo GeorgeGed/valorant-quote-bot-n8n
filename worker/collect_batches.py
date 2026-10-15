@@ -28,6 +28,7 @@ from audit import posting_digest, transcript_manifest_sha256  # noqa: E402
 from posted import drop_posted  # noqa: E402
 from safety import is_low_value_ranked_play  # noqa: E402
 from substance import (  # noqa: E402
+    crosses_into_live_comms,
     is_off_topic,
     makes_a_checkable_record_claim,
     names_nobody_real,
@@ -1658,6 +1659,28 @@ def main() -> int:
             garbled, why = reads_as_garbled(body)
             if garbled:
                 skipped.append(f"{path.name} #{index} ({why})")
+                continue
+
+            # One person saying one thing — checked HERE and not only in
+            # pipeline.py, because a batch keeps whatever gates existed on the
+            # night it was built and nothing ever looks at it again.
+            #
+            # That is how the subroza anti-cheat card shipped twice on
+            # 15 October 2026. The rail that rejects it went in at 12:50 that
+            # day and the image was deployed at 16:16, but the batch had been
+            # built that morning, so the deck was assembled from a card no
+            # live code had ever been asked about. The fix was in production
+            # and could not reach it.
+            #
+            # Only the comms rail is re-run, not the whole of lacks_substance.
+            # Measured over the 2,222 unique card texts in the 58 archived
+            # decks: this rail rejects 1 of them, which is that defect, while
+            # the full gate rejects 15 — the other 14 being cards George
+            # looked at and shipped. Re-litigating the editor's decisions a
+            # month later is not what this is for.
+            comms, comms_why = crosses_into_live_comms(body)
+            if comms:
+                skipped.append(f"{path.name} #{index} ({comms_why})")
                 continue
 
             low_value_ranked, ranked_why = is_low_value_ranked_play(body)

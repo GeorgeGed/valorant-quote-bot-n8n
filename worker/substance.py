@@ -815,6 +815,76 @@ _LIVE_COMMS = re.compile(
 # innocent reading inside a span of opinion.
 _GET_UP = re.compile(rf"^\s*(?:{_COMMS_LEAD}[,\s]+){{0,3}}(?:get|stand)\s+up\b", re.I)
 
+# ------------------------------------------------- comms that is not a command
+#
+# Everything above looks for an IMPERATIVE. George's deck of 15 October 2026
+# shipped two more comms splices that are not imperative at all, so none of it
+# fired:
+#
+#   card 4 (zellsis, on Skye): "Sky is just the most broken, broken agent in
+#   the game, possibly. / Droning, droning, not breaking. / It's on me, it's
+#   on me." The middle beat is a bare callout — the round narrated in gerunds.
+#
+#   card 8 (zellsis, on the map pool): "We didn't say we were rushing / We
+#   said we were contacting / ... And then I got pushed to mid". Two shapes
+#   here: a player replaying a comms argument, and a player narrating what
+#   happened to him in the round.
+#
+# What a round action is called when nobody is being told to do it. Deliberately
+# the gerund, not the stem: the stem is _COMMAND above and is handled there, and
+# admitting stems here would make "I rush site every time" — an opinion about
+# how he plays — look like comms.
+_ROUND_ACTION = (
+    r"droning|rushing|pushing|contacting|rotating|planting|defusing|flashing|"
+    r"smoking|mollying|walling|lurking|peeking|swinging|jiggling|boosting|"
+    r"clearing|holding|saving|trading|baiting|anchoring|retaking|dashing|"
+    r"reviving|breaking|crossing|entrying|refragging"
+)
+
+# Words that carry no content of their own and so cannot keep a clause out of
+# the bare-callout class below.
+_CALLOUT_FILLER = frozenset(
+    "not no and or just like the a is it im i'm we they he she there here".split()
+)
+
+# "Droning, droning, not breaking." — a clause with nothing in it but round
+# actions. This is the tightest rail in the file on purpose: a quote is the
+# speaker's stance about the game, and a beat with no subject, no verb tense
+# and no stance is not a stance, it is the round. Two content words minimum,
+# because a lone "Rushing" is as likely to be a fragment of ordinary speech.
+_BARE_WORD = re.compile(r"[A-Za-z']+")
+_IS_ROUND_ACTION = re.compile(rf"^(?:{_ROUND_ACTION})$", re.I)
+
+
+def _is_bare_callout(clause: str) -> bool:
+    words = _BARE_WORD.findall(clause)
+    if len(words) < 2:
+        return False
+    content = [w for w in words if w.lower() not in _CALLOUT_FILLER]
+    return bool(content) and all(_IS_ROUND_ACTION.match(w) for w in content)
+
+
+# "And then I got pushed to mid" — the speaker narrating what the round did to
+# him, in the middle of talking about something else. Requires the round
+# POSITION as well as the verb, which is what keeps "I got dropped from the
+# team" and "we got pushed around all series" out of it.
+_ROUND_SELF_NARRATION = re.compile(
+    rf"^\s*(?:and\s+|then\s+|so\s+|but\s+){{0,2}}(?:i|we)\s+"
+    rf"(?:got|get|just\s+got|was|were)\s+\w+ed\s+"
+    rf"(?:to|on|into|out\s+of|off)\s+(?:the\s+)?(?:{_ROUND_POSITION})\b",
+    re.I,
+)
+
+# "We didn't say we were rushing" / "We said we were contacting" — the comms
+# argument itself, quoted. Needs both the reporting verb and a round action,
+# so "I said their defaults were bad" stays a take.
+_REPORTED_COMMS = re.compile(
+    rf"^\s*(?:and\s+|but\s+|so\s+)?(?:i|we|he|they)\s+"
+    rf"(?:said|didn'?t\s+say|told|called|was\s+saying|were\s+saying)\b"
+    rf".*\b(?:{_ROUND_ACTION})\b",
+    re.I,
+)
+
 # The register a card is supposed to be in: the speaker asserting something.
 _OPINION_CLAUSE = re.compile(
     r"\bi think\b|\bi feel\b|\bi hate\b|\bi love\b|\bi'?m\b|\bi don'?t\b|"
@@ -824,8 +894,25 @@ _OPINION_CLAUSE = re.compile(
 )
 
 
+def _comms_kind(clause: str) -> str:
+    """What kind of comms this clause is, or "" when it is not comms at all.
+
+    The kind is carried into the rejection line so the editor can see which
+    rail fired without reading this file.
+    """
+    if _LIVE_COMMS.search(clause) or _GET_UP.search(clause):
+        return "a command to a teammate"
+    if _is_bare_callout(clause):
+        return "a round callout"
+    if _ROUND_SELF_NARRATION.search(clause):
+        return "the speaker narrating his own round"
+    if _REPORTED_COMMS.search(clause):
+        return "a comms argument quoted back"
+    return ""
+
+
 def _is_live_comms(clause: str) -> bool:
-    return bool(_LIVE_COMMS.search(clause) or _GET_UP.search(clause))
+    return bool(_comms_kind(clause))
 
 
 def crosses_into_live_comms(text: str) -> tuple[bool, str]:
@@ -849,6 +936,16 @@ def crosses_into_live_comms(text: str) -> tuple[bool, str]:
     card 7 and nothing else; cards 1, 3, 5, 6, 8 and 10 are untouched, and so
     are cards 2, 9 and 11, which are the turn-crossing shape and are noted by
     swallowed_question_note instead.
+
+    Re-measured the same evening, after the three non-imperative rails above
+    were added, over every span I could reach: 2,222 unique card texts from
+    the 58 archived decks, 740 quotes from a 90-batch sample of the candidate
+    work files, and 2,369 of those batches' rejected samples. 4,802 spans.
+    Each new rail fires on exactly one of them and it is the card it was
+    written for — bare callout on card 4, self-narration and reported comms
+    both on card 8. No false positive. The near-misses the comments above
+    record ("Back in my days, brother", "Just go back to rushing bombsites",
+    "Go back to B and never touch this damn site ever again") stay clear.
     """
     clauses = speech_clauses(text)
     commands = [c for c in clauses if _is_live_comms(c)]
@@ -858,7 +955,8 @@ def crosses_into_live_comms(text: str) -> tuple[bool, str]:
     if not opinions:
         return False, ""
     return True, (
-        f"live comms: {commands[0].strip()[:48]!r} is a command to a teammate, "
+        f"live comms: {commands[0].strip()[:48]!r} is "
+        f"{_comms_kind(commands[0])}, "
         f"not part of {opinions[0].strip()[:48]!r} — two things in one card"
     )
 
