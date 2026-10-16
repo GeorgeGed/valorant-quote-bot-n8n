@@ -809,3 +809,40 @@ def test_clauses_do_not_split_on_a_team_name():
     assert len(parts) == 1
     # a capitalised ordinary word still starts a new beat
     assert len(speech_clauses("they are so bad Every game is the same")) == 2
+
+
+# ------------------------------------------------- the roster names the teams
+
+
+def test_a_full_team_name_is_a_subject():
+    """George's Zikz clip died saying "100 Thieves" four times.
+
+    NAMES_A_SUBJECT is hand-written and carries `100t` but not `100 thieves`.
+    Checked against the roster it misses 71 names across 48 teams, so a take
+    about any of them, written the way a person writes it, was rejected for
+    naming nobody. The roster is the authority on who plays; the hand-written
+    list stays the authority on scene nouns, agents, ranks and weapons.
+    """
+    from substance import _names_a_real_team
+    quote = (
+        "I think that, um, I know this isn't the majority of 100 Thieves fans, "
+        "but there's definitely some hateful 100 Thieves fans out there, for "
+        "sure. Like, some crazy ones. Ones that I have blocked."
+    )
+    assert lacks_substance(quote, "hateful 100 Thieves fans", "zikz")[0] is False
+    for team in ("100 Thieves", "Cloud 9", "Leviatán", "Nongshim", "TYLOO",
+                 "Natus Vincere", "Gentle Mates", "Edward Gaming"):
+        assert _names_a_real_team(f"I think {team} are done"), team
+
+
+@pytest.mark.parametrize("text", [
+    # The roster's short codes are ordinary words and must not be taken:
+    # GE, NS, TE, FS, AG, NV, EF, M8, TL. Only 4+ characters or a space.
+    "You just get humbled sometimes. It's a good thing to get humbled now.",
+    "This year I think I've had the most fun watching EMEA.",
+    "I genuinely think I have the hardest Valorant games of all time",
+    "We just need to be better in the mid round, that is the whole thing",
+])
+def test_ordinary_speech_does_not_name_a_team(text):
+    from substance import _names_a_real_team
+    assert _names_a_real_team(text) is False, text

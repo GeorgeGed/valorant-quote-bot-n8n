@@ -33,6 +33,7 @@ specific enough to be checked or argued with?
 
 from __future__ import annotations
 
+import functools
 import re
 from dataclasses import dataclass
 from typing import Sequence
@@ -1571,6 +1572,55 @@ def _names_a_real_person(text: str) -> bool:
     return False
 
 
+@functools.lru_cache(maxsize=1)
+def _roster_team_names() -> re.Pattern[str] | None:
+    """Every team the roster knows, as one pattern. The same idea as above.
+
+    NAMES_A_SUBJECT is hand-written and has drifted from the roster. It carries
+    `100t` and not `100 thieves`, so George's clip of Zikz talking about 100
+    Thieves fans — the words "100 Thieves" three times in the quote and once in
+    the lead-in — was rejected for naming nobody. Checked against the roster,
+    71 of its team names and aliases are unrecognised across 48 teams: Cloud 9,
+    Leviatán, KRÜ, Liquid, Envy, Nongshim, TYLOO, Trace, Wolves, Xi Lai, JD
+    Gaming, Edward Gaming, Natus Vincere, Full Sense, Gentle Mates, Global
+    Esports, Made in Brazil, DetonatioN FocusMe.
+
+    Four characters or a space, and nothing shorter. The roster's two- and
+    three-letter codes are ordinary words — GE, NS, TE, FS, AG, NV, EF, M8, TL
+    — and the shorthands people actually type (prx, sen, nrg, g2, c9, eg, t1,
+    kc) are already in NAMES_A_SUBJECT, which stays as the authority on scene
+    nouns, agents, ranks and weapons. The roster is the authority on who plays.
+
+    Measured over a 90-batch sample of the candidate files: 31 of 307 quotes
+    rejected for "names nobody" do name a rostered team. The editor's approved
+    cards are untouched — none of them names a team.
+    """
+    try:
+        from editorial import load_roster
+        teams = (load_roster().get("teams") or {}).values()
+    except Exception:
+        return None
+    names = {
+        name.strip()
+        for team in teams
+        for name in [team.get("name", "")] + [str(a) for a in (team.get("aliases") or [])]
+        if name and (len(name.strip()) >= 4 or " " in name.strip())
+    }
+    if not names:
+        return None
+    return re.compile(
+        r"(?<!\w)(?:" + "|".join(
+            re.escape(n) for n in sorted(names, key=len, reverse=True)) + r")(?!\w)",
+        re.I,
+    )
+
+
+def _names_a_real_team(text: str) -> bool:
+    """True when the text names a team the roster knows."""
+    pattern = _roster_team_names()
+    return bool(pattern and pattern.search(text))
+
+
 def _only_generic_subject(text: str, lead_in: str) -> bool:
     """True when every 'subject' found is a generic noun, not a name.
 
@@ -1716,7 +1766,8 @@ def lacks_substance(text: str, lead_in: str = "",
     s = substance_score(text)
     subject_named = (s["namesSubject"]
                      or bool(NAMES_A_SUBJECT.search(lead_in))
-                     or _names_a_real_person(f"{lead_in} {text}"))
+                     or _names_a_real_person(f"{lead_in} {text}")
+                     or _names_a_real_team(f"{lead_in} {text}"))
 
     if (not subject_named
             and streamer.strip().lower() in LIFESTYLE_STREAMERS
