@@ -108,25 +108,29 @@ def test_every_non_english_streamer_is_in_the_desk():
         assert login in logins, f"{login} has a language but is not a streamer"
 
 
-def test_the_clip_channels_are_pinned_to_english():
-    """A Korean trailer at the head of a clip must not capture the transcript.
+def test_the_clip_channels_are_NOT_pinned_to_a_language():
+    """Reversed the same day it was added, and the reason is worth keeping.
 
-    FNS's clip about the agent Hush (ValoCook, 18 October 2026) opened on
-    Riot's Korean reveal trailer. Whisper auto-detects per chunk, took Korean,
-    and returned 438 words of it with FNS's English commentary swept in. The
-    batch came back with zero quotes AND zero rejections — nothing was ever
-    proposed, so there was no warning anywhere, just an empty file.
+    Pinning "en" on the clip channels was my fix for FNS's Hush clip coming
+    back in Korean. It is the wrong fix: Whisper does not refuse audio that is
+    not the pinned language, it TRANSLATES it. Pinned to English, the LOUD half
+    of the Champions Shanghai grand final presser came back as fluent English
+    that the Brazilian players never said — and a verbatim desk publishing a
+    machine translation under a player's face is worse than publishing nothing.
+
+    What is pinned is only what is KNOWN about the person: the non-English
+    streamers. Everything else is detected and then checked by
+    transcript_language_warning, which reports a wrong-language transcript
+    instead of inventing a right-language one.
     """
     from transcribe import ENGLISH_CLIP_CHANNELS, language_for_streamer
 
-    for channel in ENGLISH_CLIP_CHANNELS:
-        assert language_for_streamer(channel) == "en", channel
-    # case does not matter: clip_channels passes the channel name as written
-    assert language_for_streamer("ValoCook") == "en"
-    assert language_for_streamer("AloneVal") == "en"
-    # the non-English streamers keep their own language, and Twitch streamers
-    # the desk has no reason to pin stay on auto-detect
+    assert ENGLISH_CLIP_CHANNELS == set()
+    for channel in ("ValoCook", "AloneVal", "PedroRomero1"):
+        assert language_for_streamer(channel) is None, channel
+    # the facts about people stay pinned
     assert language_for_streamer("sacy") == "pt"
+    assert language_for_streamer("mixwell") == "es"
     assert language_for_streamer("gofns") is None
 
 
@@ -146,3 +150,67 @@ def test_the_pinned_language_actually_reaches_the_transcriber():
     assert "language" in inspect.signature(transcribe_chunk_mlx).parameters
     source = inspect.getsource(pipeline)
     assert "language=language_for_streamer(streamer)" in source
+
+
+# ------------------------------------- a wrong-language transcript says so
+
+
+def test_a_korean_transcript_is_reported_not_swallowed():
+    """FNS's Hush clip opened on Riot's Korean reveal trailer.
+
+    Whisper took Korean for the whole clip, every word failed the verbatim
+    matcher, and the batch came back with zero quotes AND zero rejections —
+    an empty file with no warning anywhere. This rail does not fix the
+    transcript, it makes the failure name itself.
+    """
+    from transcribe import transcript_language_warning
+
+    korean = "꼴찌 딜 미키 수정 여 수정할 수 있습니다 앵커를 공간에 지정하고 " * 6
+    note = transcript_language_warning(korean)
+    assert note and "Korean" in note
+
+
+def test_a_translated_transcript_is_reported():
+    """Pinning "en" does not make Whisper refuse Portuguese — it TRANSLATES it.
+
+    The LOUD half of the Champions Shanghai grand final presser came back as
+    fluent English the players never said. A verbatim desk must never publish
+    that, and a wrong transcript announces itself where an invented one does
+    not. This is why the clip channels are no longer pinned to a language.
+    """
+    from transcribe import ENGLISH_CLIP_CHANNELS, transcript_language_warning
+
+    assert ENGLISH_CLIP_CHANNELS == set(), "clip channels must not be pinned"
+    portuguese = (
+        "minha pergunta vai principalmente pelo que o erde falou em algumas "
+        "entrevistas dizendo que ganhar o champions era facil e eu queria "
+        "saber de voce porque tudo isso aqui agora para nos e muito mais "
+        "do que isso entao obrigado gente quando vocês estão la nao e tao "
+        "facil assim como as pessoas pensam sempre "
+    ) * 2
+    note = transcript_language_warning(portuguese)
+    assert note and "English" in note
+
+
+@pytest.mark.parametrize("text", [
+    # Real English transcripts from the desk must never trip the rail.
+    "I think they could run it back this was not a bad result this was not a "
+    "bad year for them by any means I think it's the same as PRX for me I "
+    "think they could run it back but I do understand that there's a lot of "
+    "talent out there that needs to be considered going into next season",
+    "what do we think usable this character definitely not a solo duelist "
+    "that's for sure i like the door thing though i like the idea of that i "
+    "really like the idea of the you could open the door and you could just "
+    "do weird shit like that you could open up way more options for your caller",
+])
+def test_real_english_transcripts_are_clean(text):
+    from transcribe import transcript_language_warning
+    assert transcript_language_warning(text) is None
+
+
+def test_the_warning_reaches_the_run(monkeypatch):
+    """It has to be in run_warnings, not just exist. That was the last bug."""
+    import inspect
+
+    import pipeline
+    assert "transcript_language_warning" in inspect.getsource(pipeline.run_warnings)

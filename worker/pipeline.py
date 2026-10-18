@@ -79,6 +79,7 @@ from transcribe import (  # noqa: E402
     language_for_streamer,
     model_for_streamer,
     transcribe_chunk,
+    transcript_language_warning,
 )
 from twitch import TwitchClient, TwitchError, extract_vod_id  # noqa: E402
 
@@ -148,6 +149,13 @@ def run_warnings(result: PipelineResult, words: list[Word]) -> list[str]:
     nobody told" — so it is not left to be rediscovered here.
     """
     notes: list[str] = []
+
+    # Before anything about beats or counts: is this even English? A transcript
+    # in the wrong language cannot match a single card, so it produces zero
+    # quotes AND zero rejections — the quietest failure the desk has.
+    wrong_language = transcript_language_warning(" ".join(w.text for w in words))
+    if wrong_language:
+        notes.append(wrong_language)
 
     beats = beat_evidence(
         " ".join(w.text for w in words), [(w.start, w.end) for w in words]

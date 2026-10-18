@@ -371,19 +371,86 @@ NON_ENGLISH_STREAMERS = {
     "sacy": "pt",
 }
 
-# The curated YouTube clip channels. These are English-language channels by
-# definition — that is why they are curated — and their clips routinely embed
-# a foreign-language trailer or a caster feed. Whisper auto-detects per chunk
-# and will take the language of whatever plays first.
+# The curated YouTube clip channels. English-language channels, but their
+# clips routinely carry a foreign-language trailer, a caster feed, or a
+# Portuguese press conference.
 #
-# FNS's clip about the agent Hush (ValoCook, 18 October 2026) opened on Riot's
-# Korean reveal trailer. Whisper locked onto Korean and returned 438 words of
-# it, FNS's English commentary included, so the batch came back with zero
-# quotes AND zero rejections: nothing was ever proposed, and the only symptom
-# was an empty file.
-ENGLISH_CLIP_CHANNELS = {
-    "aloneval", "valocook", "newsval", "pedroromero1", "alotalksesports",
+# These are deliberately NOT pinned to a language any more. Pinning "en" was
+# my first fix for the Korean problem below and it is worse than the disease:
+# Whisper does not refuse audio that is not the pinned language, it TRANSLATES
+# it. The LOUD half of the Champions Shanghai grand final presser came back as
+# fluent English the players never said, which a verbatim desk must never
+# publish. A wrong transcript announces itself; an invented one does not.
+#
+# What is pinned is only what is KNOWN: NON_ENGLISH_STREAMERS above, where the
+# speaker's language is a fact about the person, not a guess about the audio.
+# Everything else is detected and then CHECKED — see transcript_language_warning.
+ENGLISH_CLIP_CHANNELS: set[str] = set()
+
+# Scripts that are not Latin at all. Any real amount of these in a transcript
+# means Whisper locked onto the wrong language.
+_SCRIPTS = {
+    "Korean": r"\uac00-\ud7af\u1100-\u11ff",
+    "Japanese": r"\u3040-\u30ff",
+    "Chinese": r"\u4e00-\u9fff",
+    "Cyrillic": r"\u0400-\u04ff",
+    "Arabic": r"\u0600-\u06ff",
+    "Thai": r"\u0e00-\u0e7f",
 }
+
+# Function words that are common in these languages and rare-to-absent in
+# English. Deliberately excludes words English shares or borrows ("no", "me",
+# "a", "e", "son", "van") so an English transcript cannot trip the rail.
+_ROMANCE_MARKERS = frozenset("""
+    que não nao muito para como pero está estão você voce vocês obrigado
+    obrigada gente então entao porque pelo pela isso aqui agora sempre
+    também tambem fazer tudo nós nos eles elas uma umas uns dos das
+    minha meu nossa nosso quando onde quem qual mais menos ainda já ja
+    gracias porqué qué estoy estamos nosotros ustedes
+""".split())
+
+
+def transcript_language_warning(text: str) -> str | None:
+    """A reason string when this transcript does not look like English.
+
+    The desk matches cards against the transcript word for word, so a
+    transcript in the wrong language does not produce bad cards — it produces
+    NO cards, silently, because nothing can match. FNS's clip about the agent
+    Hush came back as 438 words of Korean (the clip opens on Riot's Korean
+    reveal trailer) with zero quotes AND zero rejections: an empty file and no
+    warning anywhere.
+
+    This does not fix the transcript. It makes the failure say its own name,
+    which is the same rule the rest of run_warnings follows.
+    """
+    import re as _re
+
+    body = str(text or "").strip()
+    if len(body) < 40:
+        return None
+
+    letters = _re.findall(r"[^\W\d_]", body, _re.UNICODE)
+    if letters:
+        for name, ranges in _SCRIPTS.items():
+            hits = len(_re.findall(f"[{ranges}]", body))
+            if hits / len(letters) > 0.05:
+                return (
+                    f"the transcript came back in {name}: {hits} of "
+                    f"{len(letters)} letters are {name} script. Whisper locked "
+                    "onto the wrong language, so no card can match it."
+                )
+
+    tokens = [t.lower() for t in _re.findall(r"[^\W\d_]+", body, _re.UNICODE)]
+    if len(tokens) >= 40:
+        hits = sum(1 for t in tokens if t in _ROMANCE_MARKERS)
+        if hits / len(tokens) > 0.06:
+            return (
+                f"the transcript does not look like English: {hits} of "
+                f"{len(tokens)} words are Portuguese/Spanish function words. "
+                "Quoting it would mean publishing a translation as if it were "
+                "the speaker's own words."
+            )
+    return None
 
 
 def model_for_streamer(login: str, configured: str) -> str:
