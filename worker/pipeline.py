@@ -76,6 +76,7 @@ from substance import (  # noqa: E402
 )
 from transcribe import (  # noqa: E402
     TranscriptionError,
+    language_for_streamer,
     model_for_streamer,
     transcribe_chunk,
 )
@@ -225,6 +226,12 @@ def transcribe_chunks(
                 # weights instead.
                 local_model=model_for_streamer(
                     streamer, cfg.local_whisper_model),
+                # And the LANGUAGE is pinned, not auto-detected. Whisper picks
+                # per chunk, so a Korean reveal trailer at the head of a
+                # ValoCook clip took the English commentary with it and the
+                # batch came back empty. language_for_streamer existed for
+                # exactly this and was only ever called by the tests.
+                language=language_for_streamer(streamer),
                 duration_seconds=chunk.duration_seconds,
             )
         except TranscriptionError as exc:

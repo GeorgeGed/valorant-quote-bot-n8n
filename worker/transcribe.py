@@ -371,6 +371,20 @@ NON_ENGLISH_STREAMERS = {
     "sacy": "pt",
 }
 
+# The curated YouTube clip channels. These are English-language channels by
+# definition — that is why they are curated — and their clips routinely embed
+# a foreign-language trailer or a caster feed. Whisper auto-detects per chunk
+# and will take the language of whatever plays first.
+#
+# FNS's clip about the agent Hush (ValoCook, 18 October 2026) opened on Riot's
+# Korean reveal trailer. Whisper locked onto Korean and returned 438 words of
+# it, FNS's English commentary included, so the batch came back with zero
+# quotes AND zero rejections: nothing was ever proposed, and the only symptom
+# was an empty file.
+ENGLISH_CLIP_CHANNELS = {
+    "aloneval", "valocook", "newsval", "pedroromero1", "alotalksesports",
+}
+
 
 def model_for_streamer(login: str, configured: str) -> str:
     """The Whisper model to use for this streamer.
@@ -391,14 +405,24 @@ def language_for_streamer(login: str) -> str | None:
 
     Auto-detection on a watchparty flips mid-stream when an English clip plays,
     and each flip costs a chunk. The language is known, so it is stated.
+
+    It is stated for the English clip channels too, and for the same reason in
+    reverse: their clips embed trailers and caster feeds in other languages,
+    and one of those at the head of the audio captures the whole transcript.
     """
-    return NON_ENGLISH_STREAMERS.get((login or "").strip().lower())
+    name = (login or "").strip().lower()
+    if name in NON_ENGLISH_STREAMERS:
+        return NON_ENGLISH_STREAMERS[name]
+    if name in ENGLISH_CLIP_CHANNELS:
+        return "en"
+    return None
 
 
 def transcribe_chunk_mlx(
     path: Path,
     offset_seconds: float,
     model_size: str = "distil-large-v3",
+    language: str | None = None,
 ) -> tuple[str, list[Word]]:
     """Transcribe one chunk on Apple Silicon's GPU via MLX.
 
@@ -420,6 +444,7 @@ def transcribe_chunk_mlx(
         path_or_hf_repo=repo,
         word_timestamps=True,
         initial_prompt=VALORANT_VOCAB,
+        **({"language": language} if language else {}),
     )
 
     words: list[Word] = []
@@ -450,6 +475,7 @@ def transcribe_chunk_local(
     path: Path,
     offset_seconds: float,
     model_size: str = "small",
+    language: str | None = None,
 ) -> tuple[str, list[Word]]:
     """Transcribe one chunk locally with faster-whisper (word timestamps on)."""
     try:
@@ -471,6 +497,7 @@ def transcribe_chunk_local(
         word_timestamps=True,
         vad_filter=True,
         initial_prompt=VALORANT_VOCAB,
+        **({"language": language} if language else {}),
     )
 
     words: list[Word] = []
@@ -499,12 +526,13 @@ def transcribe_chunk(
     model: str = "gpt-4o-transcribe",
     local_model: str = "small",
     duration_seconds: float | None = None,
+    language: str | None = None,
 ) -> tuple[str, list[Word]]:
     """Dispatch to the configured backend."""
     if backend == "mlx":
-        return transcribe_chunk_mlx(path, offset_seconds, local_model)
+        return transcribe_chunk_mlx(path, offset_seconds, local_model, language)
     if backend == "local":
-        return transcribe_chunk_local(path, offset_seconds, local_model)
+        return transcribe_chunk_local(path, offset_seconds, local_model, language)
     if backend == "openai":
         if not api_key:
             raise TranscriptionError("OPENAI_API_KEY is required for the openai backend")

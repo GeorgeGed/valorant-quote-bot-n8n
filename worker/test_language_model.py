@@ -106,3 +106,43 @@ def test_every_non_english_streamer_is_in_the_desk():
     con.close()
     for login in NON_ENGLISH_STREAMERS:
         assert login in logins, f"{login} has a language but is not a streamer"
+
+
+def test_the_clip_channels_are_pinned_to_english():
+    """A Korean trailer at the head of a clip must not capture the transcript.
+
+    FNS's clip about the agent Hush (ValoCook, 18 October 2026) opened on
+    Riot's Korean reveal trailer. Whisper auto-detects per chunk, took Korean,
+    and returned 438 words of it with FNS's English commentary swept in. The
+    batch came back with zero quotes AND zero rejections — nothing was ever
+    proposed, so there was no warning anywhere, just an empty file.
+    """
+    from transcribe import ENGLISH_CLIP_CHANNELS, language_for_streamer
+
+    for channel in ENGLISH_CLIP_CHANNELS:
+        assert language_for_streamer(channel) == "en", channel
+    # case does not matter: clip_channels passes the channel name as written
+    assert language_for_streamer("ValoCook") == "en"
+    assert language_for_streamer("AloneVal") == "en"
+    # the non-English streamers keep their own language, and Twitch streamers
+    # the desk has no reason to pin stay on auto-detect
+    assert language_for_streamer("sacy") == "pt"
+    assert language_for_streamer("gofns") is None
+
+
+def test_the_pinned_language_actually_reaches_the_transcriber():
+    """language_for_streamer existed for this and only the tests ever called it.
+
+    It was written with a docstring about auto-detection flipping mid-stream,
+    and then never wired into pipeline.py, so every chunk the desk has ever
+    transcribed was auto-detected. This asserts the wiring, not the function.
+    """
+    import inspect
+
+    import pipeline
+    from transcribe import transcribe_chunk, transcribe_chunk_mlx
+
+    assert "language" in inspect.signature(transcribe_chunk).parameters
+    assert "language" in inspect.signature(transcribe_chunk_mlx).parameters
+    source = inspect.getsource(pipeline)
+    assert "language=language_for_streamer(streamer)" in source
