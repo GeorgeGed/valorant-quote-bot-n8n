@@ -30,6 +30,7 @@ from pathlib import Path
 import sys as _sys
 
 _sys.path.insert(0, str(Path(__file__).resolve().parent))
+from agents import AGENT_NAMES  # noqa: E402
 from substance import (  # noqa: E402
     VALORANT_TERMS,
     makes_a_checkable_record_claim,
@@ -1363,10 +1364,9 @@ NOT_A_NAME_VOCABULARY = frozenset({
         # Agents. These are game characters, not people, so they belong in the
         # vocabulary rather than the roster — flagging them buried the real
         # name warnings in noise.
-        "kay/o", "kayo", "clove", "skye", "raze", "sova", "jett", "phoenix",
-        "sage", "cypher", "viper", "omen", "brimstone", "breach", "reyna",
-        "killjoy", "astra", "yoru", "chamber", "neon", "fade", "harbor",
-        "gekko", "deadlock", "iso", "clove", "vyse", "tejo", "waylay",
+        # The agent roster is agents.py; *AGENT_NAMES unpacks it here so a
+        # new agent is not flagged "not in roster.json" on every card.
+        *AGENT_NAMES,
         "sentinel", "sentinels", "duelist", "duelists", "controller",
         "initiator", "lurker", "lurkers", "senti",
         # Regions, events, and scene vocabulary.

@@ -35,6 +35,8 @@ from __future__ import annotations
 
 import functools
 import re
+
+from agents import alternation as _agent_alternation
 from dataclasses import dataclass
 from typing import Sequence
 
@@ -47,6 +49,8 @@ DEICTIC = re.compile(
 )
 
 # A quote needs a subject the reader can identify without watching the stream.
+_AGENT_ALTERNATION = _agent_alternation()
+
 NAMES_A_SUBJECT = re.compile(
     r"\b(?:"
     # Team and org shorthands seen in this scene.
@@ -64,11 +68,10 @@ NAMES_A_SUBJECT = re.compile(
     r"radiant|immortal|ascendant|diamond|platinum|gold|silver|iron|"
     r"ranked|rank|solo ?queue|solo ?q|comp|competitive|lobby|lobbies|"
     r"matchmaking|mmr|elo|smurf|smurfs|smurfing|"
-    # Agents by name — a take about Neon or Vyse has a subject.
-    r"jett|raze|neon|yoru|phoenix|reyna|iso|waylay|"
-    r"omen|brimstone|astra|harbor|clove|viper|"
-    r"sova|breach|skye|kayo|fade|gekko|tejo|"
-    r"killjoy|cypher|sage|chamber|deadlock|vyse|"
+    # Agents by name — a take about Neon or Vyse has a subject. The list is
+    # agents.py, because it was written out four times and each copy went
+    # stale on its own; Hush shipped and was in none of them.
+    + _AGENT_ALTERNATION + "|"
     # Weapons and economy.
     r"vandal|phantom|operator|odin|judge|sheriff|classic|econ|eco"
     r")\b",
@@ -294,8 +297,7 @@ ON_TOPIC = re.compile(
 # would have cut 62 of the week's 236 cards, nearly all real takes, so they still count on their own.
 WEAK_TOPIC = frozenset({"china", "pacific", "americas", "emea", "apac"})
 VALORANT_TERMS = re.compile(
-    r"\b(?:astra|breach|brimstone|brim|chamber|clove|cypher|deadlock|fade|gekko|harbor|iso|jett|kay/?o|killjoy|"
-    r"neon|omen|phoenix|raze|reyna|sage|skye|sova|tejo|viper|vyse|waylay|yoru|"
+    r"\b(?:" + _AGENT_ALTERNATION + "|"
     r"ascent|abyss|bind|breeze|corrode|fracture|haven|icebox|lotus|pearl|split|sunset|summit|"
     r"vandal|phantom|operator|op|sheriff|ghost|classic|spectre|stinger|odin|ares|judge|bucky|marshal|marshall|outlaw|guardian|bulldog|frenzy|shorty)\b",
     re.I,

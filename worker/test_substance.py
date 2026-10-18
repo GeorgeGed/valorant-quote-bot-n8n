@@ -846,3 +846,45 @@ def test_a_full_team_name_is_a_subject():
 def test_ordinary_speech_does_not_name_a_team(text):
     from substance import _names_a_real_team
     assert _names_a_real_team(text) is False, text
+
+
+# ------------------------------------------------------- the agent roster
+
+
+def test_a_new_agent_is_a_subject_everywhere():
+    """Hush shipped on 18 Oct 2026 and the desk had never heard of it.
+
+    The agent list was written out four times in three files and each copy
+    went stale on its own: a take naming only the new agent was rejected for
+    naming nobody, read as off-topic, looked up as a player, and flagged "not
+    in roster.json" on every card that survived. agents.py is now the one
+    list. This test fails the next time somebody adds an agent in one place.
+    """
+    from agents import AGENTS, AGENT_NAMES
+    from editorial import NOT_A_NAME_VOCABULARY
+    from substance import VALORANT_TERMS
+
+    assert "hush" in AGENTS
+    for agent in AGENTS:
+        assert substance_score(f"{agent} is the most broken agent in the game")["namesSubject"], agent
+        assert VALORANT_TERMS.search(f"I think {agent} is overtuned"), agent
+        assert agent in NOT_A_NAME_VOCABULARY, agent
+    # the spellings people actually type
+    for spelling in AGENT_NAMES:
+        assert spelling in NOT_A_NAME_VOCABULARY, spelling
+
+
+def test_an_agent_who_is_also_a_player_is_not_agent_only():
+    """Neon plays for Leviatan and Skye for Team Secret.
+
+    enrich_cards._AGENT_ONLY excludes a name from person lookup entirely, so
+    putting those two in it would hide a real player. It is derived from the
+    roster rather than hand-kept, which also covers the next player who takes
+    an agent's name as a handle.
+    """
+    from enrich_cards import _AGENT_ONLY
+
+    assert "hush" in _AGENT_ONLY
+    assert "jett" in _AGENT_ONLY
+    assert "neon" not in _AGENT_ONLY
+    assert "skye" not in _AGENT_ONLY

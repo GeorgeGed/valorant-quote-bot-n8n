@@ -46,6 +46,7 @@ from liquipedia_names import (  # noqa: E402
     load_or_refresh,
 )
 from source_credit import credit_line  # noqa: E402
+from agents import AGENT_NAMES  # noqa: E402
 from substance import repair_names  # noqa: E402
 from attribution import check_card, is_watch_party  # noqa: E402
 
@@ -234,12 +235,18 @@ _AMBIGUOUS_HANDLES = {
 _AGENT_ALSO_PLAYER = {"neon", "skye"}
 
 # Agent names that no current player shares. Safe to exclude outright.
-_AGENT_ONLY = {
-    "sage", "jett", "reyna", "phoenix", "raze", "yoru", "iso", "omen",
-    "brimstone", "viper", "astra", "harbour", "harbor", "clove", "sova",
-    "cypher", "killjoy", "kayo", "fade", "gekko", "breach", "chamber",
-    "deadlock", "vyse", "tejo", "waylay",
-}
+#
+# The agent roster is agents.py, but this set is NOT all of it: Neon plays for
+# Leviatan and Skye for Team Secret, so excluding those two outright would hide
+# a real person. Asking the roster which names are taken keeps that true when
+# the next player picks an agent's name as a handle — and when the next agent
+# is named after an existing player.
+def _agents_that_are_not_players() -> set[str]:
+    from editorial import find_person
+    return {name for name in AGENT_NAMES if find_person(name) is None}
+
+
+_AGENT_ONLY = _agents_that_are_not_players()
 
 # Talk about a character in the game, not a person: balance, picks, abilities.
 # "Neon's current balance in the meta" is the agent; "Neon's aim on Ascent" is
