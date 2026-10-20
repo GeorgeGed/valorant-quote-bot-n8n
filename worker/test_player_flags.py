@@ -245,3 +245,66 @@ def test_the_word_handle_floor_is_vendored_not_read_from_the_host():
     # or production and development diverge again the moment one is rebuilt.
     for handle in ("oxy", "ethan", "chronicle", "meteor", "spike", "neon"):
         assert handle in words
+
+
+def test_a_flag_is_audit_neutral_at_every_reachable_position():
+    """Cards matter more than attribution does, so the flags must never cost one.
+
+    George, 20 October: "we need the cards more than the attribution being
+    correct - i would rather make sure we arent dropping cards".
+
+    Fuzzing a flag into all 16,508 token positions of 900 stored cards found
+    exactly one that breaks the token compare: immediately before the `**` of
+    masked profanity. Every insertion path refuses that position, because they
+    all require a plain word edge — but this pins the whole class rather than
+    the examples.
+    """
+    import re
+
+    flag = "\U0001F1E7\U0001F1F7"
+    bodies = [
+        "I went to Oxy's profile and Sato was there",
+        "Jamppi’s got the best Phoenix mollies I've seen",
+        "Sato, honestly, was insane. It was Sato.",
+        "Sato-adjacent plays, ending on Sato",
+        'he said "Sato" loudly',
+        "T1's chances against Gen.G Esports",
+        "he was f**king with me and Sato played well",
+    ]
+    for body in bodies:
+        base = audit.meaningful(body)
+        for match in re.finditer(r"[A-Za-z0-9][\w'’./-]*", body):
+            if body[match.end():match.end() + 1] == "*":
+                continue  # inside masked profanity; no path can match here
+            carded = body[:match.end()] + " " + flag + body[match.end():]
+            assert audit.meaningful(carded) == base, carded
+
+
+def test_no_insertion_path_reaches_inside_masked_profanity():
+    body = "he was f**king with me and Sato played well"
+    for out in (
+        ed.annotate_named_players(body)[0],
+        ed.annotate_teams_with_flags(body)[0],
+        ed.annotate_identified_players(
+            body,
+            ed.validated_identifications([{"spoken": "f", "handle": "Sato"}], body)[0],
+        )[0],
+    ):
+        assert audit.meaningful(out) == audit.meaningful(body), out
+        assert "f**king \U0001F1E8\U0001F1E6" not in out
+        assert "f \U0001F1E8\U0001F1E6**king" not in out
+
+
+def test_verify_notes_never_hold_a_card():
+    """Nothing this change adds may cost a card. `postable` is `not blocks`,
+    and a note is advisory — it reaches the deck for a human to read."""
+    quote = "G2 they have king Sato and OXY separate. Neon's aim is unreal."
+    card = ed.compose_card(
+        speaker="FNS", lead_in="top Americas rosters", quote=quote,
+        full_transcript=quote,
+        people=[{"spoken": "king", "handle": "kiNgg"},
+                {"spoken": "OXY", "handle": "OXY"}],
+    )
+    assert len(card.verify) >= 2
+    assert card.blocks == []
+    assert card.postable
