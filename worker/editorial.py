@@ -484,6 +484,178 @@ def annotate_players_with_flags(
     return out, notes, flagged
 
 
+def _edit_distance_one(left: str, right: str) -> bool:
+    """True when one insertion, deletion or substitution separates the two."""
+    if left == right or abs(len(left) - len(right)) > 1:
+        return False
+    if len(left) == len(right):
+        return sum(a != b for a, b in zip(left, right)) == 1
+    short, long = (left, right) if len(left) < len(right) else (right, left)
+    return any(long[:i] + long[i + 1:] == short for i in range(len(long)))
+
+
+@lru_cache(maxsize=1)
+def _ambiguous_name_forms() -> frozenset[str]:
+    """Spoken forms that cannot be pinned to one nationality.
+
+    A form goes ambiguous two ways, and the second is the one that bit us:
+
+    1. Two rostered people answer to the same form. Exactly one does —
+       `rose` is Rose 🇮🇳 and also BBL's Rosé 🇹🇷.
+
+    2. The form matches one person EXACTLY while sitting one character away
+       from an ACTIVE pro carrying a different flag. An exact lookup calls
+       these unambiguous and flags them with full confidence, which is how
+       "they have king Sato" earns 🇨🇦: the roster's only `king` is a teamless
+       Canadian, and the speaker means LEV's Chilean kiNgg. 148 forms are in
+       this class — david/DaviH, hato/Sato, exy/OXY, goaster/Boaster,
+       athan/Ethan, cender/C1ndeR.
+
+    Case 2 only counts when the exact match has NO current team and the near
+    neighbour has one. Where the exact match is itself an active pro the
+    speaker is taken at their word: `Ethan` is Ethan, never Athan. The cost of
+    being wrong here is a real person's nationality on someone else's quote,
+    so an ambiguous form earns no flag and a VERIFY note instead of a guess.
+    """
+    flagged = [
+        entry for entry in load_roster().get("players", [])
+        if is_player_entry(entry)
+        and entry.get("flag_verified") and entry.get("flag")
+    ]
+    by_form: dict[str, list[dict]] = {}
+    for entry in flagged:
+        forms = {(entry.get("handle") or "").strip().lower()}
+        forms |= {a.strip().lower() for a in (entry.get("aliases") or [])}
+        for form in forms:
+            if form:
+                by_form.setdefault(form, []).append(entry)
+
+    active = [entry for entry in flagged if (entry.get("team") or "").strip()]
+    ambiguous: set[str] = set()
+    for form, owners in by_form.items():
+        if len(form) < 3:
+            continue
+        flags = {owner["flag"] for owner in owners}
+        if len(flags) > 1:
+            ambiguous.add(form)
+            continue
+        if any((owner.get("team") or "").strip() for owner in owners):
+            continue  # an active pro answers to this exactly; believe them
+        for pro in active:
+            handle = (pro.get("handle") or "").strip().lower()
+            if pro["flag"] not in flags and _edit_distance_one(form, handle):
+                ambiguous.add(form)
+                break
+    return frozenset(ambiguous)
+
+
+def annotate_named_players(
+    text: str, already_flagged: set[str] | None = None
+) -> tuple[str, list[str], set[str]]:
+    """Append a confirmed flag after each player the text actually names.
+
+    George's complaint, 20 October: "we need to make sure the ai knows when the
+    streamers are talking about players with their correct spelling and
+    nationality". Teams had carried flags inside the quote since the start and
+    players never had, because nothing called `annotate_players_with_flags` —
+    it had no caller in the whole history of this repo. So `Sato` shipped bare
+    while `LEV` beside him shipped 🇦🇷.
+
+    Detection is `named_player_handles`' grammar, not that function's own
+    candidate loop. Replaying the loop over the 2,712 stored cards put flags on
+    267 of them and 59% of the insertions landed on handles the repo itself
+    classifies as ordinary English: "Let 🇧🇷's just face it", "lie to you 🇭🇰",
+    "people have ever 🇰🇷 played", "moved to Val 🇲🇽" (Valorant), and 🇦🇷 on the
+    AGENT Neon. Widening the word lists only blocks a fifth of that, so the
+    gate is the grammar one casing already uses — the house rule is to bound
+    these rails by grammar, never by esports vocabulary.
+
+    Three further exclusions, each measured rather than assumed:
+      * agent names, because Neon 🇦🇷 LEV and skye 🇸🇬 TS are real current-team
+        players AND game characters, so no word list can separate them;
+      * ambiguous forms, see `_ambiguous_name_forms`;
+      * a form touching `*`, because the lookbehind that shipped treats an
+        asterisk as a word boundary and turned "he was f**king with me" into
+        "f**king 🇨🇦 with me" — 139 censored tokens across 51 of 402 VODs.
+
+    One flag per person per card, longest form first, and a name already
+    followed by a flag is left alone. `already_flagged` chains lead-in to body
+    so one card never carries the same person's flag twice.
+    """
+    notes: list[str] = []
+    flagged: set[str] = set(already_flagged or set())
+    out = text or ""
+    if not out.strip():
+        return out, notes, flagged
+
+    named = named_player_handles(out)
+    ambiguous = _ambiguous_name_forms()
+    # Candidates are the HAND-VERIFIED people only, never the bulk import.
+    #
+    # player_flags.json layers 3,337 Liquipedia nationality rows under the 456
+    # people in config/roster.json, and its own header says why it exists:
+    # to fill in a flag for somebody the roster already knows. It was never a
+    # list of people to go looking for. Detecting against all 3,793 is what
+    # produced "everyone was like, hype 🇱🇹", "Cuz 🇰🇷", "China Or Asia 🇵🇪" and
+    # "add like a Lucio 🇫🇷 character" — hype, cuz, asia and lucio are all
+    # import-only rows with no team, no role and no verification, while every
+    # name George actually wants flagged (valyn, Sato, OXY, Jamppi, Asuna,
+    # TenZ, stax) is hand-verified. The split is clean, which no dictionary or
+    # word-frequency threshold managed: asuna appears in 20% of VODs and cuz
+    # in 22%, so usage cannot tell them apart. Provenance can.
+    #
+    # `verified` rather than a current team, because TenZ and FNS carry no
+    # team and are two of the most-named people on the deck.
+    by_handle = {
+        (entry.get("handle") or "").strip(): entry
+        for entry in load_roster().get("players", [])
+        if entry.get("verified")
+    }
+
+    flagged_spans: list[tuple[int, int]] = []
+    for handle in sorted(named, key=len, reverse=True):
+        if handle in flagged:
+            continue
+        entry = by_handle.get(handle) or {}
+        flag = entry.get("flag") or ""
+        if not entry.get("flag_verified") or not flag:
+            continue
+        lowered = handle.lower()
+        if lowered in AGENT_NAMES:
+            # Riot named a character after a player, or the other way round.
+            # Say so rather than dropping the person silently.
+            notes.append(
+                f"'{handle}' is both a player and an agent — no flag added; "
+                f"confirm which one the speaker meant"
+            )
+            continue
+        if lowered in ambiguous:
+            notes.append(
+                f"'{handle}' could be more than one player — no flag added; "
+                f"confirm the nationality before posting"
+            )
+            continue
+        # `*` is not \w, so the shipped lookbehind matched inside masked
+        # profanity. Require plain word edges on both sides.
+        pattern = re.compile(
+            rf"(?<![\w*-]){re.escape(handle)}(?![\w*-])"
+            rf"(?!\s*['’]?s?\s*[\U0001F1E6-\U0001F1FF])",
+            re.I,
+        )
+        match = pattern.search(out)
+        if not match:
+            continue
+        if any(s <= match.start() < e for s, e in flagged_spans):
+            continue
+        start, end = match.span()
+        replacement = f"{match.group(0)} {flag}"
+        out = out[:start] + replacement + out[end:]
+        flagged_spans.append((start, start + len(replacement)))
+        flagged.add(handle)
+
+    return out, notes, flagged
+
+
 def annotate_teams_with_flags(
     lead_in: str, already_flagged: set[str] | None = None
 ) -> tuple[str, list[str], set[str]]:
@@ -969,6 +1141,23 @@ def _handles_that_are_words() -> frozenset[str]:
     name-like context for anything in this set.
     """
     found = set(_MANUAL_WORD_HANDLES)
+    # Vendored floor. This function's real input used to be whichever word
+    # list the HOST happened to ship: web2 on the dev Mac (234,291 entries),
+    # wamerican in the production image (104,334). They disagree about 166
+    # handles — OXY among them — so the same card gated differently depending
+    # on which machine composed it, and no measurement taken here described
+    # what shipped. word_handles.json freezes the hand-verified handles that
+    # are ordinary English so both hosts start from the same floor.
+    vendored = Path(__file__).with_name("word_handles.json")
+    if vendored.exists():
+        try:
+            found |= {
+                h.lower() for h in
+                json.loads(vendored.read_text(encoding="utf-8")).get("handles", [])
+                if h
+            }
+        except (ValueError, OSError):
+            pass  # a damaged floor must not take the dictionary down with it
     for path in ("/usr/share/dict/words", "/usr/dict/words"):
         try:
             with open(path, encoding="utf-8", errors="ignore") as fh:
@@ -1169,7 +1358,10 @@ def named_player_handles(text: str) -> set[str]:
         handle = (entry.get("handle") or "").strip()
         if len(handle) < 3 or handle.lower() not in present:
             continue
-        if not re.search(rf"(?<![\w-]){re.escape(handle)}(?![\w-])", cased):
+        # `*` is not a \w character, so a bare [\w-] boundary matches INSIDE
+        # masked profanity: "f**king" offered up the roster's `King`. Censored
+        # *king alone appears 139 times across 51 of 402 VODs.
+        if not re.search(rf"(?<![\w*-]){re.escape(handle)}(?![\w*-])", cased):
             continue
         if (
             handle.lower() in HANDLES_THAT_ARE_WORDS
@@ -2192,8 +2384,22 @@ def compose_card(
     # again, on a path the determiner rule never covered. Names in the
     # lead-in are still REPAIRED (Zbroza -> Subroza) and still cased
     # correctly; they are simply not decorated.
+    #
+    # TEAMS in the lead-in stay plain, as above. PLAYERS no longer do.
+    # George, 20 October, on "🎙️ FNS 🇨🇦 on valyn to MIBR:" — "valyn should
+    # have a united states logo". The card's subject is a person and the
+    # reader is owed their nationality. His own example draws the line for us:
+    # he asked for valyn's flag and said nothing about the bare MIBR sitting
+    # one word later, which is the shape the 23-of-34 clip-card regression was
+    # about. So: players flagged, teams not.
+    #
+    # 125 of 2,712 stored cards (4.6%) name a player ONLY in the lead-in, so
+    # this is the sole route to a flag on them. The "who 🇺🇸" bug class stays
+    # shut because `who` resolves to nobody among the rostered players and the
+    # grammar gate rejects it anyway.
     lead_teams: set[str] = set()
-    lead_players: set[str] = set()
+    lead, lead_flag_notes, lead_players = annotate_named_players(lead)
+    verify.extend(lead_flag_notes)
 
     # Flag teams named inside the quote, as the approved cards do:
     #   "Does anyone actually think VARREL 🇯🇵 is a bad team?"
@@ -2201,6 +2407,14 @@ def compose_card(
     # not appear twice on one card.
     body, body_flag_notes, _ = annotate_quote_teams(body, already_flagged=lead_teams)
     verify.extend(body_flag_notes)
+
+    # And the players named inside the quote — the half that never shipped.
+    # Chained off the lead-in's set so a person flagged as the card's subject
+    # is not flagged a second time in their own quote.
+    body, player_flag_notes, _ = annotate_named_players(
+        body, already_flagged=lead_players
+    )
+    verify.extend(player_flag_notes)
 
     blocks = scan_hard_blocks(body)
     if crosses_speaker_turn(quote):

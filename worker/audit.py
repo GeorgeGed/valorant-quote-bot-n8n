@@ -101,6 +101,14 @@ def meaningful(text: str) -> list[str]:
     # orphaned period reads as an extra token the transcript does not have.
     lowered = re.sub(r"\s*[\U0001F1E6-\U0001F1FF]+\s*", " ", lowered)
     lowered = re.sub(r"\s+([,.!?;:])", r"\1", lowered)
+    # The same gap, before a possessive clitic. "Oxy 🇺🇸's profile" must become
+    # "oxy's profile" and not "oxy 's profile", which splits one transcript
+    # token into two and fails nothing_dropped — the card is then discarded for
+    # a flag the card itself added. The team annotator has emitted this shape
+    # in lead-ins since it shipped ("KC 🇫🇷's turnaround"); no body had ever
+    # carried one, so nothing exercised it until players were flagged too.
+    # Nobody writes "Oxy 's", so a space before the clitic is always this gap.
+    lowered = re.sub(r"\s+(?=['’]s\b)", "", lowered)
     # Close hyphen gaps so spacing differences are not read as word changes.
     lowered = re.sub(r"\s*-\s*", "-", lowered)
     # Sentence-final punctuation is presentation: "year." and "year" are the
