@@ -656,6 +656,203 @@ def annotate_named_players(
     return out, notes, flagged
 
 
+def roster_reference(text: str, limit: int = 40) -> list[dict]:
+    """The people plausibly discussed in this transcript, for the model to read.
+
+    The model has never been told who exists. That is why a card could ship
+    "they have king Sato": the transcriber heard LEV's Chilean kiNgg as "king",
+    and nothing downstream can safely tell that from the teamless Canadian
+    `King` one letter away. A model reading the surrounding conversation can.
+
+    Selection is narrow on purpose. 456 hand-verified people is far too many to
+    paste into a prompt, and supplying names is not free: BASE_PROMPT carries a
+    measured warning that giving the model material makes it write to the
+    material instead of copying the transcript. So this offers only
+
+      * people this chunk already names, and
+      * people on a team this chunk names,
+
+    and never an ordinary-English handle unless the text uses it like a name,
+    because handing the model "something" and "nothing" as rostered players is
+    how a reference list becomes a fabrication source.
+    """
+    haystack = text or ""
+    if not haystack.strip():
+        return []
+    lowered = haystack.lower()
+    present_words = {w for w in re.findall(r"[a-z0-9_]+", lowered)}
+
+    teams_named: set[str] = set()
+    for code, team in load_roster().get("teams", {}).items():
+        forms = {code.lower(), (team.get("name") or "").lower()} | {
+            a.lower() for a in (team.get("aliases") or [])
+        }
+        for form in forms:
+            if form and len(form) >= 2 and re.search(
+                rf"(?<![\w*-]){re.escape(form)}(?![\w*-])", lowered
+            ):
+                teams_named.add(code)
+                break
+
+    people = [
+        entry for entry in load_roster().get("players", [])
+        if entry.get("verified") and is_player_entry(entry)
+        and len((entry.get("handle") or "").strip()) >= 3
+        and entry.get("flag_verified") and entry.get("flag")
+        and (entry.get("handle") or "").strip().lower() not in AGENT_NAMES
+    ]
+
+    def row_for(entry: dict) -> dict:
+        handle = (entry.get("handle") or "").strip()
+        return {
+            "handle": handle,
+            "flag": entry.get("flag") or "",
+            "team": (entry.get("team") or "").strip(),
+            # Said plainly rather than withheld. Dropping these hid the real
+            # OXY — `oxy` is an English word, so "and OXY separate" failed the
+            # grammar gate and the model was never offered the one person
+            # George asked about. Handing the model the ambiguity is the point:
+            # judging "OXY" against "they've done nothing" is exactly what it
+            # can do and a regex cannot.
+            "also_a_word": handle.lower() in HANDLES_THAT_ARE_WORDS,
+        }
+
+    named: list[dict] = []
+    named_teams: set[str] = set()
+    for entry in people:
+        forms = {(entry.get("handle") or "").strip().lower()}
+        forms |= {a.lower() for a in (entry.get("aliases") or [])}
+        if present_words & forms:
+            named.append(row_for(entry))
+            if (entry.get("team") or "").strip():
+                named_teams.add((entry.get("team") or "").strip())
+
+    # Teammates of anybody named, and of any team named. A mangled handle is
+    # most often resolved by the company it keeps: "king" beside Sato is LEV's
+    # kiNgg, and without LEV's roster in front of it the model cannot say so.
+    # Sato's team is never written in George's sentence, so keying only on
+    # team names withheld the one row that answers it.
+    wanted_teams = named_teams | teams_named
+    already = {row["handle"] for row in named}
+    teammates = [
+        row_for(entry) for entry in people
+        if (entry.get("team") or "").strip() in wanted_teams
+        and (entry.get("handle") or "").strip() not in already
+    ]
+
+    out = named[:limit]
+    if len(out) < limit:
+        out += teammates[: limit - len(out)]
+    return out
+
+
+def validated_identifications(
+    people: object, body: str
+) -> tuple[list[tuple[str, str, str]], list[str]]:
+    """Keep only the model's identifications the roster and the text support.
+
+    The model IDENTIFIES; it never edits. `trusted_quote_repairs` puts it
+    plainly — "The card's corrections field is untrusted input. It may document
+    a repair, but it cannot authorize one" — and that property is the auditor's
+    whole value, so an identification buys a FLAG on the speaker's own word and
+    nothing else. The word stays as said, which is also what the verbatim
+    contract requires: a model that rewrites "king" to "kiNgg" in the quote
+    fails the token compare, while the card that keeps "king" and adds 🇨🇱
+    passes, because audit.meaningful strips flags.
+
+    Returns the accepted (spoken, handle, flag) triples and a note for each
+    one, so every identification is visible on the card rather than applied
+    behind the reader's back.
+    """
+    if not isinstance(people, (list, tuple)):
+        return [], []
+    by_handle = {
+        (entry.get("handle") or "").strip().lower(): entry
+        for entry in load_roster().get("players", [])
+        if entry.get("verified")
+    }
+    accepted: list[tuple[str, str, str]] = []
+    notes: list[str] = []
+    seen: set[str] = set()
+    for item in people:
+        if len(accepted) >= 4:
+            break  # a quote naming five mangled people is not a quote
+        if not isinstance(item, dict):
+            continue
+        spoken = str(item.get("spoken") or "").strip()
+        handle = str(item.get("handle") or "").strip()
+        if not spoken or not handle or len(spoken) < 3:
+            continue
+        # A handle is ONE word. On two of thirty measured windows the model
+        # returned a whole sentence here — "Okay, you know what, the gun is
+        # like randomly really good..." mapped to TenZ — and because that
+        # sentence really is in the body, every other check passed and the
+        # card would have carried 🇨🇦 after a full stop.
+        if not re.fullmatch(r"[\w'’./-]{3,24}", spoken):
+            continue
+        entry = by_handle.get(handle.lower())
+        if entry is None:
+            continue  # not a hand-verified person; the model invented or guessed
+        flag = entry.get("flag") or ""
+        if not entry.get("flag_verified") or not flag:
+            continue
+        if handle.lower() in AGENT_NAMES or spoken.lower() in AGENT_NAMES:
+            continue
+        if spoken.lower() in _FUNCTION_WORD_HANDLES:
+            continue  # "who", "you", "her" are never a person on this desk
+        if spoken.lower() in seen:
+            continue
+        # The spoken form has to be in the words the transcript authenticated.
+        if not re.search(rf"(?<![\w*-]){re.escape(spoken)}(?![\w*-])", body, re.I):
+            continue
+        seen.add(spoken.lower())
+        canonical = display_handle(entry.get("handle") or handle)
+        accepted.append((spoken, canonical, flag))
+        if spoken.lower() != canonical.lower():
+            notes.append(
+                f"the speaker said '{spoken}' and the model read it as "
+                f"{canonical} {flag} — the quote keeps '{spoken}'; confirm "
+                f"the person before posting"
+            )
+    return accepted, notes
+
+
+def annotate_identified_players(
+    text: str,
+    identifications: list[tuple[str, str, str]],
+    already_flagged: set[str] | None = None,
+) -> tuple[str, set[str]]:
+    """Flag the people the model identified, without touching a single word.
+
+    This is the half of George's request the deterministic rails cannot reach.
+    "and OXY separate" is a bare list position with no grammatical signal, and
+    "king" is a mangling that collides with a different nationality — both are
+    invisible to a regex and obvious to anybody reading the conversation.
+    """
+    out = text or ""
+    flagged: set[str] = set(already_flagged or set())
+    spans: list[tuple[int, int]] = []
+    for spoken, canonical, flag in identifications:
+        if canonical in flagged:
+            continue
+        pattern = re.compile(
+            rf"(?<![\w*-]){re.escape(spoken)}(?![\w*-])"
+            rf"(?!\s*['’]?s?\s*[\U0001F1E6-\U0001F1FF])",
+            re.I,
+        )
+        match = pattern.search(out)
+        if not match:
+            continue
+        if any(s <= match.start() < e for s, e in spans):
+            continue
+        start, end = match.span()
+        replacement = f"{match.group(0)} {flag}"
+        out = out[:start] + replacement + out[end:]
+        spans.append((start, start + len(replacement)))
+        flagged.add(canonical)
+    return out, flagged
+
+
 def annotate_teams_with_flags(
     lead_in: str, already_flagged: set[str] | None = None
 ) -> tuple[str, list[str], set[str]]:
@@ -2256,6 +2453,7 @@ def compose_card(
     closer: str = "",
     allow_closer: bool = False,
     stream_credit: str = "",
+    people: object = (),
 ) -> Card:
     """Assemble the card mechanically. The model never does this.
 
@@ -2411,10 +2609,21 @@ def compose_card(
     # And the players named inside the quote — the half that never shipped.
     # Chained off the lead-in's set so a person flagged as the card's subject
     # is not flagged a second time in their own quote.
-    body, player_flag_notes, _ = annotate_named_players(
+    body, player_flag_notes, body_players = annotate_named_players(
         body, already_flagged=lead_players
     )
     verify.extend(player_flag_notes)
+
+    # People the MODEL identified, for the mentions grammar cannot reach: a
+    # bare list position ("and OXY separate") and a mangled name that collides
+    # with another nationality ("king" for LEV's kiNgg, where the roster's only
+    # `king` is a teamless Canadian). The identification adds a flag to the
+    # speaker's own word and never changes it — see validated_identifications.
+    identifications, id_notes = validated_identifications(people, body)
+    body, _ = annotate_identified_players(
+        body, identifications, already_flagged=body_players
+    )
+    verify.extend(id_notes)
 
     blocks = scan_hard_blocks(body)
     if crosses_speaker_turn(quote):

@@ -514,6 +514,10 @@ def extract_candidates(
                 is_own_stream=is_own_stream,
                 full_transcript=full_text,
                 closer=proposal.get("closer", ""),
+                # Who the model says the speaker meant. Identification only:
+                # it buys a flag beside the transcript's own word, never an
+                # edit to it. Validated against the roster in compose_card.
+                people=proposal.get("people") or (),
             )
 
             if not card.postable:

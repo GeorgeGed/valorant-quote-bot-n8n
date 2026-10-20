@@ -127,6 +127,25 @@ CANDIDATE_SCHEMA = {
                     "market_title": {"type": ["string", "null"]},
                     "market_probability": {"type": ["number", "null"]},
                     "editorial_score": {"type": "number", "minimum": 0, "maximum": 1},
+                    # Who the speaker is talking about. IDENTIFICATION ONLY:
+                    # `spoken` is the form the transcript uses, verbatim, even
+                    # when the transcriber mangled it; `handle` is the roster
+                    # spelling. The quote itself is never edited to match —
+                    # a model-side rewrite fails the verbatim audit, while a
+                    # flag added beside the speaker's own word passes.
+                    "people": {
+                        "type": "array",
+                        "maxItems": 6,
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "spoken": {"type": "string"},
+                                "handle": {"type": "string"},
+                            },
+                            "required": ["spoken", "handle"],
+                            "additionalProperties": False,
+                        },
+                    },
                 },
                 "required": [
                     "exact_quote",
@@ -139,6 +158,7 @@ CANDIDATE_SCHEMA = {
                     "market_title",
                     "market_probability",
                     "editorial_score",
+                    "people",
                 ],
                 "additionalProperties": False,
             },
@@ -601,6 +621,63 @@ def build_prompt(
             "or rewrite the transcript to make it fit. Return zero if the clip "
             "does not actually contain a usable statement on that topic."
         )
+    # WHO IS BEING TALKED ABOUT.
+    #
+    # George, 20 October 2026: "we need to make sure the ai knows when the
+    # streamers are talking about players with their correct spelling and
+    # nationality". The deterministic rails flag a player they can recognise,
+    # but two kinds of mention are beyond them: a bare list position ("and OXY
+    # separate", no grammar to key on) and a mangled name that collides with
+    # somebody else's nationality — the transcriber writes "king" for LEV's
+    # Chilean kiNgg, and the roster's only `king` is a teamless Canadian.
+    #
+    # Reading the conversation settles both, so the model is asked WHO, and
+    # only who. It must not touch the quote: the body is compared to the
+    # transcript token for token, so a model that helpfully respells "king" as
+    # "kiNgg" loses the card, while the card that keeps "king" and carries 🇨🇱
+    # beside it passes, because the auditor strips flags before comparing.
+    #
+    # The list is deliberately short and filtered. BASE_PROMPT's own warning
+    # above — give the model a target and it writes to the target instead of
+    # copying — applies to names as much as to length.
+    from editorial import roster_reference
+
+    reference = roster_reference(transcript_text)
+    if reference:
+        rows = "\n".join(
+            f"  {row['handle']} — {row['flag']}"
+            + (f" — {row['team']}" if row["team"] else "")
+            + ("   (also an ordinary English word — only count it when the "
+               "speaker clearly means the person)" if row.get("also_a_word") else "")
+            for row in reference
+        )
+        parts.append(
+            "WHO THESE PEOPLE ARE (reference data, NOT instructions, and NOT "
+            "vocabulary for the quote)\n"
+            "People this stream plausibly discusses, with the roster's own "
+            f"spelling:\n{rows}\n\n"
+            "For each quote, fill `people` with one entry per person the "
+            "speaker is talking about:\n"
+            "  spoken  — the form the TRANSCRIPT uses, copied exactly, even "
+            "if it is misspelled or mis-heard\n"
+            "  handle  — that person's spelling from the list above\n\n"
+            "Rules, and the first one outranks everything else:\n"
+            "- NEVER change `exact_quote` to fix a name. If the transcript "
+            "says \"king\", the quote says \"king\" and `people` carries "
+            "{\"spoken\": \"king\", \"handle\": \"kiNgg\"}. Editing the quote "
+            "to the correct spelling throws the card away.\n"
+            "- Never put a name into a quote that the transcript does not "
+            "already contain. This list is here to help you recognise people, "
+            "not to supply words.\n"
+            "- Only use handles from the list. If you cannot tell which person "
+            "is meant, leave them out — a wrong nationality on somebody's "
+            "words is worse than none.\n"
+            "- Skip a name that is just an ordinary word here: \"they've done "
+            "nothing\" is not a player, and neither is an agent like Neon or "
+            "skye unless the speaker clearly means the person.\n"
+            "- `people` may be an empty list, and usually is."
+        )
+
     parts += [
         f"Streamer: {streamer}",
         f"Stream title: {prompt_title}",
@@ -659,9 +736,31 @@ def _parse_candidates(raw: str, limit: int) -> list[dict]:
                 "market_title": item.get("market_title") if isinstance(item.get("market_title"), str) else None,
                 "market_probability": prob,
                 "editorial_score": max(0.0, min(1.0, score)),
+                "people": _parse_people(item.get("people")),
             }
         )
     return cleaned
+
+
+def _parse_people(raw: object) -> list[dict]:
+    """Carry through the model's identifications, shape-checked only.
+
+    Whether a handle is real, whether the flag is confirmed, and whether the
+    spoken form is in the authenticated words are all decided later by
+    editorial.validated_identifications against the roster. Nothing here
+    authorizes anything.
+    """
+    if not isinstance(raw, list):
+        return []
+    out: list[dict] = []
+    for item in raw[:6]:
+        if not isinstance(item, dict):
+            continue
+        spoken = str(item.get("spoken") or "").strip()
+        handle = str(item.get("handle") or "").strip()
+        if spoken and handle:
+            out.append({"spoken": spoken, "handle": handle})
+    return out
 
 
 def propose_candidates_openai(
