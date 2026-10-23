@@ -1025,6 +1025,14 @@ PLAYER_MANGLINGS = {
     "yamppi": "Jamppi",
     "jampi": "Jamppi",
     "jampii": "Jamppi",
+    # 23 October 2026, sliggytv on NRG's roster: the card read "Kiko played
+    # well" about a player of that name who does not exist. "kiko" was already
+    # here, pointing at Hiko — who left the scene years ago and is on no
+    # roster, so corroboration could never arrive and the mangling shipped
+    # untouched. keiko is the current NRG player, the only roster handle the
+    # form resembles, and "kiko" is not English, so this is the unambiguous
+    # tier. A genuine mention of Hiko is unaffected: it is spelled Hiko.
+    "kiko": "keiko",
 }
 
 # Ambiguous: also ordinary English, or a legitimate short form. Repaired only
@@ -1052,7 +1060,7 @@ AMBIGUOUS_PLAYER_MANGLINGS = {
     "divide": "d4v41",     # the verb
     "general mates": "Gentle Mates",
     "reigns": "RieNs",    # the English word, and a wrestler
-    "kiko": "Hiko",       # a name in its own right
+    # "kiko" moved to PLAYER_MANGLINGS on 23 October 2026 — see the note there.
     "nitro": "nitr0",     # the ordinary word
 }
 
@@ -1136,6 +1144,69 @@ TEAM_MANGLINGS = {
 }
 
 
+# "energy" is the transcriber's reading of NRG, and it is also an ordinary
+# English word, so neither tier above can hold it: putting it in the
+# unambiguous list would rewrite "the energy in the building", and leaving it
+# to corroboration misses the streams where NRG is never spelled correctly at
+# all. Across the 2,712-card archive it went out wrong repeatedly — "Still
+# probably Energy", "100 Thieves and Energy", and a Coach Mini card on NRG's
+# retake habits whose own lead-in said NRG while the quote said Energy.
+#
+# Two tiers, both narrower than a bare word match:
+#   structural — "energy dropping <player>", "and Energy", "versus Energy":
+#       positions where the ordinary noun does not fit, so no corroboration
+#       is required.
+#   corroborated — any other standing use, only when the stream demonstrably
+#       talked about NRG, and never after a determiner or possessive, which
+#       is where the ordinary noun lives ("their energy", "crowd energy").
+_NRG_ROSTER_VERB = (
+    r"drop|drops|dropping|dropped|bench|benched|benching|sign|signs|signed|"
+    r"signing|releas\w*|cut|cuts|cutting|pick\w*\s+up"
+)
+_NRG_NOUN_AFTER = r"shift|shifts|drink|drinks|level|levels|bar|bars"
+_NRG_STRUCTURAL = re.compile(
+    rf"\benergy\b(?=\s+(?:{_NRG_ROSTER_VERB})\b)"
+    rf"|(?<=\band\s)\benergy\b(?!\s+(?:{_NRG_NOUN_AFTER}))"
+    rf"|(?<=\bprobably\s)\benergy\b(?!\s+(?:{_NRG_NOUN_AFTER}))"
+    rf"|(?<=\bversus\s)\benergy\b|(?<=\bvs\s)\benergy\b"
+    rf"|(?<=\bagainst\s)\benergy\b",
+    re.I,
+)
+# A determiner, possessive or quantifier in front means the ordinary noun.
+_NRG_ORDINARY_BEFORE = (
+    r"the|their|his|her|its|our|your|my|this|that|these|those|crowd|"
+    r"much|more|less|some|any|no|low|high|good|bad|great|positive|negative|just"
+)
+_NRG_CORROBORATED = re.compile(
+    rf"(?:(\w+)\s+)?\benergy(\'s)?\b(?!\s+(?:{_NRG_NOUN_AFTER}))", re.I
+)
+
+
+def _nrg_corroborated_sub(match: "re.Match[str]") -> str:
+    """Rewrite a standing "energy" unless the word before it makes it a noun."""
+    before, possessive = match.group(1), match.group(2) or ""
+    if before and before.lower() in _NRG_ORDINARY_BEFORE_SET:
+        return match.group(0)
+    lead = f"{before} " if before else ""
+    return f"{lead}NRG{possessive}"
+
+
+_NRG_ORDINARY_BEFORE_SET = frozenset(_NRG_ORDINARY_BEFORE.split("|"))
+
+
+def repair_nrg(text: str, evidence: str) -> tuple[str, list[str]]:
+    """Rewrite the transcriber's "energy" as NRG where it can only be the org."""
+    corrections: list[str] = []
+    out, n = _NRG_STRUCTURAL.subn("NRG", text)
+    if n:
+        corrections.append("energy → NRG")
+    if _team_context(evidence, "NRG"):
+        out, n = _NRG_CORROBORATED.subn(_nrg_corroborated_sub, out)
+        if n and not corrections:
+            corrections.append("energy → NRG (corroborated)")
+    return out, corrections
+
+
 def repair_team_names(text: str, full_transcript: str = "") -> tuple[str, list[str]]:
     """Restore team names the captions destroyed.
 
@@ -1157,6 +1228,8 @@ def repair_team_names(text: str, full_transcript: str = "") -> tuple[str, list[s
         if pattern.search(out):
             out = pattern.sub(right, out)
             corrections.append(f"{wrong} → {right}")
+    out, nrg_notes = repair_nrg(out, evidence)
+    corrections.extend(nrg_notes)
     return out, corrections
 
 

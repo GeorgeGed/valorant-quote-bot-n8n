@@ -23,13 +23,116 @@ from budget import default_ledger
 
 log = logging.getLogger("vqd.transcribe")
 
-VALORANT_VOCAB = (
-    "Valorant, VCT, Champions, Masters, Sentinels, G2, Fnatic, Paper Rex, "
-    "Gen.G, Heretics, Lotus, Sunset, Bind, Haven, Icebox, Ascent, Split, "
-    "Abyss, Zekken, TenZ, tarik, s0m, FNS, Sliggy, Marved, Subroza, aceu, "
-    "pistol, eco, retake, lurk, duelist, controller, sentinel, initiator, "
-    "Jett, Raze, Omen, Viper, Sova, Cypher, Killjoy, Chamber, Iso, Clove"
+# The vocabulary prompt the decoder is primed with. Whisper spells a name the
+# way the prompt spells it, so anything missing here comes back as whatever
+# ordinary English it sounded like: "keiko" became "Kiko" and "NRG" became
+# "energy" on the 22 Oct sliggytv VOD, and the card quoted him saying words he
+# had not said. The list used to be a hand-written snapshot of the 2026 scene,
+# so every player signed since then was unspellable by construction.
+#
+# It is built from the roster instead, newest signing included, and capped
+# because the decoder only reads ~224 tokens of prompt — past that the tail is
+# silently dropped, which is worse than choosing what goes in.
+
+_VOCAB_TAIL = (
+    "Valorant, VCT, Champions, Masters, Game Changers, "
+    "Jett, Raze, Omen, Viper, Sova, Cypher, Killjoy, Chamber, Iso, Clove, Hush, "
+    "Lotus, Sunset, Bind, Haven, Icebox, Ascent, Split, Abyss, "
+    "pistol, eco, retake, lurk, duelist, controller, sentinel, initiator"
 )
+
+# Said aloud on their own streams every broadcast, and most carry no current
+# team, so the roster pass below would never reach them.
+_VOCAB_STREAMERS = (
+    "FNS, TenZ, tarik, s0m, Sliggy, Subroza, ardiis, Marved, Zellsis, johnqt, "
+    "Shanks, Sideshow, TMV, Mini, aceu, Boaster"
+)
+
+# Rough token budget for the prompt. Four characters per token is the usual
+# English approximation; it only has to be close enough to keep the tail.
+_VOCAB_TOKEN_BUDGET = 224
+_VOCAB_CHARS = _VOCAB_TOKEN_BUDGET * 4
+
+
+def _roster_vocab_terms() -> tuple[list[str], list[str]]:
+    """(team names, player handles) worth spelling for the decoder.
+
+    Word-handles are left out on purpose: priming the decoder with "nothing"
+    or "after" buys nothing, because it already spells those correctly.
+    """
+    import json
+
+    root = Path(__file__).resolve().parent.parent
+    roster = root / "config" / "editorial" / "roster.json"
+    data = json.loads(roster.read_text())
+
+    try:
+        from editorial import _handles_that_are_words
+
+        words = _handles_that_are_words()
+    except Exception:  # pragma: no cover - the filter is an optimisation
+        words = frozenset()
+
+    teams = []
+    for key, team in (data.get("teams") or {}).items():
+        name = (team.get("name") or key).strip()
+        # "Wuxi Titan Esports Club" is never what anyone says out loud, and it
+        # costs four times what "TEC" costs in a prompt this small.
+        teams.append(name if len(name) <= 11 else key)
+
+    # stars.json ranks each team's players by how recognisable they are, which
+    # is the closest thing the repo has to "likely to be said out loud".
+    stars_path = root / "config" / "editorial" / "stars.json"
+    try:
+        ranked = json.loads(stars_path.read_text()).get("stars") or {}
+    except Exception:
+        ranked = {}
+
+    players, seen = [], set()
+    for rank in range(5):
+        for team_players in ranked.values():
+            if rank >= len(team_players):
+                continue
+            handle = str(team_players[rank]).strip()
+            key = handle.lower()
+            if len(handle) < 3 or key in seen or key in words:
+                continue
+            seen.add(key)
+            players.append(handle)
+
+    for person in data.get("players") or []:
+        handle = (person.get("handle") or "").strip()
+        key = handle.lower()
+        if len(handle) < 3 or not person.get("team") or key in seen or key in words:
+            continue
+        seen.add(key)
+        players.append(handle)
+
+    return teams, players
+
+
+def _build_vocab() -> str:
+    """The prompt string, trimmed to what the decoder will actually read."""
+    try:
+        teams, players = _roster_vocab_terms()
+    except Exception as exc:  # a broken roster must not stop transcription
+        log.warning("vocab: falling back to the static list (%s)", exc)
+        return f"{_VOCAB_STREAMERS}, {_VOCAB_TAIL}"
+
+    head = f"{_VOCAB_STREAMERS}, " + ", ".join(teams)
+    room = _VOCAB_CHARS - len(head) - len(_VOCAB_TAIL) - 4
+    kept = []
+    for handle in players:
+        if room - (len(handle) + 2) < 0:
+            break
+        kept.append(handle)
+        room -= len(handle) + 2
+    log.info("vocab: %d teams, %d of %d players", len(teams), len(kept), len(players))
+    return ", ".join([head] + kept + [_VOCAB_TAIL])
+
+
+VALORANT_VOCAB = _build_vocab()
+
 
 
 class TranscriptionError(RuntimeError):
