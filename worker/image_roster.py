@@ -73,6 +73,11 @@ HANDLE_ALIASES = {
     "trent": "trent",
     # Added 19 September; the roster spells him with a space.
     "coachmini": "Coach Mini",
+    # Added 26 October. zekken needs no entry — his Twitch login is already the
+    # roster handle, so find_person resolves him before the alias table is
+    # consulted. Timotino's login carries a number the roster does not, and
+    # without this his cards byline as "timotino07" with no flag.
+    "timotino07": "Timotino",
 }
 
 
