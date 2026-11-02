@@ -99,3 +99,36 @@ class TestTheCardThatStartedIt:
         out, notes = repair_player_names("Hiko was on that roster", "")
         assert out == "Hiko was on that roster"
         assert notes == []
+
+
+class TestJohnIsFNS:
+    """s0m called FNS "John" for an hour and the desk heard a stranger.
+
+    George, 28 October 2026: "add the real names as aliases so john matches fns". FNS is Pujan
+    Mehta, and Pujan is what the transcriber heard as John — so this is a mangling, not an alias,
+    and it belongs with the other ordinary words that are also names.
+    """
+
+    VOD = "Why doesn't FNS want to stream? Isn't that the whole point of a stream team?"
+
+    def test_john_becomes_fns_when_the_stream_said_fns(self):
+        out, notes = repair_player_names(
+            "But John also wants to take it like somewhat seriously.", self.VOD)
+        assert out == "But FNS also wants to take it like somewhat seriously."
+        assert "john → FNS (corroborated)" in notes
+
+    def test_pujan_becomes_fns_too(self):
+        out, _ = repair_player_names("Pujan is the one who won't stream", self.VOD)
+        assert out.startswith("FNS is the one")
+
+    def test_an_ordinary_john_is_left_alone(self):
+        """One of the commonest names in the language: no corroboration, no repair."""
+        text = "John said he'd be late to the lobby."
+        out, notes = repair_player_names(text, "")
+        assert out == text and notes == []
+
+    def test_a_john_on_a_stream_that_never_says_fns_is_left_alone(self):
+        text = "My mate John is coming over to watch the game."
+        transcript = "we queued ranked all night and got bots every game"
+        out, notes = repair_player_names(text, transcript)
+        assert out == text and notes == []

@@ -33,6 +33,9 @@ ROSTER = [
     ("tenz",             "@TenZOfficial", "medium"),
     ("s0mcs",            "@s0m",          "medium"),
     ("subroza",          "@Subroza",      "medium"),
+    # Added 28 October 2026 at George's request, from the channel URLs he gave.
+    ("yayster",          "@yay",          "high"),    # twitch.tv/yayster - Jaccob "yay" Whiteaker
+    ("florescent",       "@florscnt",     "high"),    # twitch.tv/florescent - Ava "Florescent" Eugene
     ("marved6",          "@Marved",       "medium"),
     ("shanks_ttv",       "@ShanksVAL",    "medium"),
     ("inspire",          "@inspire_val",  "medium"),  # sentinel POV, tactical talk

@@ -98,6 +98,9 @@ def test_answers_are_cached_so_a_second_card_does_not_ask_again(tmp_path):
 def test_the_finder_uses_liquipedia_only_when_flickr_has_nothing(tmp_path, monkeypatch):
     from hermes_images import finder as fm
     roster = {"players": [{"handle": "Subroza", "flag": MA, "real_name": "Yassine Taoufik", "team": "", "aliases": ["subroza"]}], "teams": {}}
+    # No curated set: this test is about the wiki fallback, and the real one on George's laptop would
+    # otherwise answer first and the fallback would never run.
+    monkeypatch.setenv("VQD_CURATED_PHOTOS", str(tmp_path / "no-curated-set"))
     f = fm.ImageFinder("key", roster, {"stars": {}}, workdir=tmp_path)
     monkeypatch.setattr(f, "_candidates_for_person", lambda person: ([], []))
     served = []
@@ -235,3 +238,50 @@ def test_a_cached_wrong_game_photo_is_dropped_on_read(tmp_path):
 
     got = lp.LiquipediaPhotos(tmp_path, fetch=fetch, sleep=lambda s: None).photos(SUBROZA, 2)
     assert [g["file"] for g in got] == ["TSM Subroza.jpg"]
+
+
+def test_the_desks_own_verified_photos_come_before_the_wiki(tmp_path, monkeypatch):
+    """Subroza's curated set outranks the Liquipedia fallback.
+
+    The wiki path takes whatever his page holds, in page order, with no memory of what went out
+    yesterday — which is why his one portrait was on every card he ever had. The curated set is
+    hand-verified and reserved through the rotation ledger, so it leads.
+    """
+    import json
+    from PIL import Image as PILImage
+    from hermes_images import finder as fm
+
+    curated = tmp_path / "curated"
+    (curated / "subroza").mkdir(parents=True)
+    entries = []
+    for name, shoot, taken in (("a", "shoot-one", "2022-05-01"), ("b", "shoot-two", "2021-07-31")):
+        PILImage.new("RGB", (1000, 1400), "grey").save(curated / "subroza" / f"{name}.jpg", "JPEG")
+        entries.append({"id": name, "file": f"subroza/{name}.jpg", "shoot": shoot, "taken": taken,
+                        "source": "https://example.test", "credit": "test", "enabled": True})
+    (curated / "manifest.json").write_text(json.dumps({"subroza": entries}))
+    monkeypatch.setenv("VQD_CURATED_PHOTOS", str(curated))
+    monkeypatch.setenv("VQD_PHOTO_ROTATION", str(tmp_path / "used.json"))
+
+    roster = {"players": [{"handle": "Subroza", "flag": MA, "real_name": "Yassine Taoufik", "team": "", "aliases": ["subroza"]}], "teams": {}}
+    f = fm.ImageFinder("key", roster, {"stars": {}}, workdir=tmp_path / "work")
+    monkeypatch.setattr(f, "_candidates_for_person", lambda person: ([], []))
+    monkeypatch.setattr("hermes_images.finder.faces.detect", lambda p: [])
+    monkeypatch.setattr("hermes_images.finder.faces.crowded", lambda s: False)
+    monkeypatch.setattr("hermes_images.finder.faces.faceless", lambda s: False)
+
+    asked = []
+
+    class FakeLp:
+        last_error = ""
+        def photos(self, person, want):
+            asked.append(want)
+            return []
+        def download(self, photo, dest):
+            return None
+    f.liquipedia = FakeLp()
+
+    result = f.for_quote("Subroza")
+    assert [i.account for i in result.images] == ["curated", "curated"]
+    # Two cards, two different sessions: the complaint that started this.
+    assert len({i.photo_id for i in result.images}) == 2
+    assert any("verified set" in w for w in result.warnings)

@@ -490,6 +490,20 @@
       "source": "Liquipedia (page Kyedae, country=Canada): Canadian streamer, last worked for 100 Thieves as a streamer, last played for Disguised GC. Read 28 September 2026.",
       "role": "streamer",
       "liquipedia_page": "Kyedae"
+    },
+    {
+      "handle": "florescent",
+      "name": "Ava Eugene",
+      "flag": "🇻🇳",
+      "flag_verified": true,
+      "team": null,
+      "aliases": [
+        "florscnt",
+        "Florescent",
+        "FLORESCENT"
+      ],
+      "source": "vlr.gg/player/17976 — real name Ava Eugene, country VIETNAM, flag CSS mod-vn, socials twitch.tv/florescent and x.com/florscnt (the handle this desk watches). Overrides player_flags.json, whose bulk 'liquipedia Category:Canadian Players' scrape had her as Canadian and was shipping a wrong flag on 29 Oct 2026 cards; the VALORANT news desk publishes 🇻🇳 florescent.",
+      "role": "player / streamer"
     }
   ]
 }

@@ -63,6 +63,27 @@ NAMES_A_SUBJECT = re.compile(
     r"meta|patch|agent|map|split|season|year|tournament|champions|champs|"
     r"masters|playoffs|bracket|roster|team|teams|player|players|coach|"
     r"duelist|controller|initiator|sentinel|lurker|igl|"
+    # The game itself and the people who run it. Measured 29 October 2026:
+    # the subject rail was the third largest killer in the corpus and it had
+    # no word for the thing half the scene talks about. FNS on the 2027
+    # partnership cascade named no team, so a take about who gets a slot and
+    # who plays open qualifiers "named nobody".
+    #
+    # Deliberately NOT added: game, fans, scene, community. They would make
+    # "the game is in a weird spot right now" name a subject, which is the
+    # card-about-nothing this gate exists to stop — and an unnamed subject
+    # also costs the card its second photo, so the cost is not only editorial.
+    r"riot|valorant|vct|qualifier|qualifiers|open qualifier|partnership|"
+    r"partnered|franchis\w*|"
+    # Jargon only, said this way nowhere else. An earlier version of this
+    # block also carried utility, abilities, circuit, format and slots, and
+    # the next deck proved why that was wrong: Sideshow streams Pokémon
+    # between VALORANT, and "the utility of ice type coverage" and "enough
+    # utility buying clothes that cannot be worn outside" both became cards
+    # with a named subject. Ordinary English words do not belong in a list
+    # whose job is to prove the card is about this scene.
+    r"util\b|ult|ults|ultimate|ultimates|cooldown|"
+    r"sens\b|sensitivity|crosshair|"
     # Ranks and queue types. "Radiant lobbies are full of smurfs" names a
     # real, checkable subject; the gate rejected it for naming nobody.
     r"radiant|immortal|ascendant|diamond|platinum|gold|silver|iron|"
@@ -1518,11 +1539,55 @@ def reads_as_garbled(text: str) -> tuple[bool, str]:
         return True, (f"mangled punctuation {mangled.group(0)!r} — the "
                       "transcriber lost the audio here")
 
-    fragments, why = reads_as_fragments(text)
-    if fragments:
-        return True, why
+    # reads_as_fragments used to be held here. It is an editorial judgement
+    # about rhythm, not a transcription failure, and reporting it as "garbled"
+    # dressed an opinion up as a fault in the audio. It is a note now — see
+    # fragment_flag(). The two shapes this file really does catch, a clause
+    # that does not parse and mangled punctuation, stay holds above.
 
     return False, ""
+
+
+def claim_flag(text: str) -> str:
+    """A warning when a quote makes no checkable claim and states no view.
+
+    NOT a rejection, since 29 October 2026. It was the largest single source
+    of rejections in the corpus and it was wrong most of the time it fired:
+    judged against a 30-card sample, 17 were clearly good and 5 more were
+    arguable, against 8 that were genuinely junk. It killed "the closest thing
+    to a Dynasty in Valorant was Fnatic" and "anytime that Meteor has an AWP
+    they play slowly, anytime that Meteor doesn't have an AWP they play
+    quickly" — a comparison and a tell, both perfectly postable.
+
+    It cannot be fixed by growing the vocabulary either. Adding -est
+    superlatives recovers 12% of the bucket and negated assertions 47%, and
+    the residue after both is still mostly good, which is the signature of a
+    rail bound to words rather than to shape. Flag it and let the editor look.
+    """
+    if not text or not text.strip():
+        return ""
+    s = substance_score(text)
+    if s["carriesClaim"] or STATES_A_VIEW.search(text):
+        return ""
+    return "no checkable claim and no stated view — check it is worth a card"
+
+
+def fragment_flag(text: str) -> str:
+    """A warning when a quote is mostly one- and two-word sentences.
+
+    NOT a rejection, since 29 October 2026. Of every sample the gate recorded,
+    12 of 14 would have made good cards — including FNS answering the question
+    his own clip was titled after: "Trials? Probably. A partnered roster?
+    Likely no. But possible. Very, very possible." Staccato is a register, and
+    on a quote card it is usually the good one.
+
+    The shape it was written for — johnqt's "Fun. Too fun." — is still worth
+    seeing, so the note survives even though the hold does not. The two junk
+    samples it caught are already diagnosed by repeated_sentence_note and the
+    unfinished-clause rail.
+    """
+    fragments, why = reads_as_fragments(text or "")
+    return why if fragments else ""
 
 
 # Words that describe a KIND of subject without identifying one. Matching only
@@ -1786,11 +1851,9 @@ def lacks_substance(text: str, lead_in: str = "",
     if not subject_named:
         return True, "neither quote nor lead-in names a team, player, or subject"
 
-    # A quote can earn its place either by making a checkable claim or by
-    # landing a judgement — "you just get humbled sometimes" states a view of
-    # how the game works, which is a take even without a comparative.
-    if not (s["carriesClaim"] or STATES_A_VIEW.search(text)):
-        return True, "makes no checkable claim and states no view"
+    # The "no checkable claim and no view" case is FLAGGED, not held — see
+    # claim_flag(). It was the single biggest killer in the corpus and it was
+    # wrong most of the time it fired.
 
     if s["deicticRatio"] > 0.14 and not s["namesSubject"] and not subject_named:
         return True, f"mostly deictic ({s['deictic']} pointers, no named subject)"

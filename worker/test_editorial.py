@@ -910,3 +910,81 @@ def test_a_team_that_does_not_exist_is_flagged_as_a_mangling():
     assert ed.detect_name_manglings("this is ADD's best shot for a CN team")
     assert ed.detect_name_manglings("foot can only beat up on bottom two teams")
     assert ed.detect_name_manglings("he is a great football player") == []
+
+
+def test_oxy_and_crashies_survive_asr_in_a_player_list():
+    """29 Oct 2026. FNS listed three players and only one carried a flag.
+
+    The card read "the zekken's, the Oxi, the Crash's". zekken resolved because
+    his roster entry lists ASR aliases; OXY and crashies carry `aliases: []`,
+    so both resolved to nobody. George: "zekken is correct, but we're missing
+    OXY, crashies".
+    """
+    sentence = "like the zekken's, the Oxi, the Crash's, those players will get slots"
+    out, fixes = ed.repair_player_names(sentence, sentence)
+    assert "OXY" in out and "crashies" in out
+    assert any("oxi" in f for f in fixes) and any("crash's" in f for f in fixes)
+
+
+def test_an_ordinary_crash_is_never_crashies():
+    """Bare "crash" is deliberately not in the table: a crashed game must not
+    become a player, a flag and a face. Only the possessive is repaired."""
+    for innocent in ("the game crashed and the server crash was bad",
+                     "that was a crash out",
+                     "my client crashes every round"):
+        out, fixes = ed.repair_player_names(innocent, innocent)
+        assert out == innocent and fixes == []
+
+
+def test_repaired_names_reach_the_model_candidate_list():
+    """The repair is what puts them in front of the model.
+
+    `annotate_players_with_flags` refuses a bare list position by design, so
+    these two can only be flagged by the identification pass — and that pass
+    only sees what `roster_reference` offers it. Before the repair the list
+    held five names and neither of them.
+    """
+    raw = "like the zekken's, the Oxi, the Crash's, those players will get slots"
+    repaired, _ = ed.repair_player_names(raw, raw)
+    offered = {row["handle"] for row in ed.roster_reference(repaired)}
+    assert {"OXY", "crashies"} <= offered
+
+
+def test_lucho_is_lukxo():
+    """29 Oct 2026, Sideshow on the LOUD exodus. George: "he's talking about
+    lukxo". Unconditional, not corroborated: "lukxo" appears zero times in the
+    32,792-word transcript, so a corroborated rule could never have fired."""
+    out, fixes = ed.repair_player_names(
+        "There was only a report 24 hours ago that Lucho said no to MIBR", "")
+    assert "lukxo" in out
+    assert any("lucho" in f for f in fixes)
+
+
+def test_veno_is_verno():
+    """29 Oct 2026, ardiis comparing free agents. George: "veno instead of
+    verno". Unconditional: Verno 🇺🇸 is at edit distance 1 and nothing else is
+    nearer than 2, and the card's own subject is MIBR, which is his team."""
+    out, fixes = ed.repair_player_names(
+        "i think you'd rather have brawk than veno, veno always has issues", "")
+    assert "Verno" in out and "veno" not in out
+    assert any("veno" in f for f in fixes)
+
+
+def test_alias_spellings_get_repaired_not_silently_dropped():
+    """29 Oct sweep. 95 verified players carry aliases the flag path never
+    reads, and roster_name_forms silences the "not in roster.json" note for
+    them — so an alias spelling shipped with no flag and no warning."""
+    out, _ = ed.repair_player_names("a guy like Brock who only uses Odin gets MVP", "")
+    assert "brawk" in out
+    out, _ = ed.repair_player_names("Valen is leaving G2 apparently", "")
+    assert "valyn" in out
+
+
+def test_scuba_needs_corroboration_because_it_is_a_real_word():
+    """skuba's own alias, but a streamer who went scuba diving must not
+    acquire an American flag and another man's face."""
+    out, _ = ed.repair_player_names("I went scuba diving last week", "I went scuba diving last week")
+    assert "skuba" not in out
+    out, _ = ed.repair_player_names(
+        "scuba was popping off", "scuba was popping off and skuba is underrated")
+    assert "skuba" in out

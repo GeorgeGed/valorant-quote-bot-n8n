@@ -13,6 +13,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import substance as sub  # noqa: E402
 from substance import (  # noqa: E402
     _is_bare_callout,
     beat_evidence,
@@ -888,3 +889,48 @@ def test_an_agent_who_is_also_a_player_is_not_agent_only():
     assert "jett" in _AGENT_ONLY
     assert "neon" not in _AGENT_ONLY
     assert "skye" not in _AGENT_ONLY
+
+
+def test_the_no_claim_rail_is_a_note_not_a_hold():
+    """29 Oct 2026. Measured as the single largest source of rejections in the
+    corpus, and wrong most of the time: of 30 sampled kills, 17 were clearly
+    good cards and 5 more arguable. FNS's answer to the question his own clip
+    was titled after died here."""
+    q = ("After that, whoever's left over will join the orgs that are still "
+         "remaining in Valorant that aren't in partner, okay? After that, the "
+         "scraps that are left over after that will make it open qualifier "
+         "team in play. That's what's gonna happen.")
+    held, _ = sub.lacks_substance(q, "what happens to leftover free agents", "gofns")
+    assert not held
+    assert sub.claim_flag(q)          # it still says its piece on the card
+
+
+def test_staccato_is_a_register_not_a_transcription_fault():
+    """12 of the 14 samples this gate ever recorded were good cards. It also
+    had no business inside reads_as_garbled: rhythm is an editorial judgement,
+    not evidence the audio was lost."""
+    q = "Trials? Probably. A partnered roster? Likely no. But possible. Very, very possible."
+    garbled, _ = sub.reads_as_garbled(q)
+    assert not garbled
+    assert "fragments" in sub.fragment_flag(q)
+
+
+def test_real_garble_is_still_held():
+    """Demoting the fragment rail must not demote the rails that catch audio
+    the transcriber actually lost. Note the johnqt line the fragment gate was
+    written for is caught here anyway, by its mangled punctuation."""
+    held, why = sub.reads_as_garbled("they just !? went for the retake")
+    assert held and "mangled punctuation" in why
+    held, why = sub.reads_as_garbled(
+        "I actually Haven't had that much fun in a while.!")
+    assert held and why
+
+
+def test_the_scene_can_be_a_subject():
+    """The subject rail had no word for partnership, qualifiers or util, so a
+    take about who gets a 2027 slot "named nobody"."""
+    assert sub.NAMES_A_SUBJECT.search("the partnership slots are going to the EU players")
+    assert sub.NAMES_A_SUBJECT.search("Riot needs to look at the open qualifier format")
+    # and the card-about-nothing it exists to stop is still nothing
+    assert not sub.NAMES_A_SUBJECT.search("the game is in a weird spot right now")
+    assert not sub.NAMES_A_SUBJECT.search("the fans are not going to like this")

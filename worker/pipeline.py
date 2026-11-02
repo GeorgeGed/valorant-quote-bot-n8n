@@ -71,6 +71,8 @@ from substance import (  # noqa: E402
     lead_in_overreaches,
     reads_as_a_run_on,
     subject_flag,
+    claim_flag,
+    fragment_flag,
     unpunctuated_card_note,
     swallowed_question_note,
 )
@@ -544,6 +546,15 @@ def extract_candidates(
             subject_note = subject_flag(card.quote, card.lead_in)
             if subject_note:
                 review_notes = review_notes + [subject_note]
+            # Both of these were holds until 29 October 2026 and both were
+            # wrong far more often than they were right. They say their piece
+            # on the card now instead of deciding for the editor.
+            claim_note = claim_flag(card.quote)
+            if claim_note:
+                review_notes = review_notes + [claim_note]
+            fragment_note = fragment_flag(card.quote)
+            if fragment_note:
+                review_notes = review_notes + [fragment_note]
             # A card the rail now passes on an unpunctuated transcript has no
             # beats for compose_card to break on, so it ships as one block.
             # Say so rather than letting it look like a styling choice.

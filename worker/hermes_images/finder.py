@@ -21,14 +21,16 @@ Rules encoded here, and why each exists:
 from __future__ import annotations
 
 import datetime
+import json
 import os
 import re
+import shutil
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from .captions import caption_names, caption_role_conflicts, caption_team_conflicts, is_solo, people_in_caption, set_tag_roster
-from . import faces, identity
+from . import faces, identity, whois
 from .crop import crop_to_card, fits_group
 from .flickr import ACCOUNTS, Flickr, uploaded_on
 from .liquipedia import LiquipediaPhotos
@@ -241,10 +243,18 @@ class ImageFinder:
         # state: kept in the work folder it was thrown away after every run, and the same photos came
         # back day after day. VQD_ROTATION_SEED (the saved decks) rebuilds it if it is ever lost.
         self._warned_exhausted: set[str] = set()
+        # Photos refused for being someone else, per subject, so a run can say so out loud.
+        self.whois_refusals: dict[str, int] = {}
+        self._whois_refs_cache: dict[str, list] = {}
+        self._warned_whois: set[str] = set()
         self.rotation = Rotation(Path(os.environ.get("VQD_PHOTO_ROTATION") or (self.work / "used.json")))
         seed = os.environ.get("VQD_ROTATION_SEED")
         if seed:
             self.rotation.seed_from_decks(Path(seed))
+        # Photographs found and verified by hand, for people Riot's accounts do not cover at all. Lives
+        # under vqd-data, which nightly.py mirrors to the bucket, so the cloud job gets them for free.
+        self.curated = Path(os.environ.get("VQD_CURATED_PHOTOS")
+                            or (Path.home() / "vqd-data" / "curated"))
         self.out = self.work / "cards"
         self.people = {p["handle"].lower(): p for p in roster.get("players", [])}
         self.teams = roster.get("teams", {})
@@ -442,6 +452,116 @@ class ImageFinder:
         return solo, newest_first(group)
 
     # -- building ---------------------------------------------------------
+    def _whois_refs(self, subject: str) -> list:
+        """Feature vectors for the portraits that say who this person is, fetched once per run.
+
+        The person's own Liquipedia photos: posed studio or stage shots of one named player, which is
+        the closest thing to ground truth the desk can reach without a human. A team subject gets
+        none — "is this Team Liquid's face" is not a question — and neither does anyone the wiki has
+        never photographed, who then goes through exactly as before.
+        """
+        if subject in self._whois_refs_cache:
+            return self._whois_refs_cache[subject]
+        refs: list = []
+        person = self.people.get(subject.lower())
+        if person and not subject.lower().startswith("team:") and whois.available():
+            try:
+                photos = self.liquipedia.photos(person, 4)
+            except Exception:  # noqa: BLE001 - a lookup must never drop a card
+                photos = []
+            paths = []
+            for photo in photos or []:
+                stem = re.sub(r"[^A-Za-z0-9_-]", "_", Path(photo["file"]).stem)
+                raw = self.out / "_raw" / f"ref-{stem}{Path(photo['file']).suffix or '.jpg'}"
+                if raw.is_file() or self.liquipedia.download(photo, raw):
+                    paths.append(raw)
+            refs = whois.reference(paths)
+        self._whois_refs_cache[subject] = refs
+        return refs
+
+    def _curated_candidates(self, handle: str) -> list[dict]:
+        """Hand-verified photographs for this handle, in the shape rotation expects.
+
+        `shoot` is what makes this worth having. Subroza's TSM portrait was re-backgrounded by three
+        different designers, and serving those as four separate photos would repeat the same picture
+        four ways — exactly the complaint this is meant to answer. They share a shoot, so the rotation
+        offers one of them and then moves to a different session.
+        """
+        manifest = self.curated / "manifest.json"
+        if not manifest.is_file():
+            return []
+        try:
+            data = json.loads(manifest.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return []
+        out = []
+        for entry in data.get(handle.lower()) or []:
+            if not isinstance(entry, dict) or not entry.get("enabled"):
+                continue
+            path = self.curated / str(entry.get("file") or "")
+            if not path.is_file():
+                continue
+            taken = str(entry.get("taken") or "")
+            out.append({
+                "id": "curated:" + str(entry.get("id") or path.stem),
+                "path": path,
+                "rotation_group": "curated:" + str(entry.get("shoot") or entry.get("id") or path.stem),
+                "photo": {"datetaken": f"{taken} 12:00:00" if taken else ""},
+                "credit": str(entry.get("credit") or ""),
+                "source": str(entry.get("source") or ""),
+            })
+        # Newest session first, the same order modern_first gives the Flickr pool. The rotation keeps
+        # the order it is handed for shoots it has never used, so without this the manifest's own order
+        # would decide which photograph leads, and a 2021 portrait would outrank a 2022 one for ever.
+        out.sort(key=lambda c: photo_date(c), reverse=True)
+        return out
+
+    def _curated_images(self, person: dict, want: int, result: Result) -> list[Image]:
+        """Verified photographs the desk holds itself, newest unused shoot first.
+
+        Riot's Flickr has nothing at all for a streamer who has never been to a VCT event, and the wiki
+        fallback below takes whatever its page happens to hold, in page order, with no memory. That is
+        why Subroza's one portrait went out on every card he ever had: not a rotation bug, an empty
+        pool. These are reserved through the same ledger as every Flickr photo, so they take turns.
+        """
+        if want <= 0:
+            return []
+        handle = person["handle"]
+        pool = self._curated_candidates(handle)
+        if not pool:
+            return []
+        already = {image.photo_id for image in result.images}
+        pool = [c for c in pool if c["id"] not in already]
+        chosen = self.rotation.reserve(pool, handle, min(want, len(pool)))
+        safe = re.sub(r"[^A-Za-z0-9_-]", "_", handle)
+        out: list[Image] = []
+        for candidate in chosen:
+            source = candidate["path"]
+            dest = self.out / f"{safe}_curated_{source.stem}.jpg"
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            seen = faces.detect(source)
+            if faces.crowded(seen) or faces.faceless(seen):
+                # Cropped to 5:7 before it was ever put in the manifest, so this is a last guard
+                # rather than the working crop: a frame that cannot be pinned on one person is not
+                # publishable however carefully it was chosen.
+                self.last_failure = f"{source.name} does not hold one clear face"
+                continue
+            try:
+                shutil.copyfile(source, dest)
+            except OSError as exc:
+                self.last_failure = f"could not stage {source.name}: {exc}"
+                continue
+            out.append(Image(
+                path=dest, photo_id=candidate["id"], subject=handle, solo=True,
+                account="curated", uploaded=str((candidate["photo"].get("datetaken") or ""))[:10],
+                licence=candidate["credit"], page_url=candidate["source"],
+                matched_on="verified by face match against the wiki portrait",
+            ))
+        if out:
+            result.warnings.append(
+                f"{len(out)} photo(s) of {handle} from the desk's own verified set")
+        return out
+
     def _liquipedia_images(self, person: dict, want: int, result: Result) -> list[Image]:
         """Photos from the person's own Liquipedia pages, cropped to 5:7. Never one already on the card."""
         if want <= 0:
@@ -583,6 +703,22 @@ class ImageFinder:
                     f"is {seen[0].sharpness:.0f} sharp, under {faces.BLUR_FLOOR:.0f}, so "
                     f"whoever the caption names has their back to the camera")
                 return None
+            # AND IS IT ACTUALLY THEM?
+            #
+            # Everything above asks whether ONE face is clearly the main one. Nothing asked whether
+            # that face is the right man. On 28 October two of the sixteen photographs filed under
+            # Sliggy were other people — an interview two-shot and a smiling man who had already gone
+            # out on four cards — because Riot's caption named Sliggy and the caption is what put them
+            # there. Checked against his wiki portraits the two wrong ones score 0.262 and 0.296 and
+            # the fourteen real ones 0.457 and up.
+            refs = self._whois_refs(subject)
+            said = whois.verdict(raw, refs) if refs else None
+            if said is not None and not said.same:
+                self.whois_refusals[subject] = self.whois_refusals.get(subject, 0) + 1
+                self.last_failure = (
+                    f"{photo['id']} is not {subject}: the face scores {said.score:+.3f} against "
+                    f"their own wiki portraits, under {whois.ACCEPT}")
+                return None
             face = faces.primary(seen)
         crop_to_card(raw, dest, group=not solo, face=face)
         name, url = self.licence_table().get(str(photo.get("license", "0")),
@@ -660,8 +796,13 @@ class ImageFinder:
                 if image:
                     result.images.append(image)
 
-        # Riot's Flickr had none, or too few: the person's own Liquipedia pages. Subroza retired before
-        # Riot's accounts existed and every card of his was dropped for want of a photo.
+        # Riot's Flickr had none, or too few. The desk's own verified set comes first: it is hand-checked
+        # and it rotates, where the wiki fallback below takes page order and remembers nothing.
+        if len(result.images) < want_speaker:
+            result.images.extend(self._curated_images(person, want_speaker - len(result.images), result))
+
+        # Then the person's own Liquipedia pages. Subroza retired before Riot's accounts existed and
+        # every card of his was dropped for want of a photo.
         if len(result.images) < want_speaker:
             result.images.extend(self._liquipedia_images(person, want_speaker - len(result.images), result))
 
@@ -679,6 +820,20 @@ class ImageFinder:
                 result.warnings.append(
                     f"{person['handle']}: {remaining} unused speaker shoot(s) left — "
                     f"shoots will start repeating for every card of theirs from here")
+
+        # A REFUSAL NOBODY IS TOLD ABOUT IS A SILENT SHRINKING OF THE POOL.
+        #
+        # The identity gate throws photos away, and if it ever throws away the wrong ones the symptom
+        # is a speaker quietly running out of pictures — indistinguishable from Riot not having any.
+        # Said once per speaker per run, with the count, so a misfiring reference shows up as a number
+        # rather than as a mystery. Many refusals for one person means their wiki portrait is the
+        # thing to check, not Riot's library.
+        refused = self.whois_refusals.get(person["handle"], 0)
+        if refused and person["handle"].lower() not in self._warned_whois:
+            self._warned_whois.add(person["handle"].lower())
+            result.warnings.append(
+                f"{person['handle']}: {refused} photo(s) refused for being somebody else — "
+                f"if this is every photo they have, check their Liquipedia portrait first")
 
         if use_team:
             team_name = self.teams.get(code, {}).get("name", about_team)
@@ -722,6 +877,8 @@ class ImageFinder:
                     if extra:
                         result.images.append(extra)
                         break
+                if len(result.images) < IMAGES_PER_CARD:
+                    result.images.extend(self._curated_images(person, 1, result))
                 if len(result.images) < IMAGES_PER_CARD:
                     result.images.extend(self._liquipedia_images(person, 1, result))
 

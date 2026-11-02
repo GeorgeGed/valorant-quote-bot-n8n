@@ -129,6 +129,20 @@ def load_roster() -> dict:
         handle = person.get("handle", "").lower()
         existing = by_handle.get(handle)
         if existing is None:
+            # Stamp `verified` on the way in. Every supplement entry was
+            # researched and cited by hand, which is a higher bar than the
+            # base asset's — that one is scraped from vlr's flag CSS class.
+            # But the body flag path filters on `verified` (see the by_handle
+            # build in annotate_named_players), and the supplement schema
+            # never carried the key, so 11 people with hand-checked flags —
+            # Shanks 🇨🇦, s0m 🇺🇸, Subroza 🇲🇦, ardiis 🇱🇻 among them — could
+            # not be flagged in a quote body however they were spelled. They
+            # are exactly the streamers this desk quotes most.
+            #
+            # Only an entry that carries its citation is promoted, so an
+            # uncited addition still has to earn it.
+            if person.get("flag_verified") and str(person.get("source") or "").strip():
+                person = {**person, "verified": True}
             base.setdefault("players", []).append(person)
         else:
             if (not existing.get("flag_verified")
@@ -1033,7 +1047,101 @@ PLAYER_MANGLINGS = {
     # form resembles, and "kiko" is not English, so this is the unambiguous
     # tier. A genuine mention of Hiko is unaffected: it is spelled Hiko.
     "kiko": "keiko",
+    # 29 October 2026, FNS on the 2027 partnership cascade: "the EU's and like
+    # the zekken's, the Oxi, the Crash's". zekken carried a flag because his
+    # roster entry lists ASR aliases; OXY and crashies carry `aliases: []`, so
+    # both resolved to nobody and shipped flagless on a card that named three
+    # players. George: "zekken is correct, but we're missing OXY, crashies".
+    #
+    # The fix belongs here rather than on the roster entries: OXY and crashies
+    # live in config/roster.json, which refresh_roster.py rewrites from vlr, so
+    # an alias added there is deleted on the next refresh. The supplement
+    # cannot carry it either — load_roster() merges only `flag` and `role` onto
+    # a handle the base already has, never aliases.
+    #
+    # "oxi" is not an English word and no other handle resembles it. Bare
+    # "crash" is deliberately NOT here: a crashed game or a crashed server
+    # would become a 🇺🇸 flag and pull his photo. The possessive is safe
+    # because nothing else in this corpus writes it.
+    "oxi": "OXY",
+    "oxie": "OXY",
+    "crash's": "crashies",
+    # 29 October 2026, Sideshow on the LOUD exodus: "There was only a report 24
+    # hours ago that Lucho said no to MIBR. I didn't realize he was going to
+    # decline loud so quickly as well." George: "he's talking about lukxo".
+    #
+    # This is the kiko case again, and it belongs in the unconditional tier for
+    # the same reason. The ambiguous tier needs the canonical name somewhere in
+    # the transcript, and across 32,792 words of that stream "lukxo" appears
+    # ZERO times — whisper never once wrote the word a corroborated rule would
+    # have been waiting for, so the repair could never fire and the card would
+    # keep shipping a player who does not exist.
+    #
+    # Unambiguous by this table's standard: not English, and no roster handle
+    # is "Lucho". It is deliberately NOT a distance rule — "Lucho" sits at edit
+    # distance 2 from lukxo 🇧🇷, lucas 🇨🇳 and echo 🇹🇷 alike, so anything
+    # tuned on distance would be a coin flip between three nationalities.
+    "lucho": "lukxo",
+    # 29 October 2026, ardiis comparing two free agents: "i think you'd rather
+    # have brawk than veno ... veno always has issues like on his teams whether
+    # he's scrapping FNS ... whether MIBR is getting disbanded". George: "veno
+    # instead of verno".
+    #
+    # Unconditional, but NOT because the distance table is clean — an earlier
+    # version of this comment claimed Verno was alone at edit distance 1 and
+    # that was simply wrong. Zeno 🇸🇬 is also at distance 1. What justifies the
+    # entry is everything except the distance: Verno plays for MIBR and the
+    # card is about MIBR being disbanded, Zeno is a teamless Liquipedia import
+    # nobody on this desk has ever quoted, and v/z is not a mishearing whisper
+    # makes. Never cite this entry as evidence that a distance rule would work.
+    "veno": "Verno",
+    # 29 October 2026. Swept the whole corpus for this bug class rather than
+    # waiting to be shown a fifth card. 95 verified players carry aliases the
+    # flag path never reads — it iterates handles only — so an alias spelling
+    # gets no flag AND no "not in roster.json" note, because roster_name_forms
+    # DOES read aliases and silences the warning. A silent miss.
+    #
+    # Bounded to aliases of 5+ characters with no spaces (the same bar
+    # enrich_cards.py already uses), that is 62 candidates, of which exactly
+    # three ever appear in 370 cards without their handle beside them. Listing
+    # the three by hand beats widening the flag path: it keeps the table
+    # auditable and leaves "sac", "tens", "tick" and "mix well" out of it.
+    #
+    # brock: brawk's real name is Brock Somerhalder, and it is his own roster
+    # alias. brawk sits at distance 2 with nothing nearer than 3.
+    # valen: valyn's own alias, distance 1, nothing nearer than 3.
+    "brock": "brawk",
+    "valen": "valyn",
 }
+
+def _corroborated(canonical: str, evidence: str) -> bool:
+    """Did the transcript name this person somewhere, in any verified form?
+
+    The check used to demand the canonical spelling and nothing else, which is
+    how the kiko repair sat dead for weeks: whisper never once wrote the word
+    it was waiting for. The same trap caught s0m. Across the 28 October Shanks
+    VOD whisper wrote "Sam" 31 times, "Som" twice and "s0m" **zero** times, so
+    a rule keyed to "s0m" could never fire on the one stream that needed it.
+
+    A verified alias is the same person, so it corroborates just as well — but
+    only when it is written like a name. "Som" is capitalised in both of its
+    appearances there ("Fluorescent and Som want me to play Stage 2"), whereas
+    a lowercase "som" is whisper mis-splitting "some" or "somewhat". Requiring
+    the capital keeps the short aliases from turning sentence noise into a
+    person, which is the failure that gives a card the wrong face.
+    """
+    if re.search(rf"\b{re.escape(canonical)}\b", evidence, re.I):
+        return True
+    person = find_person(canonical)
+    for alias in (person.aliases if person else []):
+        alias = (alias or "").strip()
+        if len(alias) < 3 or not alias[0].isalpha():
+            continue
+        # Case-sensitive on the first letter: a name, not a stray fragment.
+        if re.search(rf"\b{re.escape(alias[0].upper())}{re.escape(alias[1:])}\b", evidence):
+            return True
+    return False
+
 
 # Ambiguous: also ordinary English, or a legitimate short form. Repaired only
 # when the wider transcript mentions the canonical name too.
@@ -1062,6 +1170,44 @@ AMBIGUOUS_PLAYER_MANGLINGS = {
     "reigns": "RieNs",    # the English word, and a wrestler
     # "kiko" moved to PLAYER_MANGLINGS on 23 October 2026 — see the note there.
     "nitro": "nitr0",     # the ordinary word
+    # 28 October 2026. s0m spent an hour on the stream team coming apart and called FNS "John" all
+    # the way through — "Why doesn't FNS want to stream?", then "But John also wants to take it
+    # somewhat seriously", then "Don't stream, John." FNS is Pujan Mehta, and Pujan is what Whisper
+    # heard as John. George: "add the real names as aliases so john matches fns".
+    #
+    # It stays in the AMBIGUOUS table and nowhere else. John is one of the commonest names in the
+    # language; repairing it on sight would rewrite every John any streamer ever mentions. With
+    # corroboration it costs nothing and catches the case: s0m said FNS in the same breath.
+    "john": "FNS",
+    "pujan": "FNS",
+    # 29 October 2026, the same shape one streamer over. Shanks spent his
+    # "WTF HAPPENED" stream explaining the stream team and called s0m "Sam"
+    # throughout — "Sam already messaged me", "I am the one who asked Sam to
+    # play", "if Sam wanted to be a pro player, he'd probably be on NRG right
+    # now". George: "sam in context is s0m".
+    #
+    # Ambiguous for two reasons, either of which would be enough. Sam is an
+    # ordinary given name, and it is also a roster handle in its own right —
+    # find_person("Sam") returns a Mexican player, so an unconditional repair
+    # would not merely over-fire, it would hand cards another man's flag and
+    # his face. Corroboration is what separates them: this VOD names Som, the
+    # Mexican Sam's stream does not.
+    "sam": "s0m",
+    # Whisper has three spellings for yay and writes the real one only when
+    # chat says it: across the 28 October Shanks VOD he is "Ye" in speech
+    # ("it's kind of fucked for Ye", "Ye's the GOAT"), "Yei" on the card that
+    # shipped, and "Yacer" once. Corroborated rather than unconditional
+    # because the crowd here is dense — "Yei" sits at edit distance 2 from
+    # Bai 🇨🇳, Beni 🇩🇪, KEY 🇹🇷, Kai 🇨🇳 and Meiy 🇯🇵 alike, and none of them
+    # is further away than the right answer. Bare "ye" is left out at any
+    # tier: two letters of ordinary English is not a name.
+    "yei": "yay",
+    "yacer": "yay",
+    # skuba's own roster alias, found by the same 29 October sweep. It is here
+    # rather than the unconditional tier for one reason: unlike brock and
+    # valen, "scuba" is an ordinary English word, and a streamer saying they
+    # went scuba diving must not acquire an American flag and his face.
+    "scuba": "skuba",
 }
 
 
@@ -1089,7 +1235,7 @@ def repair_player_names(
     ):
         if wrong == right.lower():
             continue  # already correct; nothing to repair
-        if not re.search(rf"\b{re.escape(right)}\b", evidence, re.I):
+        if not _corroborated(right, evidence):
             continue  # no corroboration — the speaker's word stands
         pattern = re.compile(rf"\b{re.escape(wrong)}\b", re.I)
         if pattern.search(out):
@@ -1380,6 +1526,10 @@ def _capitalize_sentences(text: str) -> str:
 # is derived from the system dictionary against the live roster instead, with
 # these kept as a floor for handles a dictionary would not carry.
 _MANUAL_WORD_HANDLES = {
+    # 28 October 2026, added with the player. "yay" is one of the commonest interjections in a
+    # stream — "yay we won", "yay, finally" — and the roster now holds a pro called yay. Without
+    # this, every cheer in a transcript would be cased and flagged as Jaccob Whiteaker.
+    "yay",
     "less", "something", "heat", "shy", "boo", "nats", "may", "will",
     "chore", "mag", "art", "life", "purp", "rain", "sky", "text",
     "leaf", "derke", "crashies", "victor",
@@ -2669,8 +2819,6 @@ def compose_card(
     # shut because `who` resolves to nobody among the rostered players and the
     # grammar gate rejects it anyway.
     lead_teams: set[str] = set()
-    lead, lead_flag_notes, lead_players = annotate_named_players(lead)
-    verify.extend(lead_flag_notes)
 
     # Flag teams named inside the quote, as the approved cards do:
     #   "Does anyone actually think VARREL 🇯🇵 is a bad team?"
@@ -2679,13 +2827,38 @@ def compose_card(
     body, body_flag_notes, _ = annotate_quote_teams(body, already_flagged=lead_teams)
     verify.extend(body_flag_notes)
 
-    # And the players named inside the quote — the half that never shipped.
-    # Chained off the lead-in's set so a person flagged as the card's subject
-    # is not flagged a second time in their own quote.
-    body, player_flag_notes, body_players = annotate_named_players(
-        body, already_flagged=lead_players
-    )
+    # Players: the BODY is annotated first, and the lead-in is chained off it.
+    #
+    # The order used to run the other way, which put a person's only flag in
+    # the desk's own lead-in sentence while the speaker's words named them
+    # bare. George, 29 October 2026, on an ardiis card reading "preferring
+    # brawk 🇺🇸 over Verno 🇺🇸" above a quote that says brawk three times with
+    # no flag at all: "brawk with no flag in the text".
+    #
+    # Measured across 54 decks and 369 de-duplicated cards before changing
+    # this. The house rule is ONE FLAG PER WRITTEN FORM PER CARD — 41 of 41
+    # repeated team forms are bare on the second appearance, 11 of 11 bodies
+    # flag the first mention only, and no card has ever carried one form's
+    # flag twice. So the chain stays; only its direction changes. Teams
+    # already behave this way, because `lead_teams` is empty and the body
+    # therefore wins every team flag: 101 body team mentions carry a flag the
+    # lead-in did not. Players were the sole entity whose flag could end up
+    # living outside the quote, and that asymmetry is what George saw.
+    #
+    # The 6 cards on disk with a bare player in the body are not precedent
+    # for the old order: all 113 body flags in the corpus are teams, because
+    # the body player path has only existed since 20 October. They are dead
+    # code, not approvals.
+    #
+    # annotate_named_players inserts once per handle per text, so the body
+    # still gets exactly one flag on the first mention, never three.
+    body, player_flag_notes, body_players = annotate_named_players(body)
     verify.extend(player_flag_notes)
+
+    lead, lead_flag_notes, _ = annotate_named_players(
+        lead, already_flagged=body_players
+    )
+    verify.extend(lead_flag_notes)
 
     # People the MODEL identified, for the mentions grammar cannot reach: a
     # bare list position ("and OXY separate") and a mangled name that collides

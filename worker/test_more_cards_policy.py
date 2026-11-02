@@ -174,3 +174,29 @@ def test_the_gates_reject_less_than_they_flag():
     if total < 20:
         pytest.skip("not enough real cards on this machine to measure")
     assert held / total < 0.20, f"holding {100 * held / total:.0f}% — too harsh"
+
+
+def test_a_violence_claim_is_flagged_for_review():
+    """29 Oct 2026. An ardiis card reached the deck saying Verno was
+    "scrapping FNS throwing right hooks at FNS". There is no source for it
+    anywhere — the only trace is a VLR forum thread whose own posters call it
+    a running joke — and it passed every rail, because ardiis really said it
+    and none of the ACCUSATION_PATTERNS describe violence."""
+    from safety import review_flags, contains_violence_claim
+    card = ("whether he's scrapping FNS throwing right hooks at FNS "
+            "whether MIBR is getting disbanded")
+    assert any(f.startswith("VIOLENCE") for f in review_flags(card, card))
+    for phrasing in ("he punched him in the face", "he threw hands with his IGL",
+                     "they got into a fistfight", "he slapped the coach"):
+        assert contains_violence_claim(phrasing), phrasing
+
+
+def test_everyday_esports_speech_is_not_violence():
+    """Narrow on purpose: choking a lead and decking out a setup are how
+    people talk, and a flag that cries wolf gets ignored — which is how the
+    substance gates ended up killing good cards for months."""
+    from safety import contains_violence_claim
+    for innocent in ("she choked the lead away", "he decked out his setup",
+                     "they beat us up on Ascent", "we scrapped the strat",
+                     "we were scrapping that idea"):
+        assert not contains_violence_claim(innocent), innocent

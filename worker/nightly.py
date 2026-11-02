@@ -255,11 +255,37 @@ def youtube_pass() -> dict:
     return {"batches": len(batches or [])}
 
 
+def refresh_news_topics() -> str:
+    """Ask the news desk what it has been reporting, before anything is ranked.
+
+    The two desks are the same operation and were not speaking. The news desk knew Hush had shipped
+    and knew every roster story of the fortnight; the quote deck, ranking streamers talking about
+    exactly those things, scored it as ranked chatter. Run here so the night's ranking uses today's
+    news rather than whenever the file was last touched by hand.
+
+    Never fatal. A deck built on yesterday's topics is a good deck; no deck is not.
+    """
+    import subprocess  # noqa: PLC0415 - only this step shells out
+
+    script = Path(__file__).with_name("refresh_news_topics.py")
+    if not script.is_file():
+        return "no refresher on this image"
+    try:
+        done = subprocess.run([sys.executable, str(script)], capture_output=True, text=True,
+                              timeout=120, check=False)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return f"news topics not refreshed: {exc}"
+    note = (done.stdout or done.stderr or "").strip().splitlines()
+    return note[-1] if note else "news topics refreshed"
+
+
 def run(publish_only: bool = False, deliver_only: bool = False) -> dict:
     started = datetime.now(timezone.utc)
     summary: dict = {"started_at": started.isoformat(timespec="seconds")}
     prepare_dirs()
     pull_state()
+    summary["news_topics"] = refresh_news_topics()
+    log.info("news topics: %s", summary["news_topics"])
 
     if publish_only:
         deck = newest_local_deck()

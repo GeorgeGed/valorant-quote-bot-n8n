@@ -7,3 +7,6 @@ Pillow>=10.0.0,<13
 # YuNet face detection: a Riot caption names one person, a frame can hold two.
 opencv-python-headless>=4.10,<5
 google-cloud-storage>=2.18,<4
+# The quote deck ranks by what the NEWS desk has been reporting (worker/refresh_news_topics.py),
+# and that lives in Postgres. Pure Python, so it needs no compiler in the slim image.
+pg8000>=1.31,<2

@@ -26,6 +26,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 from audit import posting_digest, transcript_manifest_sha256  # noqa: E402
 from posted import drop_posted  # noqa: E402
+import newsbeat  # noqa: E402
 from safety import is_low_value_ranked_play  # noqa: E402
 from substance import (  # noqa: E402
     crosses_into_live_comms,
@@ -516,6 +517,19 @@ def _identity_catalog() -> tuple[frozenset[str], frozenset[str]]:
                 if not trusted_person(person):
                     continue
                 add_name(field(person, "handle", ""), minimum=3, player_handle=True)
+                # A PRO'S REAL NAME IS HOW HIS FRIENDS REFER TO HIM.
+                #
+                # 28 October 2026. s0m spent an hour on the stream team falling apart and called FNS
+                # "John" throughout — Whisper's rendering of Pujan. The catalog held handles and
+                # aliases only, so every line naming him read as naming nobody, and the quote scored
+                # as anonymous chatter. The full name is distinctive enough to trust outright.
+                #
+                # Bare FIRST names are not, and are deliberately NOT added here: the roster's real
+                # names include Sean, Peter, Matthew, Jordan and Max, and promoting those to player
+                # identities would have the desk find a pro in half the sentences on any stream. A
+                # first name earns its place only as an explicit alias on its own player, where
+                # somebody has looked at it.
+                add_name(field(person, "real_name", ""), minimum=5)
                 aliases = field(person, "aliases", [])
                 if isinstance(aliases, (list, tuple, set)):
                     for alias in aliases:
@@ -733,10 +747,17 @@ def evidence_multiplier(text: str, lead_in: str = "") -> float:
 
 
 def final_priority_multiplier(streamer: str, text: str, lead_in: str = "") -> float:
-    """Modest post-gate preference for FNS, circuit discussion, and verdicts over coaching."""
+    """Modest post-gate preference for FNS, circuit discussion, and verdicts over coaching.
+
+    Modest everywhere except news. Every card in the deck of 28 October scored between 0.78 and 1.25,
+    so the 1.05 and 1.10 below cannot lift a scoop above a tidy coaching card — which is how five
+    extracted quotes about s0m's stream team collapsing lost their slots to him mumbling through a
+    Hush round. The news term is the one factor here big enough to decide an order.
+    """
     factor = FNS_PRIORITY_BONUS if streamer.lower() in {"gofns", "fns"} else 1.0
     if PRO_SCENE_TOPIC.search(text or ""):
         factor *= PRO_SCENE_PRIORITY_BONUS
+    factor *= newsbeat.multiplier(text or "", lead_in, names_someone=names_someone)
     return factor * topic_multiplier(text or "", lead_in)
 
 
@@ -1806,6 +1827,17 @@ def main() -> int:
                 continue
             quote["_streamer"] = streamer
             quote["_batch"] = path.name
+            # SAY SO ON THE CARD, EVERY TIME.
+            #
+            # George, 28 October: "make sure to flag every time they talk about this". A score that
+            # quietly lifts a card is not enough — he has to be able to see which cards are the news
+            # ones at a glance, and to notice when the desk thinks something is news and he does not.
+            found = newsbeat.beat(body, quote.get("leadIn") or "", names_someone=names_someone)
+            if found:
+                quote["_newsTopic"] = found.label
+                note = found.warning()
+                if note not in (quote.get("_warnings") or []):
+                    quote.setdefault("_warnings", []).append(note)
             evidence = evidence_multiplier(body)
             quote["_score"] = collection_score(quote, evidence, streamer)
             if quote["_score"] <= 0:

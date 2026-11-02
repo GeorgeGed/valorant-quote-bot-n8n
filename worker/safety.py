@@ -20,6 +20,39 @@ ACCUSATION_PATTERNS = [
     re.compile(r"\bbet(?:ting)?\s+scandal\b", re.I),
 ]
 
+# Claims that one named person physically attacked another.
+#
+# 29 October 2026. An ardiis card reached the deck reading "whether he's
+# scrapping FNS throwing right hooks at FNS". It passed every rail: ardiis
+# really said it, so the verbatim auditor matched it token for token, and
+# none of the ACCUSATION_PATTERNS above describe violence — they were written
+# for cheating, match-fixing and betting.
+#
+# There is no source for it. No team statement, no interview, no outlet. The
+# only trace anywhere is a VLR forum thread whose own poster calls it "a
+# running joke", and whose original poster is asking other people to "drop
+# the source". The desk was one approval away from putting an assault
+# allegation about a named professional on a brand account, sourced to a meme.
+#
+# A flag, not a hold, like everything else in review_flags: a real incident
+# would be news and the editor is the one who knows. What must not happen is
+# the card arriving looking clean.
+VIOLENCE_PATTERNS = [
+    # Deliberately narrow. "choked" and "decked" are out entirely — choking a
+    # lead and decking out a setup are everyday esports speech, and a rail
+    # that cries wolf gets ignored, which is how the substance gates ended up
+    # killing good cards for a year.
+    re.compile(r"\b(?:punch(?:ed|ing)?|sock(?:ed|ing)?|slap(?:ped|ping)?|"
+               r"headbutt(?:ed|ing)?)\s+(?:him|her|them|his|the)\b", re.I),
+    re.compile(r"\b(?:right|left)\s+hooks?\b", re.I),
+    re.compile(r"\b(?:throw(?:ing|n)?|threw)\s+hands\b", re.I),
+    re.compile(r"\bfist[- ]?fight", re.I),
+    re.compile(r"\b(?:beat|jump(?:ed)?)\s+(?:him|her|them)\s+up\b", re.I),
+    # "scrapping FNS" — the word that carried the real card. Only counted
+    # when a capitalised name follows, so "scrapping that idea" is untouched.
+    re.compile(r"\bscrap(?:ping|ped)\s+(?:with\s+)?[A-Z]\w+"),
+]
+
 # Private-information markers.
 PRIVATE_PATTERNS = [
     re.compile(r"\b\d{1,5}\s+\w+\s+(?:street|st|avenue|ave|road|rd|drive|dr)\b", re.I),
@@ -447,6 +480,11 @@ def contains_accusation(text: str) -> bool:
     return any(p.search(text) for p in ACCUSATION_PATTERNS)
 
 
+def contains_violence_claim(text: str) -> bool:
+    """Does this say one person physically attacked another?"""
+    return any(p.search(text) for p in VIOLENCE_PATTERNS)
+
+
 def contains_profanity(text: str) -> bool:
     return any(p.search(text) for p in PROFANITY_PATTERNS)
 
@@ -526,6 +564,9 @@ def review_flags(verbatim_quote: str, tweet_draft: str = "") -> list[str]:
     if contains_accusation(combined):
         flags.append("ACCUSATION — unproven claim of wrongdoing; verify or "
                      "post as the speaker's opinion")
+    if contains_violence_claim(combined):
+        flags.append("VIOLENCE — says someone physically attacked someone; "
+                     "find the report before posting, or cut the clause")
     return flags
 
 
