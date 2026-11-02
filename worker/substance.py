@@ -202,22 +202,86 @@ def repeated_sentence_note(text: str) -> str | None:
     reviewer gets told to listen, which is what the clip is for.
     """
     sentences = [s.strip().lower() for s in re.split(r"(?<=[.!?])\s+", text) if s.strip()]
-    for earlier, later in zip(sentences, sentences[1:]):
-        a = re.sub(r"^(?:but|and|or|so)\s+", "", earlier).rstrip(".!?")
+    for index, later in enumerate(sentences):
         b = re.sub(r"^(?:but|and|or|so)\s+", "", later).rstrip(".!?")
-        if not b or len(b.split()) < 4:
+        if not b or len(b.split()) < 3:
             continue
-        # The repeat is often a trailing clause of the previous sentence rather
-        # than a whole sentence: "...aren't great, but they just know what
-        # they're doing. But they just know what they're doing." Comparing the
-        # tail of the earlier sentence catches that; comparing whole sentences
-        # missed it entirely.
-        if a == b or a.endswith(b):
-            return (
-                f"the line '{later.rstrip('.!?')}' appears twice in a row — "
-                "he may have repeated himself, or the transcriber may have "
-                "looped. Listen to the clip before posting."
-            )
+        # Three back, not one. Card 6 of George's deck of 30 October 2026 says
+        # "We are literally all friends." at positions 1 and 4 — an exact repeat,
+        # missed because only adjacent sentences were ever compared.
+        for earlier in sentences[max(0, index - 3):index]:
+            a = re.sub(r"^(?:but|and|or|so)\s+", "", earlier).rstrip(".!?")
+            # The repeat is often a trailing clause of the previous sentence
+            # rather than a whole sentence: "...aren't great, but they just know
+            # what they're doing. But they just know what they're doing."
+            # Comparing the tail of the earlier sentence catches that; comparing
+            # whole sentences missed it entirely.
+            if a == b or a.endswith(b):
+                return (
+                    f"the line '{later.rstrip('.!?')}' appears twice in a row — "
+                    "he may have repeated himself, or the transcriber may have "
+                    "looped. Listen to the clip before posting."
+                )
+    return looped_phrase_note(text)
+
+
+# Everything above needs a full stop to work with, and the cards that repeat
+# worst have none: seven bodies on George's deck of 30 October 2026 are
+# comma-spliced monologues with no ".", "?" or "!" in them at all, so the split
+# produced one sentence, the comparison never ran, and card 1 shipped "i think
+# you'd rather have brawk" three times.
+#
+# These two rules read tokens instead of sentences.
+
+# A run has to be long enough that a speaker would not say it twice by accident.
+# Six is the measured floor: at five it fires on real English anaphora — "this
+# was not a bad result this was not a bad year" is pinned in test_language_model.
+_LOOP_RUN = 6
+# And the two copies have to be back to back. A phrase that returns later in the
+# quote is rhetoric, not a loop: card 15's repeat is 40 tokens apart and card
+# 22's is 16, and both read fine.
+_LOOP_GAP = 2
+
+
+def looped_phrase_note(text: str) -> str | None:
+    """Flag a phrase said twice back to back, or a word stuttered in place."""
+    tokens = re.findall(r"[a-z0-9']+", (text or "").lower())
+    if not tokens:
+        return None
+
+    # A run of >= 6 tokens repeated almost immediately.
+    positions: dict[tuple, list[int]] = {}
+    for start in range(len(tokens) - _LOOP_RUN + 1):
+        positions.setdefault(tuple(tokens[start:start + _LOOP_RUN]), []).append(start)
+    for run, seen in positions.items():
+        for first, second in zip(seen, seen[1:]):
+            if second - first - _LOOP_RUN <= _LOOP_GAP:
+                return (
+                    f"the line '{' '.join(run)}' is repeated back to back — "
+                    "he may have repeated himself, or the transcriber may have "
+                    "looped. Listen to the clip before posting."
+                )
+
+    # A short group stuttered in place: "i, i, i, i" or "see how, see how, see how".
+    for period in range(1, 6):
+        begin = 0
+        for start in range(len(tokens) - period + 1):
+            if start + period < len(tokens) and tokens[start] == tokens[start + period]:
+                matched = start + period - begin + 1
+            else:
+                begin = start + 1
+                continue
+            if matched >= period * 2.5 and matched >= 4:
+                group = tokens[begin:begin + period]
+                # "worse and worse and worse", "better and better", "more and
+                # more" — emphasis every speaker uses, not a transcriber looping.
+                if period == 2 and {"and", "or"} & set(group):
+                    break
+                return (
+                    f"'{' '.join(group)}' is repeated on the spot — "
+                    "he may have repeated himself, or the transcriber may have "
+                    "looped. Listen to the clip before posting."
+                )
     return None
 
 

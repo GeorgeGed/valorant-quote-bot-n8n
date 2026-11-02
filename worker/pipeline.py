@@ -655,6 +655,33 @@ def extract_candidates(
         if repaired:
             log.info("context repair: %s", repaired)
 
+        # Repair REPLACES the note list rather than merging into it: repair_card
+        # writes compose_card's own notes plus "CONTEXT RESTORED", and everything
+        # assembled above — review_flags, NAME THE SUBJECT, the unpunctuated note
+        # — is dropped. collect_batches later re-adds three of them, never these,
+        # so a repaired card came out of the pipeline looking like a card that was
+        # fine. On George's deck of 30 October the five CONTEXT RESTORED cards were
+        # the least-warned cards on it.
+        #
+        # Recomputed from the repaired text, not merged from the old list: the
+        # notes are functions of the words that will actually ship, and repair
+        # changes those words. A merge would carry a subject warning for a name
+        # the repair has just pulled in.
+        for card in verified:
+            quote = card.get("verbatimQuote") or ""
+            notes = list(card.get("verify") or [])
+            fresh = review_flags(quote, card.get("tweetDraft") or "")
+            again = subject_flag(quote, card.get("leadIn") or "")
+            if again:
+                fresh = fresh + [again]
+            beatless = unpunctuated_card_note(quote, beats)
+            if beatless:
+                fresh = fresh + [beatless]
+            asked = swallowed_question_note(quote)
+            if asked:
+                fresh = fresh + [asked]
+            card["verify"] = notes + [n for n in fresh if n not in notes]
+
     # The gate has to be the LAST word, not just a rail in the middle. Repair
     # rewrites verbatimQuote after every rail has run, and a 2-line card
     # reached a measured deck that way — the same shape of bug as a fix that

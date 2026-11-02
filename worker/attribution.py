@@ -241,6 +241,75 @@ STREAMER_REGISTER = re.compile(
     re.I,
 )
 
+# ------------------------------------------------------------- THE QUOTE ITSELF
+# Every pattern above reads the transcript AROUND the quote. The quote reaches
+# this module through exactly one expression — STREAMER_REGISTER — and its only
+# possible effect is to SUPPRESS a hold. So the register of the words actually
+# being published is admissible as a defence and inadmissible as evidence.
+#
+# Card 43 of George's deck of 30 October 2026 is textbook play-by-play and scored
+# zero on every detector in this file: "Tway is holding that line to C Mountain,
+# not going to be able to connect, but that is going to be information here for
+# SK." It went out under Sliggy's byline, while seven weaker cards on the same
+# deck carried a co-stream warning.
+QUOTED_PLAY_BY_PLAY = re.compile(
+    r"(?!He|She|They|It|We|You|I|That|This|There)[A-Z][\w']{1,15}\s"
+    r"(?:is|was)\s"
+    r"(?:holding|rotating|pushing|peeking|swinging|lurking|clearing|defusing|"
+    r"planting|flanking|falling|retaking|crossing|wrapping|"
+    r"coming (?:through|around|back))"
+)
+
+# A handoff, a stat read, a desk throw. Nobody says these on their own stream.
+QUOTED_DESK_FURNITURE = re.compile(
+    r"information (?:here )?for"
+    r"|send it (?:over|back|down).{0,40}(?:floor|desk|stage|booth)"
+    r"|post ?match interview",
+    re.I,
+)
+
+# Never fires alone: on its own it caught advice like "Rotate to B site, that's
+# the whole problem with the map." It only ever adds a second reason.
+QUOTED_MAP_CALLOUT = re.compile(
+    r"\bto [A-C] (?:Mountain|Site|Long|Short|Main|Heaven|Link|Lobby)\b"
+    r"|\bon (?:the )?[ABC] site\b",
+    re.I,
+)
+
+
+def _first_person():
+    """expand's first-person test, imported late to keep the modules apart."""
+    import expand  # noqa: PLC0415
+
+    return expand._FIRST_PERSON
+
+
+def quoted_words_are_broadcast(quote_text: str) -> tuple[bool, str]:
+    """Is the QUOTE itself a caster's words? Positive evidence, not absence.
+
+    First person clears it outright. Absence of first person is far too common
+    to hold on — 32 of the 204 cards the desk has published have none — so it is
+    only ever a precondition for the grammar below, never a reason by itself.
+    """
+    body = quote_text or ""
+    if not body or _first_person().search(body):
+        return False, ""
+    reasons = []
+    action = QUOTED_PLAY_BY_PLAY.search(body)
+    if action:
+        reasons.append(f"a player beside a live action verb ({action.group(0)!r})")
+    desk = QUOTED_DESK_FURNITURE.search(body)
+    if desk:
+        reasons.append(f"broadcast furniture inside the quote ({desk.group(0)!r})")
+    if not reasons:
+        return False, ""
+    callout = QUOTED_MAP_CALLOUT.search(body)
+    if callout:
+        reasons.append(f"a map callout ({callout.group(0)!r})")
+    return True, ("voice unverified — the quoted words are play-by-play: "
+                  + "; ".join(reasons))
+
+
 def is_watch_party(stream_title: str) -> bool:
     """True when this VOD's audio carries the official broadcast."""
     return bool(WATCH_PARTY_TITLE.search(stream_title or ""))
@@ -266,7 +335,14 @@ def voice_is_uncertain(context: str, stream_title: str = "",
     # alternates between the feed and the streamer, so what the quote itself
     # sounds like separates them better than what sits 30 seconds away.
     own_words = bool(quote_text and STREAMER_REGISTER.search(quote_text))
+    # The quote's own words, this time as evidence AGAINST the byline. It does
+    # not depend on the transcript window, so it is computed outside the context
+    # branches; and it is deliberately not suppressed by own_words, because a
+    # caster line that happens to carry a casual word is still a caster line.
+    quoted, quoted_why = quoted_words_are_broadcast(quote_text)
     if not context:
+        if quoted:
+            return True, quoted_why
         if watch_party and not own_words:
             return True, ("voice unverified — watch party, but there are no "
                           "transcript words near this timestamp")
@@ -275,6 +351,10 @@ def voice_is_uncertain(context: str, stream_title: str = "",
     if hits and not own_words:
         reasons = "; ".join(sorted({why for _, why in hits}))
         return True, f"voice unverified — {reasons}"
+    # After the window patterns, not before: card 45's casting phrase is already
+    # caught there, and leading with this one would only reword the same hold.
+    if quoted:
+        return True, quoted_why
 
     if watch_party and not own_words:
         # A handoff to the official feed beats any streamer signal nearby. The

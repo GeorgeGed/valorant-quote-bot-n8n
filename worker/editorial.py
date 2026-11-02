@@ -1716,6 +1716,37 @@ def scan_hard_blocks(text: str) -> list[str]:
     return [name for name, pattern in HARD_BLOCKS if pattern.search(text)]
 
 
+# The censored_midsentence block above matches only the bracketed "[ __ ]" form.
+# The form the transcriber actually emits is asterisks — this file already counts
+# them at line 578: 139 censored tokens across 51 of 402 VODs — so the dominant
+# real-world shape of the thing that block exists to stop matched nothing, and
+# "His utility is f**king cracked" shipped on George's deck of 30 October 2026
+# while cards 6 and 36 of the same deck printed the word in full.
+#
+# A note, not a block. The desk prints profanity verbatim, so the defect is not
+# the word, it is that this card does not say what the speaker said. Un-masking
+# it would be a word change, and the auditor compares tokens: the asterisks are
+# audit-sensitive. So the card keeps its text and a human decides.
+MASKED_PROFANITY = re.compile(
+    r"(?<![\w*])(?:"
+    r"f[uo]?\*+k\w*"            # f*k, f**k, fu*king
+    r"|f[a-z]{0,2}\*{2,}[a-z]*"  # f**king, f***, fu**ing
+    r"|s[h]?\*+t\w*"            # sh*t, s**t
+    r"|b\*+t?ch\w*|c\*+n?t|a\*+hole|d\*+c?k"
+    r")(?![\w*])",
+    re.I,
+)
+
+
+def masked_profanity_note(text: str) -> str:
+    """The note for a quote whose transcript starred a word out, or ''."""
+    found = MASKED_PROFANITY.search(text or "")
+    if not found:
+        return ""
+    return (f"the transcript masked profanity here ('{found.group(0)}') — the desk "
+            "prints profanity verbatim, so confirm the word or drop the card")
+
+
 def crosses_speaker_turn(text: str) -> bool:
     """A quote spanning a >> marker has absorbed another speaker's words.
     The verbatim guard cannot see this, because every word really is present."""
@@ -1736,6 +1767,12 @@ SUSPECT_TEAM_MANGLINGS = [
     # Measured in George's deck of 28 September 2026. Each one shipped on a card as a
     # team that does not exist, which is the failure a reader notices first.
     (re.compile(r"\bpip\s?rek\b|\bpiper\s?rex\b", re.I), "Paper Rex"),
+    # Shipped on a Shanks card, 30 October 2026, twice in one quote. Every PRX form
+    # in both tables anchored on "paper", "pip" or "piper" and matched it exactly, so
+    # a fourth stem went straight through. It belongs HERE and not in TEAM_MANGLINGS:
+    # "Pooper Rex" is a live derisive nickname, so a repair entry would silently turn
+    # a speaker's jab into "PRX" and still pass the verbatim guard.
+    (re.compile(r"\bpooper\s?rex\b", re.I), "Paper Rex"),
     # Case-sensitive: the transcriber writes the mishearing of EDG in capitals, and
     # "add" the verb is in every other quote. "I think this is ADD's best shot for a
     # CN team to win a series here" — Sliggy, on EDward Gaming.
@@ -1926,6 +1963,42 @@ NOT_A_NAME_VOCABULARY = frozenset({
         # so good" flagged Unfortunate.
         "unfortunate",
     })
+
+
+def casing_is_dead(text: str) -> bool:
+    """True when the transcriber returned this quote with no capitals of its own.
+
+    unknown_capitalised_names can only consider tokens that are capitalised, so
+    whether the name rail runs at all is decided by Whisper's casing — the least
+    reliable thing about these transcripts. It is therefore loudest on the cards
+    that need it least and silent on the ones that need it most. George's deck of
+    30 October 2026: card 34 drew four notes and all four were noise ("World",
+    "Cup", "Dock", "Crosshairs" — one phrase, "World Cup", and one more, "dot
+    crosshairs"), while card 32 drew none at all and carried "gentleman's",
+    "gentlemen's", "shopify" and "bezera" in a body with two capitals in seventy
+    words.
+
+    Two signals, because a body need not contain a pronoun:
+
+    - a standalone lowercase "i". A transcriber that capitalises anything
+      capitalises this, so its lowercase form is proof the casing pass never ran.
+    - almost no leading capitals AND no sentence terminator, which is the same
+      transcript with no first person in it.
+
+    Lowering the rail to match case was measured and rejected: over the 22 bodies
+    of that deck it takes the roster notes from 21 to 84, and card 24 alone goes
+    from 2 to 18 ("hours", "sleep", "tables", "tomorrow", "worst").
+    """
+    body = (text or "").strip()
+    if not body:
+        return False
+    if re.search(r"(?<![A-Za-z'’])i(?![A-Za-z'’])", body):
+        return True
+    tokens = re.findall(r"[^\W_]+", body, re.UNICODE)
+    if len(tokens) < 12 or re.search(r"[.!?]", body):
+        return False
+    capitalised = sum(1 for token in tokens if token[:1].isupper())
+    return capitalised / len(tokens) < 0.05
 
 
 def unknown_capitalised_names(text: str) -> list[str]:
@@ -2751,11 +2824,23 @@ def compose_card(
 
     # Mangled names are flagged for a human, never silently repaired.
     verify.extend(detect_name_manglings(body))
+    masked = masked_profanity_note(body)
+    if masked:
+        verify.append(masked)
     repeat_note = repeated_sentence_note(body)
     if repeat_note:
         verify.append(repeat_note)
-    for name in unknown_capitalised_names(body):
+    unknown_names = unknown_capitalised_names(body)
+    for name in unknown_names:
         verify.append(f"'{name}' is not in roster.json — confirm it is a real name")
+    # A card whose casing is alive enough to produce a note can never also be
+    # told its casing is dead, so this is only ever the rail reporting that it
+    # could not run — never a second opinion on top of one that did.
+    if not unknown_names and casing_is_dead(body):
+        verify.append(
+            "the transcriber returned this quote with no capitals of its own, so "
+            "no name in it was checked against roster.json; listen to the clip "
+            "before posting")
 
     dangling = dangling_subject_note(body, lead_in if isinstance(lead_in, str) else "")
     if dangling:
