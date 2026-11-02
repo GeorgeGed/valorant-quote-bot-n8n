@@ -721,7 +721,15 @@ def main() -> int:
             card.get("tweetDraft") or "", speaker)
         if flag_note:
             card["tweetDraft"] = polished
-            card.setdefault("_warnings", []).append(flag_note)
+            # Appended only once. Re-running enrichment over output that
+            # already carries a note is the normal workflow, not an error —
+            # --resume does it by design — and the unguarded append is how
+            # cards 5 and 45 of the 2 November deck each shipped the same
+            # VERIFY line twice. The name check 30 lines down already guards
+            # its own append this way.
+            warnings = card.setdefault("_warnings", [])
+            if flag_note not in warnings:
+                warnings.append(flag_note)
 
         # Team acronyms are cased, never expanded: "Lev's chances" shipped in
         # a real deck; the team is LEV.

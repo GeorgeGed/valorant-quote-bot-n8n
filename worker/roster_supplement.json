@@ -490,6 +490,34 @@
       "source": "Liquipedia (page Kyedae, country=Canada): Canadian streamer, last worked for 100 Thieves as a streamer, last played for Disguised GC. Read 28 September 2026.",
       "role": "streamer",
       "liquipedia_page": "Kyedae"
+    },
+    {
+      "handle": "Yay",
+      "name": "Jaccob Whiteaker",
+      "flag": "🇺🇸",
+      "flag_verified": true,
+      "team": null,
+      "aliases": [
+        "yay",
+        "yayster",
+        "YAY"
+      ],
+      "source": "Liquipedia Category:American Players. The alias that matters is the Twitch login 'yayster': his clip-lane cards already shipped 🎙️ Yay 🇺🇸 on 1 November while 25 cards from the same person's own stream bylined the raw login with no flag, because find_person() never saw the login. Editor, 2 November: \"yes yayster is yay\".",
+      "role": "streamer / former player"
+    },
+    {
+      "handle": "florescent",
+      "name": "Ava Eugene",
+      "flag": "🇻🇳",
+      "flag_verified": true,
+      "team": null,
+      "aliases": [
+        "florscnt",
+        "Florescent",
+        "FLORESCENT"
+      ],
+      "source": "vlr.gg/player/17976 — real name Ava Eugene, country VIETNAM, flag CSS mod-vn, socials twitch.tv/florescent and x.com/florscnt (the handle this desk watches). Overrides player_flags.json, whose bulk 'liquipedia Category:Canadian Players' scrape had her as Canadian and was shipping a wrong flag on 29 Oct 2026 cards; the VALORANT news desk publishes 🇻🇳 florescent. Carried over on 2 November from the source tree that builds the Cloud Run image, which has this entry and the repo did not: a build from the repo would have reverted it and put the scraped flag back on 22 cards.",
+      "role": "player / streamer"
     }
   ]
 }

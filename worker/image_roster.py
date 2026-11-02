@@ -47,6 +47,7 @@ STREAMER_REGIONS = {
     "sliggy": "emea",
     "ardiis": "emea",
     "mixwell": "emea",
+    "yay": "americas",
 }
 
 # Handles the desk uses that the image roster spells differently. Left side is
@@ -78,6 +79,12 @@ HANDLE_ALIASES = {
     # consulted. Timotino's login carries a number the roster does not, and
     # without this his cards byline as "timotino07" with no flag.
     "timotino07": "Timotino",
+    # Added 2 November, confirmed by the editor: "yes yayster is yay". The
+    # alias is only half of it: find_person() does not consult this table,
+    # so the roster_supplement entry carries "yayster" as an alias too and
+    # the three call sites that detour through canonical_handle() stop
+    # being the only places the identity resolves.
+    "yayster": "Yay",
 }
 
 
