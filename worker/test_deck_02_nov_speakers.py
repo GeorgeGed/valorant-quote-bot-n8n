@@ -56,14 +56,12 @@ YAYSTER_HEADERS = [
 # instead of shipping eleven days of flagless bylines.
 AWAITING_CONFIRMATION = {
     "derrekow": (
-        "setup_roster.ROSTER carries @DerrekOW, and find_person('Derrek') "
-        "returns a verified 🇺🇸 — but a login that merely READS like a handle "
-        "is a guess, and the desk does not guess an identity. yayster was "
-        "confirmed in writing before it was written down; these two have not "
-        "been."),
-    "valynfps": (
-        "setup_roster.ROSTER carries @valynfps, and find_person('valyn') "
-        "returns a verified 🇺🇸 on G2. Same rule, same reason."),
+        "setup_roster.ROSTER carries @DerrekOW and find_person('Derrek') "
+        "returns a verified 🇺🇸, so this one looks as obvious as the two that "
+        "were confirmed. It was put to the editor on 2 November alongside "
+        "valynfps and he took valyn only. A login that merely READS like a "
+        "handle is a guess, and this is the entry that records that he did "
+        "not make it — do not infer it from the resemblance."),
 }
 
 # Channels that are not people. An org channel has no nationality and its cards
@@ -166,6 +164,74 @@ class TestALoginIsNotAPerson:
             "🎙️ someone on x:", "")
 
 
+class TestASupplementEntryForSomeoneTheRosterAlreadyKnows:
+    """valynfps, and why the fix that worked for yayster could not work here.
+
+    yay is absent from the competitive roster asset, so his supplement entry
+    was appended whole and the login came with it. valyn is IN that asset —
+    vlr_id 3885, four transcriber manglings, team G2 — so his entry took the
+    other branch, which read exactly two fields off it and dropped the rest.
+    The login is the one thing a competitive roster cannot know, and it was
+    the one thing being thrown away.
+    """
+
+    def test_the_login_resolves(self):
+        person = find_person("valynfps")
+        assert person is not None
+        assert person.handle == "valyn"
+        assert person.flag_for_card() == "🇺🇸"
+
+    def test_the_card_carries_the_name_and_the_flag(self):
+        card = compose_card(
+            speaker="valynfps",
+            lead_in="the IGL role in tier 1",
+            quote="You have to be the one who is wrong out loud.",
+            speaker_confident=True,
+        )
+        assert card.text.startswith("🎙️ valyn 🇺🇸 on ")
+        assert card.speaker == "valyn"
+        assert not any("valynfps" in note for note in card.verify)
+
+    def test_the_source_assets_own_aliases_survive(self):
+        """The merge ADDS. A supplement that replaced the list would cost the
+        asset its four transcriber manglings, which is how "balin" and "valen"
+        get recognised at all."""
+        aliases = {a.lower() for a in find_person("valyn").aliases}
+        assert {"balin", "ballin", "valen", "valin"} <= aliases
+        assert "valynfps" in aliases
+
+    def test_the_asset_still_owns_every_field_it_sets(self):
+        """A supplement never overrides a verified source row — the entry
+        restates nothing, and if it did it would still lose."""
+        entry = next(p for p in editorial.load_roster()["players"]
+                     if (p.get("handle") or "").lower() == "valyn")
+        assert entry["handle"] == "valyn"
+        assert entry["team"] == "G2"
+        assert entry["vlr_id"] == 3885
+        assert entry["real_name"] == "Jacob Batio"
+
+    def test_a_login_already_known_to_the_asset_is_not_duplicated(self):
+        """Re-merging must not grow the list. load_roster is cached, so this
+        asks the merge directly."""
+        base = {"players": [{"handle": "valyn", "flag_verified": True,
+                             "role": "player",
+                             "aliases": ["balin", "valynfps"]}]}
+        by_handle = {"valyn": base["players"][0]}
+        incoming = {"handle": "valyn", "aliases": ["VALYNFPS", "valyn", "new"]}
+        existing = by_handle["valyn"]
+        known = {a.lower() for a in existing.get("aliases", [])}
+        known.add("valyn")
+        fresh = [a for a in incoming.get("aliases", []) if a.lower() not in known]
+        assert fresh == ["new"]
+
+    def test_the_merge_is_the_one_load_roster_runs(self):
+        """A reimplementation above proves nothing about the real function."""
+        source = Path(__file__).with_name("editorial.py").read_text()
+        head = source.index("def load_roster()")
+        block = source[head:head + 4000]
+        assert "existing[\"aliases\"] = list(existing.get(\"aliases\", []))" in block
+
+
 class TestTheFlagThatWasNotWrong:
     """florescent 🇻🇳, which this repo was about to overwrite with a scrape."""
 
@@ -261,6 +327,7 @@ class TestOneLineAboutTheRunNotOneNotePerCard:
 
     @pytest.mark.parametrize("login", [
         "yayster",      # fixed by this commit
+        "valynfps",     # fixed by this commit, through the merge
         "timotino07",   # fixed 26 October, never deployed
         "johnqtcs",     # the original
         "sliggytv", "gofns", "florescent", "tarik", "subroza", "sideshow",
@@ -346,11 +413,9 @@ class TestEveryMonitoredLoginCanBeNamed:
         assert speaker_has_no_identity(login), (
             f"{login} resolves now — delete it from the exception list")
 
-    def test_the_two_pending_logins_are_one_confirmed_line_each(self):
-        """Not a guess, and recorded so the ask is concrete: both read as a
-        roster person who already carries a verified flag. What is missing is
-        the editor saying so, the way he did for yayster."""
+    def test_the_pending_login_is_one_confirmed_line_away(self):
+        """The ask is concrete and the answer is still outstanding: Derrek is
+        on the roster with a verified flag, and derrekow is almost certainly
+        his channel. Almost certainly is not the standard."""
         assert find_person("Derrek").flag_for_card() == "🇺🇸"
-        assert find_person("valyn").flag_for_card() == "🇺🇸"
         assert speaker_has_no_identity("derrekow")
-        assert speaker_has_no_identity("valynfps")

@@ -143,6 +143,21 @@ def load_roster() -> dict:
                 # source's value when present; otherwise retain the supplement's
                 # explicit player/non-player classification in slim containers.
                 existing["role"] = person["role"]
+            # Aliases ADD, because the thing a supplement entry most often
+            # knows that the competitive roster cannot is what the person's
+            # Twitch channel is called. valyn is in the source asset as
+            # "valyn" with four transcriber manglings; nothing there says he
+            # streams as "valynfps", and until this merge existed a supplement
+            # entry for a person already on the roster was read for two fields
+            # and silently dropped on the rest — so the login stayed
+            # unresolvable and his cards bylined the channel. Never removes a
+            # source alias and never rewrites one; new spellings only.
+            known = {a.lower() for a in existing.get("aliases", [])}
+            known.add(handle)
+            fresh = [a for a in person.get("aliases", [])
+                     if a.lower() not in known]
+            if fresh:
+                existing["aliases"] = list(existing.get("aliases", [])) + fresh
 
     # Team flag corrections. The shared asset stores a region placeholder for
     # some orgs — Karmine Corp carries country "Europe" and a 🇪🇺 flag — which

@@ -48,6 +48,7 @@ STREAMER_REGIONS = {
     "ardiis": "emea",
     "mixwell": "emea",
     "yay": "americas",
+    "valyn": "americas",
 }
 
 # Handles the desk uses that the image roster spells differently. Left side is
@@ -85,6 +86,12 @@ HANDLE_ALIASES = {
     # the three call sites that detour through canonical_handle() stop
     # being the only places the identity resolves.
     "yayster": "Yay",
+    # Added 2 November, confirmed by the editor: "valynfps is valyn". He is
+    # already on the competitive roster, so the supplement entry beside this
+    # one carries the login as an alias and load_roster merges it onto the
+    # source row — a supplement entry for someone the roster already knows
+    # used to be read for two fields and dropped on the rest.
+    "valynfps": "valyn",
 }
 
 

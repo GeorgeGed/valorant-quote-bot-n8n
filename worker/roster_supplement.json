@@ -518,6 +518,18 @@
       ],
       "source": "vlr.gg/player/17976 — real name Ava Eugene, country VIETNAM, flag CSS mod-vn, socials twitch.tv/florescent and x.com/florscnt (the handle this desk watches). Overrides player_flags.json, whose bulk 'liquipedia Category:Canadian Players' scrape had her as Canadian and was shipping a wrong flag on 29 Oct 2026 cards; the VALORANT news desk publishes 🇻🇳 florescent. Carried over on 2 November from the source tree that builds the Cloud Run image, which has this entry and the repo did not: a build from the repo would have reverted it and put the scraped flag back on 22 cards.",
       "role": "player / streamer"
+    },
+    {
+      "handle": "valyn",
+      "name": "Jacob Batio",
+      "flag": "🇺🇸",
+      "flag_verified": true,
+      "team": "G2",
+      "aliases": [
+        "valynfps"
+      ],
+      "source": "The handle, flag, real name and team all come from the competitive roster asset (vlr_id 3885) and are not restated here — this entry exists for one thing the asset cannot know, the Twitch login the desk watches. setup_roster.ROSTER carries him as @valynfps; editor, 2 November: \"valynfps is valyn, add them\". Without it his cards byline the channel and carry no flag, the way yayster's 25 did.",
+      "role": "player / streamer"
     }
   ]
 }
