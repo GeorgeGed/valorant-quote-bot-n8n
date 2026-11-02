@@ -746,6 +746,31 @@ def roster_reference(text: str, limit: int = 40) -> list[dict]:
     return out
 
 
+# A place, not a person. "in Berlin", "for Shanghai", "to Iceland" — the frame
+# a preposition of place puts a capitalised word in, which is the one shape that
+# separates a venue from a handle without asking what the word means.
+#
+# Only ever consulted for handles that are ordinary English words, so the cost is
+# bounded by that list and not by the roster. Measured over the 727 cards of the
+# fourteen archived decks to 2 November 2026: four occurrences, every one of them
+# a place rather than a person — "from Neon prison", "go for something", "talk to
+# nobody", and the Berlin card below.
+_PLACE_FRAME = re.compile(r"\b(?:in|at|for|to|from)\s+$", re.I)
+
+
+def _reads_as_a_place(spoken: str, body: str) -> bool:
+    """True when every mention of `spoken` in the body sits in a place frame.
+
+    Every mention, not the first: a quote that says "Berlin" twice and uses it as
+    a name once is naming a person, and the flag belongs on it.
+    """
+    mentions = list(re.finditer(
+        rf"(?<![\w-]){re.escape(spoken)}(?![\w-])", body or "", re.I))
+    if not mentions:
+        return False
+    return all(_PLACE_FRAME.search((body or "")[:m.start()]) for m in mentions)
+
+
 def validated_identifications(
     people: object, body: str
 ) -> tuple[list[tuple[str, str, str]], list[str]]:
@@ -800,6 +825,34 @@ def validated_identifications(
             continue
         if spoken.lower() in _FUNCTION_WORD_HANDLES:
             continue  # "who", "you", "her" are never a person on this desk
+        # A handle that is also ordinary English is gated in
+        # annotate_players_with_flags — "leaf 🇺🇸" inside "turn over a new leaf"
+        # would be worse than no flag — and that gate was simply missing here, so
+        # this rail published what the deterministic rail had already refused.
+        # George's deck of 2 November 2026, card 3, under Sliggy's byline:
+        #
+        #     "Probably the qualifier for Berlin 🇹🇼."
+        #
+        # BerLIN is a real, hand-verified Taiwanese player on JDG. The quote is
+        # about the qualifier for Masters Berlin, and the card carried no other
+        # note at all, because the spoken form and the handle agree once case is
+        # folded, so even the "confirm the person" note below was skipped. A
+        # German city went out carrying a stranger's nationality inside a
+        # verbatim quote.
+        #
+        # Refusing every ordinary-word handle here would cost the rail the cases
+        # it exists for: "and OXY separate" is a bare list position with no
+        # grammatical signal, which is precisely what the model is asked for. So
+        # the refusal is the narrowest shape that tells them apart, and it is a
+        # note rather than a silence, because a model identification the desk
+        # overrules is the kind of thing George should see.
+        if spoken.lower() in HANDLES_THAT_ARE_WORDS and _reads_as_a_place(spoken, body):
+            notes.append(
+                f"the model read '{spoken}' as the player "
+                f"{display_handle(entry.get('handle') or handle)} {flag}, but the "
+                f"quote uses it as a place — no flag was added; if it really is "
+                f"the player, add the flag by hand")
+            continue
         if spoken.lower() in seen:
             continue
         # The spoken form has to be in the words the transcript authenticated.
@@ -2001,6 +2054,82 @@ def casing_is_dead(text: str) -> bool:
     return capitalised / len(tokens) < 0.05
 
 
+# ENGLISH'S CLOSED CLASSES, which is grammar rather than vocabulary.
+#
+# NOT_A_NAME_VOCABULARY above is a hand-kept list of ordinary words, and it grows
+# every time a deck surfaces one it does not hold — 28 September added seven, and
+# George's deck of 2 November 2026 still reported With, From, Depends, Game,
+# Things, Watching and Yesterday as names needing confirmation. Widening a
+# vocabulary one word at a time cannot converge, because the thing being listed
+# is unbounded.
+#
+# Prepositions, conjunctions, determiners, pronouns and auxiliaries are not. They
+# are closed classes: English has stopped adding to them, so this set is finished
+# in a way a vocabulary never is, and no future signing can land inside it. Even
+# if one did, the roster check runs first and clears a roster handle before this
+# set is ever consulted — thirteen of these words (after, all, her, let, may,
+# never, nobody, none, nothing, something, who, will, you) are already roster
+# handles today and are cleared there, not here.
+#
+# 21 notes across the 727 cards of the fourteen archived decks to 2 November 2026,
+# and every one of them is a word the transcriber capitalised mid-breath.
+CLOSED_CLASS_WORDS = frozenset({
+    # determiners and quantifiers
+    "a", "an", "the", "this", "that", "these", "those", "both", "each",
+    "either", "neither", "some", "any", "all", "most", "many", "much", "few",
+    "several", "other", "others", "another", "such", "same", "own", "every",
+    # conjunctions
+    "and", "but", "or", "nor", "for", "yet", "so", "if", "then", "than", "as",
+    "because", "although", "though", "while", "whereas", "unless",
+    # wh-words
+    "when", "whenever", "where", "wherever", "why", "how", "who", "whom",
+    "whose", "which", "what", "whatever", "whoever",
+    # prepositions
+    "in", "on", "at", "by", "to", "from", "with", "within", "without", "of",
+    "off", "over", "under", "into", "onto", "about", "above", "below",
+    "beneath", "beside", "between", "through", "throughout", "during",
+    "before", "after", "since", "until", "against", "among", "amongst",
+    "around", "across", "along", "behind", "beyond", "despite", "except",
+    "near", "past", "per", "toward", "towards", "upon", "via",
+    # pronouns
+    "i", "you", "he", "she", "it", "we", "they", "me", "him", "her", "us",
+    "them", "my", "your", "his", "its", "our", "their", "mine", "yours",
+    "hers", "ours", "theirs", "myself", "yourself", "himself", "herself",
+    "itself", "ourselves", "themselves", "yourselves",
+    # auxiliaries and their inflections
+    "is", "are", "was", "were", "be", "been", "being", "am", "do", "does",
+    "did", "done", "doing", "have", "has", "had", "having", "will", "would",
+    "shall", "should", "can", "could", "may", "might", "must",
+    # the handful of adverbs and indefinites that behave the same way
+    "again", "also", "just", "only", "even", "still", "already", "always",
+    "never", "not", "no", "nothing", "nobody", "none", "nowhere", "yes",
+    "here", "there", "now", "today", "tomorrow", "yesterday",
+    "everyone", "everybody", "everything", "everywhere", "something",
+    "someone", "somebody", "somewhere", "anyone", "anybody", "anything",
+    "anywhere",
+})
+
+
+# The desk's own shop talk, in capitals because that is how it is written.
+#
+# An acronym is not a name, and reporting one as a name needing confirmation is
+# the loudest kind of noise: IGL alone accounts for 15 of the 419 roster notes
+# across the archive. Deliberately NOT a rule about capitals in general — SRG,
+# TSM, GCC and BCT are team codes the roster really is missing, and they go on
+# firing, because that note is worth reading.
+GAMING_ACRONYMS = frozenset({
+    "igl", "lan", "lcq", "lfq", "lft", "mvp", "vrs", "pov", "vod", "vods",
+    "mmr", "elo", "acs", "adr", "kast", "adc", "afk", "dm", "tdm", "fps",
+    "ult", "ults", "eco", "otp", "kd", "kda", "asap", "na1", "na2", "na3",
+})
+
+
+# X's own arithmetic, from the module that owns it, so the deck and the composer
+# can never disagree about what fits.
+from tweet_compose import TWEET_LIMIT as TWEET_LENGTH_LIMIT  # noqa: E402
+from tweet_compose import weighted_length as weighted_tweet_length  # noqa: E402
+
+
 def unknown_capitalised_names(text: str) -> list[str]:
     """Capitalised words that are neither roster names nor ordinary vocabulary.
 
@@ -2021,7 +2150,7 @@ def unknown_capitalised_names(text: str) -> list[str]:
     de-inflection costs no real name that roster.json already knows.
     """
     known = roster_name_forms()
-    common = NOT_A_NAME_VOCABULARY
+    common = NOT_A_NAME_VOCABULARY | CLOSED_CLASS_WORDS | GAMING_ACRONYMS
 
     def ordinary(low: str) -> bool:
         """True when the word, or the word it is inflected from, is vocabulary.
@@ -2064,13 +2193,33 @@ def unknown_capitalised_names(text: str) -> list[str]:
     # transcriber had punctuated at all. Whichever way the punctuation at source
     # is going, the vocabulary has to carry this check on its own.
     mid_sentence: set[str] = set()
-    for match in re.finditer(r"(?<![.!?]\s)(?<!^)\b([A-Z][a-zA-Z0-9]{2,})\b", text, re.M):
+    # The token class holds no apostrophe, so a contraction is split and its left
+    # half is offered up as a name: "Don't ever take his vape" reported Don, and
+    # "Can't", "Won't", "Isn't", "Didn't" and "Wasn't" all have the same shape.
+    # Only the n't family needs excluding — "Ant's vape" really does name Ant,
+    # and "You're", "We've", "They'll" land in the closed class above.
+    for match in re.finditer(
+        r"(?<![.!?]\s)(?<!^)\b([A-Z][a-zA-Z0-9]{2,})\b(?!['\u2019]t\b)",
+        text, re.M,
+    ):
         mid_sentence.add(match.group(1))
 
     found: list[str] = []
     for word in mid_sentence:
         low = word.lower()
         if low in known or ordinary(low) or word in found:
+            continue
+        # The speaker's own casing, used against the capital rather than for it.
+        # A word this quote ALSO says in lower case is a word, and the capital is
+        # the transcriber's: card 38 of George's deck of 2 November 2026 reads
+        # "low mid tier 2 Depends on the team, depends on the map" and reported
+        # Depends. Fourteen notes across the archive, every one of them noise —
+        # Leaked, Impossible, Have, Young, Triple, Was, Wow, Winning, Things,
+        # Yesterday, Game, With.
+        #
+        # It cannot cost a real handle a note, because a roster handle never
+        # reaches this line: `known` is checked above, case-folded.
+        if re.search(rf"(?<![A-Za-z]){re.escape(low)}(?![A-Za-z])", text):
             continue
         found.append(word)
     return sorted(found)
@@ -2845,6 +2994,29 @@ def compose_card(
     dangling = dangling_subject_note(body, lead_in if isinstance(lead_in, str) else "")
     if dangling:
         verify.append(dangling)
+
+    # Last of the rails, because it is the only one that reads the finished card
+    # rather than the quote: the byline, the beats, the source credit and every
+    # flag the rails above added are all in the count X will do.
+    #
+    # Nothing told George a card was unpostable. render_deck has always drawn the
+    # count and reddened it past 280, and tweet_compose.draft_for has always
+    # raised it — but draft_for runs at the composer, long after the deck is
+    # read, so the deck's chip was the only warning and it carries no reason.
+    # Across the 727 cards of the fourteen archived decks to 2 November 2026,
+    # 288 are over the limit and not one carries a note. On the 2 November deck
+    # itself it is 17 of 55.
+    #
+    # A note and not a block, and emphatically not a trim: the house rule is to
+    # tighten by deleting, by hand, and a machine that shortens a quote is a
+    # machine that misquotes. The number is what George needs — a card 5 over is
+    # a word, a card 300 over is a different quote.
+    over = weighted_tweet_length(card_text) - TWEET_LENGTH_LIMIT
+    if over > 0:
+        verify.append(
+            f"{over} character(s) OVER the {TWEET_LENGTH_LIMIT} limit "
+            f"({weighted_tweet_length(card_text)} as X counts them) — it cannot be "
+            f"posted as it stands; cut by deleting, never by rewording")
 
     # Corrections are collected from the quote and the lead-in separately, so
     # the same repair can be logged twice. Dedupe while preserving order.
