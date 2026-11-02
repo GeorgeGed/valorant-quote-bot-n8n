@@ -53,6 +53,7 @@ from typing import Sequence
 import editorial as ed
 from expand import added_text_is_safe
 from matching import Word, find_quote
+from tweet_compose import fits as tweet_fits, weighted_length
 
 log = logging.getLogger(__name__)
 
@@ -227,6 +228,23 @@ def repair_card(
         return None, f"blocked: {','.join(card_out.blocks)}"
     if len(card_out.text) > max_chars:
         return None, f"too long: {len(card_out.text)} chars"
+
+    # 600 is the right ceiling for a card that is deliberately carrying its own
+    # setup, and it is the wrong thing to measure alone. What it cannot see is
+    # the card the repair started from: of the 50 repaired cards in the fourteen
+    # archived decks to 2 November 2026, 41 came out over 280 — the repair makes
+    # an unpostable card four times out of five. George's deck of 2 November
+    # carried four of them and all four were over.
+    #
+    # So the ceiling stays, and a second rule sits beside it: a repair may not
+    # take a card George could have posted and hand him one he cannot. A card
+    # already over the limit has nothing to lose and is repaired as before,
+    # because its subject is still missing and the note is still worth having.
+    was_postable = tweet_fits(card.get("tweetDraft") or "")
+    if was_postable and not tweet_fits(card_out.text):
+        return None, (f"repair costs the card its postability: "
+                      f"{weighted_length(card_out.text)} characters as X counts "
+                      f"them, from {weighted_length(card.get('tweetDraft') or '')}")
 
     out = dict(card)
     out["startSeconds"] = located.start_seconds

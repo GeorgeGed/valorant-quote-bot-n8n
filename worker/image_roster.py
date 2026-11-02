@@ -47,6 +47,8 @@ STREAMER_REGIONS = {
     "sliggy": "emea",
     "ardiis": "emea",
     "mixwell": "emea",
+    "yay": "americas",
+    "valyn": "americas",
 }
 
 # Handles the desk uses that the image roster spells differently. Left side is
@@ -73,6 +75,23 @@ HANDLE_ALIASES = {
     "trent": "trent",
     # Added 19 September; the roster spells him with a space.
     "coachmini": "Coach Mini",
+    # Added 26 October. zekken needs no entry — his Twitch login is already the
+    # roster handle, so find_person resolves him before the alias table is
+    # consulted. Timotino's login carries a number the roster does not, and
+    # without this his cards byline as "timotino07" with no flag.
+    "timotino07": "Timotino",
+    # Added 2 November, confirmed by the editor: "yes yayster is yay". The
+    # alias is only half of it: find_person() does not consult this table,
+    # so the roster_supplement entry carries "yayster" as an alias too and
+    # the three call sites that detour through canonical_handle() stop
+    # being the only places the identity resolves.
+    "yayster": "Yay",
+    # Added 2 November, confirmed by the editor: "valynfps is valyn". He is
+    # already on the competitive roster, so the supplement entry beside this
+    # one carries the login as an alias and load_roster merges it onto the
+    # source row — a supplement entry for someone the roster already knows
+    # used to be read for two fields and dropped on the rest.
+    "valynfps": "valyn",
 }
 
 

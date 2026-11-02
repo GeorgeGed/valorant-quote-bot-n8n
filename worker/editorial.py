@@ -157,6 +157,21 @@ def load_roster() -> dict:
                 # source's value when present; otherwise retain the supplement's
                 # explicit player/non-player classification in slim containers.
                 existing["role"] = person["role"]
+            # Aliases ADD, because the thing a supplement entry most often
+            # knows that the competitive roster cannot is what the person's
+            # Twitch channel is called. valyn is in the source asset as
+            # "valyn" with four transcriber manglings; nothing there says he
+            # streams as "valynfps", and until this merge existed a supplement
+            # entry for a person already on the roster was read for two fields
+            # and silently dropped on the rest — so the login stayed
+            # unresolvable and his cards bylined the channel. Never removes a
+            # source alias and never rewrites one; new spellings only.
+            known = {a.lower() for a in existing.get("aliases", [])}
+            known.add(handle)
+            fresh = [a for a in person.get("aliases", [])
+                     if a.lower() not in known]
+            if fresh:
+                existing["aliases"] = list(existing.get("aliases", [])) + fresh
 
     # Team flag corrections. The shared asset stores a region placeholder for
     # some orgs — Karmine Corp carries country "Europe" and a 🇪🇺 flag — which
@@ -760,6 +775,31 @@ def roster_reference(text: str, limit: int = 40) -> list[dict]:
     return out
 
 
+# A place, not a person. "in Berlin", "for Shanghai", "to Iceland" — the frame
+# a preposition of place puts a capitalised word in, which is the one shape that
+# separates a venue from a handle without asking what the word means.
+#
+# Only ever consulted for handles that are ordinary English words, so the cost is
+# bounded by that list and not by the roster. Measured over the 727 cards of the
+# fourteen archived decks to 2 November 2026: four occurrences, every one of them
+# a place rather than a person — "from Neon prison", "go for something", "talk to
+# nobody", and the Berlin card below.
+_PLACE_FRAME = re.compile(r"\b(?:in|at|for|to|from)\s+$", re.I)
+
+
+def _reads_as_a_place(spoken: str, body: str) -> bool:
+    """True when every mention of `spoken` in the body sits in a place frame.
+
+    Every mention, not the first: a quote that says "Berlin" twice and uses it as
+    a name once is naming a person, and the flag belongs on it.
+    """
+    mentions = list(re.finditer(
+        rf"(?<![\w-]){re.escape(spoken)}(?![\w-])", body or "", re.I))
+    if not mentions:
+        return False
+    return all(_PLACE_FRAME.search((body or "")[:m.start()]) for m in mentions)
+
+
 def validated_identifications(
     people: object, body: str
 ) -> tuple[list[tuple[str, str, str]], list[str]]:
@@ -814,6 +854,34 @@ def validated_identifications(
             continue
         if spoken.lower() in _FUNCTION_WORD_HANDLES:
             continue  # "who", "you", "her" are never a person on this desk
+        # A handle that is also ordinary English is gated in
+        # annotate_players_with_flags — "leaf 🇺🇸" inside "turn over a new leaf"
+        # would be worse than no flag — and that gate was simply missing here, so
+        # this rail published what the deterministic rail had already refused.
+        # George's deck of 2 November 2026, card 3, under Sliggy's byline:
+        #
+        #     "Probably the qualifier for Berlin 🇹🇼."
+        #
+        # BerLIN is a real, hand-verified Taiwanese player on JDG. The quote is
+        # about the qualifier for Masters Berlin, and the card carried no other
+        # note at all, because the spoken form and the handle agree once case is
+        # folded, so even the "confirm the person" note below was skipped. A
+        # German city went out carrying a stranger's nationality inside a
+        # verbatim quote.
+        #
+        # Refusing every ordinary-word handle here would cost the rail the cases
+        # it exists for: "and OXY separate" is a bare list position with no
+        # grammatical signal, which is precisely what the model is asked for. So
+        # the refusal is the narrowest shape that tells them apart, and it is a
+        # note rather than a silence, because a model identification the desk
+        # overrules is the kind of thing George should see.
+        if spoken.lower() in HANDLES_THAT_ARE_WORDS and _reads_as_a_place(spoken, body):
+            notes.append(
+                f"the model read '{spoken}' as the player "
+                f"{display_handle(entry.get('handle') or handle)} {flag}, but the "
+                f"quote uses it as a place — no flag was added; if it really is "
+                f"the player, add the flag by hand")
+            continue
         if spoken.lower() in seen:
             continue
         # The spoken form has to be in the words the transcript authenticated.
@@ -1866,6 +1934,37 @@ def scan_hard_blocks(text: str) -> list[str]:
     return [name for name, pattern in HARD_BLOCKS if pattern.search(text)]
 
 
+# The censored_midsentence block above matches only the bracketed "[ __ ]" form.
+# The form the transcriber actually emits is asterisks — this file already counts
+# them at line 578: 139 censored tokens across 51 of 402 VODs — so the dominant
+# real-world shape of the thing that block exists to stop matched nothing, and
+# "His utility is f**king cracked" shipped on George's deck of 30 October 2026
+# while cards 6 and 36 of the same deck printed the word in full.
+#
+# A note, not a block. The desk prints profanity verbatim, so the defect is not
+# the word, it is that this card does not say what the speaker said. Un-masking
+# it would be a word change, and the auditor compares tokens: the asterisks are
+# audit-sensitive. So the card keeps its text and a human decides.
+MASKED_PROFANITY = re.compile(
+    r"(?<![\w*])(?:"
+    r"f[uo]?\*+k\w*"            # f*k, f**k, fu*king
+    r"|f[a-z]{0,2}\*{2,}[a-z]*"  # f**king, f***, fu**ing
+    r"|s[h]?\*+t\w*"            # sh*t, s**t
+    r"|b\*+t?ch\w*|c\*+n?t|a\*+hole|d\*+c?k"
+    r")(?![\w*])",
+    re.I,
+)
+
+
+def masked_profanity_note(text: str) -> str:
+    """The note for a quote whose transcript starred a word out, or ''."""
+    found = MASKED_PROFANITY.search(text or "")
+    if not found:
+        return ""
+    return (f"the transcript masked profanity here ('{found.group(0)}') — the desk "
+            "prints profanity verbatim, so confirm the word or drop the card")
+
+
 def crosses_speaker_turn(text: str) -> bool:
     """A quote spanning a >> marker has absorbed another speaker's words.
     The verbatim guard cannot see this, because every word really is present."""
@@ -1886,6 +1985,12 @@ SUSPECT_TEAM_MANGLINGS = [
     # Measured in George's deck of 28 September 2026. Each one shipped on a card as a
     # team that does not exist, which is the failure a reader notices first.
     (re.compile(r"\bpip\s?rek\b|\bpiper\s?rex\b", re.I), "Paper Rex"),
+    # Shipped on a Shanks card, 30 October 2026, twice in one quote. Every PRX form
+    # in both tables anchored on "paper", "pip" or "piper" and matched it exactly, so
+    # a fourth stem went straight through. It belongs HERE and not in TEAM_MANGLINGS:
+    # "Pooper Rex" is a live derisive nickname, so a repair entry would silently turn
+    # a speaker's jab into "PRX" and still pass the verbatim guard.
+    (re.compile(r"\bpooper\s?rex\b", re.I), "Paper Rex"),
     # Case-sensitive: the transcriber writes the mishearing of EDG in capitals, and
     # "add" the verb is in every other quote. "I think this is ADD's best shot for a
     # CN team to win a series here" — Sliggy, on EDward Gaming.
@@ -2078,6 +2183,118 @@ NOT_A_NAME_VOCABULARY = frozenset({
     })
 
 
+def casing_is_dead(text: str) -> bool:
+    """True when the transcriber returned this quote with no capitals of its own.
+
+    unknown_capitalised_names can only consider tokens that are capitalised, so
+    whether the name rail runs at all is decided by Whisper's casing — the least
+    reliable thing about these transcripts. It is therefore loudest on the cards
+    that need it least and silent on the ones that need it most. George's deck of
+    30 October 2026: card 34 drew four notes and all four were noise ("World",
+    "Cup", "Dock", "Crosshairs" — one phrase, "World Cup", and one more, "dot
+    crosshairs"), while card 32 drew none at all and carried "gentleman's",
+    "gentlemen's", "shopify" and "bezera" in a body with two capitals in seventy
+    words.
+
+    Two signals, because a body need not contain a pronoun:
+
+    - a standalone lowercase "i". A transcriber that capitalises anything
+      capitalises this, so its lowercase form is proof the casing pass never ran.
+    - almost no leading capitals AND no sentence terminator, which is the same
+      transcript with no first person in it.
+
+    Lowering the rail to match case was measured and rejected: over the 22 bodies
+    of that deck it takes the roster notes from 21 to 84, and card 24 alone goes
+    from 2 to 18 ("hours", "sleep", "tables", "tomorrow", "worst").
+    """
+    body = (text or "").strip()
+    if not body:
+        return False
+    if re.search(r"(?<![A-Za-z'’])i(?![A-Za-z'’])", body):
+        return True
+    tokens = re.findall(r"[^\W_]+", body, re.UNICODE)
+    if len(tokens) < 12 or re.search(r"[.!?]", body):
+        return False
+    capitalised = sum(1 for token in tokens if token[:1].isupper())
+    return capitalised / len(tokens) < 0.05
+
+
+# ENGLISH'S CLOSED CLASSES, which is grammar rather than vocabulary.
+#
+# NOT_A_NAME_VOCABULARY above is a hand-kept list of ordinary words, and it grows
+# every time a deck surfaces one it does not hold — 28 September added seven, and
+# George's deck of 2 November 2026 still reported With, From, Depends, Game,
+# Things, Watching and Yesterday as names needing confirmation. Widening a
+# vocabulary one word at a time cannot converge, because the thing being listed
+# is unbounded.
+#
+# Prepositions, conjunctions, determiners, pronouns and auxiliaries are not. They
+# are closed classes: English has stopped adding to them, so this set is finished
+# in a way a vocabulary never is, and no future signing can land inside it. Even
+# if one did, the roster check runs first and clears a roster handle before this
+# set is ever consulted — thirteen of these words (after, all, her, let, may,
+# never, nobody, none, nothing, something, who, will, you) are already roster
+# handles today and are cleared there, not here.
+#
+# 21 notes across the 727 cards of the fourteen archived decks to 2 November 2026,
+# and every one of them is a word the transcriber capitalised mid-breath.
+CLOSED_CLASS_WORDS = frozenset({
+    # determiners and quantifiers
+    "a", "an", "the", "this", "that", "these", "those", "both", "each",
+    "either", "neither", "some", "any", "all", "most", "many", "much", "few",
+    "several", "other", "others", "another", "such", "same", "own", "every",
+    # conjunctions
+    "and", "but", "or", "nor", "for", "yet", "so", "if", "then", "than", "as",
+    "because", "although", "though", "while", "whereas", "unless",
+    # wh-words
+    "when", "whenever", "where", "wherever", "why", "how", "who", "whom",
+    "whose", "which", "what", "whatever", "whoever",
+    # prepositions
+    "in", "on", "at", "by", "to", "from", "with", "within", "without", "of",
+    "off", "over", "under", "into", "onto", "about", "above", "below",
+    "beneath", "beside", "between", "through", "throughout", "during",
+    "before", "after", "since", "until", "against", "among", "amongst",
+    "around", "across", "along", "behind", "beyond", "despite", "except",
+    "near", "past", "per", "toward", "towards", "upon", "via",
+    # pronouns
+    "i", "you", "he", "she", "it", "we", "they", "me", "him", "her", "us",
+    "them", "my", "your", "his", "its", "our", "their", "mine", "yours",
+    "hers", "ours", "theirs", "myself", "yourself", "himself", "herself",
+    "itself", "ourselves", "themselves", "yourselves",
+    # auxiliaries and their inflections
+    "is", "are", "was", "were", "be", "been", "being", "am", "do", "does",
+    "did", "done", "doing", "have", "has", "had", "having", "will", "would",
+    "shall", "should", "can", "could", "may", "might", "must",
+    # the handful of adverbs and indefinites that behave the same way
+    "again", "also", "just", "only", "even", "still", "already", "always",
+    "never", "not", "no", "nothing", "nobody", "none", "nowhere", "yes",
+    "here", "there", "now", "today", "tomorrow", "yesterday",
+    "everyone", "everybody", "everything", "everywhere", "something",
+    "someone", "somebody", "somewhere", "anyone", "anybody", "anything",
+    "anywhere",
+})
+
+
+# The desk's own shop talk, in capitals because that is how it is written.
+#
+# An acronym is not a name, and reporting one as a name needing confirmation is
+# the loudest kind of noise: IGL alone accounts for 15 of the 419 roster notes
+# across the archive. Deliberately NOT a rule about capitals in general — SRG,
+# TSM, GCC and BCT are team codes the roster really is missing, and they go on
+# firing, because that note is worth reading.
+GAMING_ACRONYMS = frozenset({
+    "igl", "lan", "lcq", "lfq", "lft", "mvp", "vrs", "pov", "vod", "vods",
+    "mmr", "elo", "acs", "adr", "kast", "adc", "afk", "dm", "tdm", "fps",
+    "ult", "ults", "eco", "otp", "kd", "kda", "asap", "na1", "na2", "na3",
+})
+
+
+# X's own arithmetic, from the module that owns it, so the deck and the composer
+# can never disagree about what fits.
+from tweet_compose import TWEET_LIMIT as TWEET_LENGTH_LIMIT  # noqa: E402
+from tweet_compose import weighted_length as weighted_tweet_length  # noqa: E402
+
+
 def unknown_capitalised_names(text: str) -> list[str]:
     """Capitalised words that are neither roster names nor ordinary vocabulary.
 
@@ -2098,7 +2315,7 @@ def unknown_capitalised_names(text: str) -> list[str]:
     de-inflection costs no real name that roster.json already knows.
     """
     known = roster_name_forms()
-    common = NOT_A_NAME_VOCABULARY
+    common = NOT_A_NAME_VOCABULARY | CLOSED_CLASS_WORDS | GAMING_ACRONYMS
 
     def ordinary(low: str) -> bool:
         """True when the word, or the word it is inflected from, is vocabulary.
@@ -2141,13 +2358,33 @@ def unknown_capitalised_names(text: str) -> list[str]:
     # transcriber had punctuated at all. Whichever way the punctuation at source
     # is going, the vocabulary has to carry this check on its own.
     mid_sentence: set[str] = set()
-    for match in re.finditer(r"(?<![.!?]\s)(?<!^)\b([A-Z][a-zA-Z0-9]{2,})\b", text, re.M):
+    # The token class holds no apostrophe, so a contraction is split and its left
+    # half is offered up as a name: "Don't ever take his vape" reported Don, and
+    # "Can't", "Won't", "Isn't", "Didn't" and "Wasn't" all have the same shape.
+    # Only the n't family needs excluding — "Ant's vape" really does name Ant,
+    # and "You're", "We've", "They'll" land in the closed class above.
+    for match in re.finditer(
+        r"(?<![.!?]\s)(?<!^)\b([A-Z][a-zA-Z0-9]{2,})\b(?!['\u2019]t\b)",
+        text, re.M,
+    ):
         mid_sentence.add(match.group(1))
 
     found: list[str] = []
     for word in mid_sentence:
         low = word.lower()
         if low in known or ordinary(low) or word in found:
+            continue
+        # The speaker's own casing, used against the capital rather than for it.
+        # A word this quote ALSO says in lower case is a word, and the capital is
+        # the transcriber's: card 38 of George's deck of 2 November 2026 reads
+        # "low mid tier 2 Depends on the team, depends on the map" and reported
+        # Depends. Fourteen notes across the archive, every one of them noise —
+        # Leaked, Impossible, Have, Young, Triple, Was, Wow, Winning, Things,
+        # Yesterday, Game, With.
+        #
+        # It cannot cost a real handle a note, because a roster handle never
+        # reaches this line: `known` is checked above, case-folded.
+        if re.search(rf"(?<![A-Za-z]){re.escape(low)}(?![A-Za-z])", text):
             continue
         found.append(word)
     return sorted(found)
@@ -2924,15 +3161,50 @@ def compose_card(
 
     # Mangled names are flagged for a human, never silently repaired.
     verify.extend(detect_name_manglings(body))
+    masked = masked_profanity_note(body)
+    if masked:
+        verify.append(masked)
     repeat_note = repeated_sentence_note(body)
     if repeat_note:
         verify.append(repeat_note)
-    for name in unknown_capitalised_names(body):
+    unknown_names = unknown_capitalised_names(body)
+    for name in unknown_names:
         verify.append(f"'{name}' is not in roster.json — confirm it is a real name")
+    # A card whose casing is alive enough to produce a note can never also be
+    # told its casing is dead, so this is only ever the rail reporting that it
+    # could not run — never a second opinion on top of one that did.
+    if not unknown_names and casing_is_dead(body):
+        verify.append(
+            "the transcriber returned this quote with no capitals of its own, so "
+            "no name in it was checked against roster.json; listen to the clip "
+            "before posting")
 
     dangling = dangling_subject_note(body, lead_in if isinstance(lead_in, str) else "")
     if dangling:
         verify.append(dangling)
+
+    # Last of the rails, because it is the only one that reads the finished card
+    # rather than the quote: the byline, the beats, the source credit and every
+    # flag the rails above added are all in the count X will do.
+    #
+    # Nothing told George a card was unpostable. render_deck has always drawn the
+    # count and reddened it past 280, and tweet_compose.draft_for has always
+    # raised it — but draft_for runs at the composer, long after the deck is
+    # read, so the deck's chip was the only warning and it carries no reason.
+    # Across the 727 cards of the fourteen archived decks to 2 November 2026,
+    # 288 are over the limit and not one carries a note. On the 2 November deck
+    # itself it is 17 of 55.
+    #
+    # A note and not a block, and emphatically not a trim: the house rule is to
+    # tighten by deleting, by hand, and a machine that shortens a quote is a
+    # machine that misquotes. The number is what George needs — a card 5 over is
+    # a word, a card 300 over is a different quote.
+    over = weighted_tweet_length(card_text) - TWEET_LENGTH_LIMIT
+    if over > 0:
+        verify.append(
+            f"{over} character(s) OVER the {TWEET_LENGTH_LIMIT} limit "
+            f"({weighted_tweet_length(card_text)} as X counts them) — it cannot be "
+            f"posted as it stands; cut by deleting, never by rewording")
 
     # Corrections are collected from the quote and the lead-in separately, so
     # the same repair can be logged twice. Dedupe while preserving order.

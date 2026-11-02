@@ -28,6 +28,10 @@ ROSTER = [
     ("derrekow",         "@DerrekOW",     "high"),    # English pro/coaching analysis
     ("nats",             "@nAts__ss",     "high"),    # English IGL/mindset streams
     ("valynfps",         "@valynfps",     "high"),    # active IGL stream
+    ("yayster",          "@yay",          "high"),    # the channel was
+    # already producing a fifth of some decks before it was ever declared
+    # here: 25 cards over three decks, every one bylined "yayster" with no
+    # flag. Declared 2 November so the roster test can see him.
     ("ardiis",           "@ARDIIS",       "high"),    # EMEA + Pacific co-streams
     ("tarik",            "@tarik",        "medium"),
     ("tenz",             "@TenZOfficial", "medium"),

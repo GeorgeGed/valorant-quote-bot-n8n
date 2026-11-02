@@ -81,6 +81,23 @@ def _flag_emoji(text: str) -> bool:
     return any(0x1F1E6 <= ord(ch) <= 0x1F1FF for ch in text)
 
 
+def _person_for(speaker: str):
+    """Resolve a handle, an alias, or a Twitch login to a roster person.
+
+    find_person() now carries the logins as roster aliases, so this is one
+    lookup in the ordinary case; the HANDLE_ALIASES fallback stays for a login
+    the supplement has not been told about yet.
+    """
+    person = find_person(speaker)
+    if person is None:
+        from image_roster import HANDLE_ALIASES
+
+        alias = HANDLE_ALIASES.get((speaker or "").lower())
+        if alias:
+            person = find_person(alias)
+    return person
+
+
 def restore_speaker_flag(draft: str, speaker: str) -> tuple[str, str]:
     """Add the speaker's flag to a byline that lost it. Returns (draft, note).
 
@@ -102,19 +119,33 @@ def restore_speaker_flag(draft: str, speaker: str) -> tuple[str, str]:
     if not header.startswith("🎙️"):
         return draft, ""
 
-    # Already flagged: the byline segment before " on " carries a flag.
+    # Already flagged, so there is nothing to restore.
+    #
+    # A check went in here on 2 November and came straight back out, and
+    # the reason is worth more than the check was. 22 cards read
+    # "🎙️ florescent 🇻🇳" while this repo's roster said
+    # Florescent 🇨🇦 with flag_verified set, nothing had ever
+    # compared the two, and that looked like a wrong flag shipping 22
+    # times in silence.
+    #
+    # The byline was right. 🇻🇳 is Ava Eugene, read off vlr.gg and
+    # written into roster_supplement.json on 29 October to override the
+    # bulk "liquipedia Category:Canadian Players" scrape — in the tree
+    # that builds the image. This repo did not have that entry, so the
+    # repo was the thing that was wrong. And flag_verified proves nothing
+    # on its own: load_roster stamps it onto every bulk-imported row, so a
+    # check that trusts it is trusting a scrape that certified itself.
+    #
+    # It could not have fired in any case. draft_structure_ok() drops a
+    # card whose byline disagrees with the live roster at collect time,
+    # one stage before polish is called, so the note would have described
+    # cards that no longer existed. A nationality check belongs where the
+    # flag is chosen, against a source that records who read it.
     before_on = header.split(" on ", 1)[0]
     if _flag_emoji(before_on):
         return draft, ""
 
-    person = find_person(speaker)
-    if person is None:
-        # A Twitch login is not a handle. Try the alias table before giving up.
-        from image_roster import HANDLE_ALIASES
-
-        alias = HANDLE_ALIASES.get(speaker.lower())
-        if alias:
-            person = find_person(alias)
+    person = _person_for(speaker)
     if person is None:
         return draft, ""
     flag = person.flag_for_card()

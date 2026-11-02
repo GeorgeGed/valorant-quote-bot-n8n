@@ -2,8 +2,8 @@
   "_meta": {
     "why": "Hand-verified roster handles that are also ordinary English, frozen into the repo. _handles_that_are_words() reads /usr/share/dict/words from the HOST: this Mac carries web2 (234,291 entries) and the production image carries wamerican (104,334), so the two disagreed about 166 handles including OXY. Behaviour that depends on which machine ran it cannot be measured or reviewed. This file is the floor both now share.",
     "built_from": "union of the host dictionary and config/roster.json, restricted to verified people",
-    "count": 123,
-    "note": "Add a handle here when a new signing's name is an English word. Removing one ungates it."
+    "count": 124,
+    "note": "Add a handle here when a new signing's name is an English word. Removing one ungates it. 'yay' was added on 2 November when the editor put yayster under monitoring: it is an ordinary interjection that is in NEITHER host dictionary, so the automatic path could never have gated it on any machine, and apply_casing was turning \"and i was like yay\" into \"And i was like Yay\" while named_player_handles sent the player Yay to Liquipedia for a card that named nobody."
   },
   "handles": [
     "abo",
@@ -127,6 +127,7 @@
     "viva",
     "wayne",
     "weber",
+    "yay",
     "york",
     "zeus"
   ]

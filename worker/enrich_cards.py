@@ -36,6 +36,7 @@ from editorial import (  # noqa: E402
     display_handle,
     is_player_entry,
     named_player_handles,
+    unknown_capitalised_names,
 )
 from standalone import judge_and_order  # noqa: E402
 from image_roster import canonical_handle, load_merged  # noqa: E402
@@ -323,6 +324,111 @@ _NOT_A_NAME = {
     "team", "teams", "group", "groups", "stage", "map", "maps", "series",
     "round", "rounds", "game", "games", "player", "players", "meta", "comp",
 }
+
+
+# George, 30 October 2026, on a Shanks card: "more problems with quote bot clezrly".
+# The card's own lead-in said "Paper Rex roster changes" and the quote underneath
+# said "Pooper Rex" twice. The proof that the transcriber had failed was already
+# inside the card, and nothing compared the two halves: the body is repaired
+# against the transcript and the lead-in is repaired on its own, so neither can
+# corroborate the other.
+#
+# This is the team-shaped sibling of near_miss_on_team above, and it inherits
+# that check's reasoning: a near-miss of a team name is a guess on its own, but a
+# near-miss of the team the card's OWN lead-in names is the same corroboration the
+# ambiguous mangling gate already demands.
+#
+# It tags, it never rewrites. "Pooper" is one word of a two-word name, so
+# substituting it produces "Paper Rex Rex"; and "Pooper Rex" is a live derisive
+# nickname, so a speaker may one day mean it. The repair tier is TEAM_MANGLINGS
+# and it stays a human's decision.
+
+# Words of a team name too generic to compare a stray against on their own:
+# "Gaming" near-misses half the roster.
+_GENERIC_TEAM_WORD = frozenset({
+    "esports", "esport", "gaming", "team", "club", "academy", "united", "the",
+    "sports", "games", "game", "global", "international", "pro",
+})
+
+
+def team_compare_forms(roster: dict) -> dict[str, list[str]]:
+    """Canonical team name -> every spelling worth comparing a stray word to.
+
+    The whole name AND its individual words, because the transcriber usually
+    mangles one word and leaves the other alone. "Pooper" scores 0.667 against
+    "Paper Rex" and is missed; against "Paper" it scores 0.80 and is caught.
+    """
+    out: dict[str, list[str]] = {}
+    for code, team in (roster.get("teams") or {}).items():
+        if not isinstance(team, dict):
+            continue
+        canonical = team.get("name", code)
+        whole = {canonical}
+        for alias in team.get("aliases") or []:
+            if alias:
+                whole.add(str(alias))
+        parts = set(whole)
+        for form in whole:
+            for token in re.findall(r"[^\W_]+", form, re.UNICODE):
+                if len(token) >= 4 and token.lower() not in _GENERIC_TEAM_WORD:
+                    parts.add(token)
+        out[canonical] = sorted(parts)
+    return out
+
+
+def _teams_named_in(lead_in: str, forms: dict[str, list[str]]) -> dict[str, list[str]]:
+    """Every team the lead-in names.
+
+    about_team() returns only the FIRST match in roster order, so on a lead-in
+    naming two teams it would compare against the wrong half.
+    """
+    haystack = strip_emoji(lead_in or "")
+    found: dict[str, list[str]] = {}
+    for canonical, spellings in forms.items():
+        for form in spellings:
+            if len(form) < 4:
+                continue
+            if re.search(rf"(?<![\w-]){re.escape(form)}(?![\w-])", haystack, re.I):
+                found[canonical] = spellings
+                break
+    return found
+
+
+def team_spelling_conflicts(lead_in: str, body: str, roster: dict,
+                            threshold: float = 0.72) -> list[tuple[str, str]]:
+    """(stray word, team the lead-in names) where the card spells one team twice.
+
+    Candidates come from unknown_capitalised_names, so the whole vocabulary of
+    ordinary words it already clears is inherited rather than rebuilt.
+
+    Measured over the 490 distinct cards in posted_cards.json and the 46 archived
+    batches: three tagged, and all three are genuine transcriber manglings —
+    "Nongsham" and "Nongshams" against a lead-in naming Nongshim (one of those
+    cards spells it correctly two sentences earlier, the transcriber disagreeing
+    with itself inside one quote), and "Loudwood would win out", where LOUD was
+    fused to the next word. The threshold is near_miss_on_team's, deliberately.
+    """
+    from difflib import SequenceMatcher
+
+    forms = team_compare_forms(roster)
+    named = _teams_named_in(lead_in, forms)
+    if not named:
+        return []
+    hits: list[tuple[str, str]] = []
+    for stray in unknown_capitalised_names(strip_emoji(body or "")):
+        best = ("", 0.0)
+        for canonical, spellings in named.items():
+            # A word the team's own name contains is not a contradiction of it:
+            # "Rex" is the half of "Pooper Rex" the transcriber got right.
+            if any(stray.lower() == form.lower() for form in spellings):
+                continue
+            for form in spellings:
+                score = SequenceMatcher(None, _loose(stray), _loose(form)).ratio()
+                if score > best[1]:
+                    best = (canonical, score)
+        if best[1] >= threshold:
+            hits.append((stray, best[0]))
+    return hits
 
 
 def _team_code(team: str, roster: dict) -> str:
@@ -615,7 +721,15 @@ def main() -> int:
             card.get("tweetDraft") or "", speaker)
         if flag_note:
             card["tweetDraft"] = polished
-            card.setdefault("_warnings", []).append(flag_note)
+            # Appended only once. Re-running enrichment over output that
+            # already carries a note is the normal workflow, not an error —
+            # --resume does it by design — and the unguarded append is how
+            # cards 5 and 45 of the 2 November deck each shipped the same
+            # VERIFY line twice. The name check 30 lines down already guards
+            # its own append this way.
+            warnings = card.setdefault("_warnings", [])
+            if flag_note not in warnings:
+                warnings.append(flag_note)
 
         # Team acronyms are cased, never expanded: "Lev's chances" shipped in
         # a real deck; the team is LEV.
@@ -634,6 +748,21 @@ def main() -> int:
         subject = about_team(card.get("leadIn", ""), card.get("verbatimQuote", ""),
                              roster, forms)
         card["aboutTeam"] = subject
+
+        # One team, two spellings, on the same card. Runs AFTER the Liquipedia
+        # check, which rebuilds the NAME CHECK warnings from scratch — so this
+        # note survives, and re-enriching an already-enriched batch cannot
+        # double it.
+        for stray, team in team_spelling_conflicts(
+            card.get("leadIn", ""), card.get("verbatimQuote", ""), roster
+        ):
+            note = (f"NAME CHECK: the quote says '{stray}'; the lead-in says "
+                    f"{team} — one team, two spellings. Listen before posting; "
+                    f"do not edit the quote.")
+            warnings = card.setdefault("_warnings", [])
+            if note not in warnings:
+                warnings.append(note)
+            card["nameUnverified"] = True
 
         # A card can be about a PLAYER rather than a team — "Oxy's best fit",
         # "Keiko from NRG". Those were getting two photos of the speaker.

@@ -40,6 +40,38 @@ from substance import (  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+def speaker_has_no_identity(login: str) -> bool:
+    """True when the deck cannot put a name or a flag on this login's cards.
+
+    The per-card note for this ("'yayster' is not in roster.json") has been
+    firing since 23 October and fired on 146 of the 727 cards in the fourteen
+    decks to 2 November — thinkingmansvalo 84, timotino07 37, yayster 25 —
+    and those 146 are exactly the cards whose byline carries no flag. Read one
+    card at a time it looks like a quibble about one quote. Read once per run it
+    is what it is: a monitored channel the desk has no identity for at all, for
+    eleven days running.
+
+    Resolution is the whole test. A person who resolves with no VERIFIED flag
+    ships flagless on purpose — no flag beats a guessed one — and is not
+    this.
+    """
+    if not isinstance(login, str):
+        # A batch is JSON written by another process. The per-streamer tally a
+        # few lines below has always tolerated a number here, and this must not
+        # become the thing that kills main() after the deck is on disk.
+        return False
+    # audit.expected_byline() strips a leading "@" before resolving, so a batch
+    # written with an X handle still bylines correctly. Calling it nameless
+    # would be an accusation about a card that carries both name and flag.
+    login = login.strip().lstrip("@")
+    if not login or login == "?":
+        return False
+    from editorial import find_person
+    from image_roster import canonical_handle
+
+    return not (find_person(login) or find_person(canonical_handle(login)))
+
+
 # Shelf life drives ranking: quotes are pulled once a day, so a match-bound
 # take is stale before anyone reads it.
 SHELF_WEIGHT = {"evergreen": 1.40, "weeks": 1.20, "days": 1.00, "hours": 0.55}
@@ -1963,6 +1995,18 @@ def main() -> int:
         print(f"  SKIPPED {note}")
     for note in batch_warnings:
         print(f"  WARNING {note}")
+    nameless = sorted(
+        (login for login in by_streamer if speaker_has_no_identity(login)),
+        key=lambda login: -by_streamer[login])
+    for login in nameless:
+        # States the fact and not a remedy. For a channel the desk has retired
+        # the remedy is not an alias, and test_editorial forbids a supplement
+        # row for one. This line reaches the job log rather than the deck, so
+        # it is an operator's signal; the test that reads setup_roster.ROSTER
+        # is what catches the next unnameable login before it ships.
+        print(f"  NO IDENTITY {login} ({by_streamer[login]} card(s)) — the "
+              f"desk cannot name this channel, so every one of those bylines "
+              f"carries the raw login and no flag.")
     return 0
 
 
