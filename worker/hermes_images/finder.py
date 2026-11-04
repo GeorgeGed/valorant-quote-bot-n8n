@@ -189,6 +189,31 @@ def group_warning(image: "Image") -> str | None:
     return f"{image.photo_id} is a GROUP shot — check the right person is centred"
 
 
+def repeat_note(subject: str, entry: dict) -> str | None:
+    """The note a card earns when its photo, or its shoot, has gone out before.
+
+    A REPEAT THE EDITOR CANNOT SEE IS A SILENT REJECTION OF GEORGE'S RULE.
+    The deck already says "0 unused speaker shoot(s) left — shoots will start repeating", once per
+    speaker. It does not say which cards repeat, or how often, so the scale is invisible: on the
+    deck of 4 November 2026, 31 of Coach Mini's 53 images were the same photograph used again, 13
+    of them from one 2023 shoot, and all three Subroza cards opened with the same frame — with no
+    card saying so. The supply cannot always be fixed; the silence can.
+    """
+    note = entry.get("_reserved")
+    if not isinstance(note, dict):
+        return None
+    was = note.get("was") or {}
+    photo_id = str(entry["id"])
+    if was.get(photo_id):
+        return (f"{photo_id} has been on a {subject} card before "
+                f"({str(was[photo_id])[:10]}) — the pool had nothing unused left")
+    for token, previous in was.items():
+        if token.startswith("shoot:") and previous:
+            return (f"{photo_id} is another frame from a {subject} shoot already used "
+                    f"({token[6:]}, last out {str(previous)[:10]}) — no unused shoot was left")
+    return None
+
+
 def person_photo_allowed(person: dict, photo: dict) -> bool:
     """Apply the small, audited image policy attached to one person.
 
@@ -247,6 +272,10 @@ class ImageFinder:
         self.whois_refusals: dict[str, int] = {}
         self._whois_refs_cache: dict[str, list] = {}
         self._warned_whois: set[str] = set()
+        # Photos the rails turned down this run. Their reservation is given back, so without
+        # this they stay the freshest thing in the pool and every later card walks them again:
+        # johnqt's pool is 193 frames and 2 cards cost 160 reservations on 4 November.
+        self._unusable: set[str] = set()
         self.rotation = Rotation(Path(os.environ.get("VQD_PHOTO_ROTATION") or (self.work / "used.json")))
         seed = os.environ.get("VQD_ROTATION_SEED")
         if seed:
@@ -325,6 +354,8 @@ class ImageFinder:
                              "account": account, "matched_on": match}
                     entry["rotation_group"] = photo_shoot_key(entry)
                     (solo if is_solo(photo, person) else group).append(entry)
+        solo = [entry for entry in solo if entry["id"] not in self._unusable]
+        group = [entry for entry in group if entry["id"] not in self._unusable]
         return newest_first(solo), newest_first(group)
 
     def _candidates_for_team(self, code: str, team_name: str) -> tuple[list[dict], list[dict]]:
@@ -667,6 +698,13 @@ class ImageFinder:
         return None
 
     def _materialise(self, entry: dict, subject: str, solo: bool) -> Image | None:
+        image = self._materialise_once(entry, subject, solo)
+        if image is None:
+            # A frame the rails refuse is refused for every card in this run, not just this one.
+            self._unusable.add(str(entry["photo"].get("id") or entry.get("id") or ""))
+        return image
+
+    def _materialise_once(self, entry: dict, subject: str, solo: bool) -> Image | None:
         photo = entry["photo"]
         raw = self.out / "_raw" / f"{photo['id']}.jpg"
         if not self.flickr.download(photo, raw):
@@ -790,11 +828,20 @@ class ImageFinder:
                 entry for entry in remaining_speaker
                 if entry["id"] not in reserved_ids
             ]
+            built, failed = [], []
             for entry in reserved:
                 image = self._materialise(
                     entry, person["handle"], entry in solo)
                 if image:
                     result.images.append(image)
+                    built.append(entry)
+                    note = repeat_note(person["handle"], entry)
+                    if note:
+                        result.warnings.append(note)
+                else:
+                    failed.append(entry)
+            if failed:
+                self.rotation.release(person["handle"], failed, built)
 
         # Riot's Flickr had none, or too few. The desk's own verified set comes first: it is hand-checked
         # and it rotates, where the wiki fallback below takes page order and remembers nothing.
@@ -876,7 +923,11 @@ class ImageFinder:
                         entry, person["handle"], entry in spare_solo)
                     if extra:
                         result.images.append(extra)
+                        note = repeat_note(person["handle"], entry)
+                        if note:
+                            result.warnings.append(note)
                         break
+                    self.rotation.release(person["handle"], [entry])
                 if len(result.images) < IMAGES_PER_CARD:
                     result.images.extend(self._curated_images(person, 1, result))
                 if len(result.images) < IMAGES_PER_CARD:
@@ -1013,6 +1064,7 @@ class ImageFinder:
                         f"no usable photo of {team_name} as a squad — using "
                         f"{person['handle']}, who plays for them")
                     return image
+                self.rotation.release(key, [entry])
         return None
 
     def pool_size(self, speaker: str) -> dict:

@@ -257,11 +257,67 @@ class Rotation:
                 bucket = data.setdefault(key.lower(), {})
                 selected = self._order_with_used(candidates, bucket)[:want]
                 for candidate in selected:
-                    bucket[str(candidate["id"])] = stamp
-                    bucket[self._group_token(candidate)] = stamp
+                    tokens = (str(candidate["id"]), self._group_token(candidate))
+                    # What release() needs to put back, and what tells the card this photo
+                    # has gone out before. Captured under the same lock as the write.
+                    candidate["_reserved"] = {
+                        "stamp": stamp,
+                        "was": {token: bucket.get(token) for token in tokens},
+                    }
+                    for token in tokens:
+                        bucket[token] = stamp
                 if selected:
                     self._write(data)
                 return selected
+            finally:
+                fcntl.flock(handle, fcntl.LOCK_UN)
+
+    def release(self, key: str, failed: list[dict],
+                shipped: list[dict] | None = None) -> int:
+        """Give back a reservation for a photo that never became a card.
+
+        A RESERVATION IS NOT A USE.
+        reserve() stamps before the photo is downloaded, cropped and identity-checked, so every
+        frame the rails then refuse was recorded as "used" and its whole shoot with it. One card
+        whose rails refuse everything marks the speaker's entire pool: measured on a 40-frame,
+        28-shoot pool, 40 photos and 28 shoots stamped for zero images. In production on
+        4 November 2026 johnqt took 160 reservations to publish 4 images and every one of his 35
+        shoots was marked used; Coach Mini's whole pool - 108 photos, 18 shoots - was marked used
+        on its first appearance in the ledger. Across 49 saved decks the ledger holds 3,931 photo
+        tokens against 1,773 photos that ever shipped. That, not Riot's library, emptied the pools.
+
+        This cannot create a repeat. A token is restored only when it still carries the stamp this
+        reservation wrote (so a concurrent worker's use is never erased) and it is restored to the
+        value it had before (so a photo that went out last week does not come back looking fresh).
+        A shoot another image on the same card did ship from is kept: pass those candidates as
+        `shipped`.
+        """
+        pending = [c for c in failed if isinstance(c.get("_reserved"), dict)]
+        if not pending:
+            return 0
+        keep = {self._group_token(c) for c in (shipped or [])}
+        lock = self.path.with_suffix(".lock")
+        with open(lock, "w") as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX)
+            try:
+                data = self._read()
+                bucket = data.get(key.lower())
+                if bucket is None:
+                    return 0
+                undone = 0
+                for candidate in pending:
+                    note = candidate.pop("_reserved")
+                    for token, previous in note["was"].items():
+                        if token in keep or bucket.get(token) != note["stamp"]:
+                            continue
+                        if previous is None:
+                            bucket.pop(token, None)
+                        else:
+                            bucket[token] = previous
+                        undone += 1
+                if undone:
+                    self._write(data)
+                return undone
             finally:
                 fcntl.flock(handle, fcntl.LOCK_UN)
 
