@@ -101,6 +101,11 @@ def build(cards: list[dict], thumb_width: int = THUMB_WIDTH,
             "id": card_id(card),
             "text": text,
             "chars": weighted_length(text),
+            # Over the limit is a PROPERTY OF THE DECK, not of one card. The
+            # per-card note (editorial.py, "OVER the ... limit") says how far;
+            # this lets the page say how many, and lets George read the live
+            # cards as one block. 34 of his 72 cards on 4 November were dead.
+            "over": max(0, weighted_length(text) - 280),
             "speaker": ((card.get("_streamer", "") + " stream")
                         if voice_hold else card.get("_streamer", "")),
             "shelf": card.get("shelfLife", ""),
@@ -178,7 +183,9 @@ def static_cards(payload: list[dict]) -> str:
         out.append(
             f'<div data-review-card="1" class="{card_class}"><div class="meta">'
             f'<b>{card["n"]}</b> · {escape(card["speaker"])} · '
-            f'{escape(card["shelf"])} · {card["chars"]} chars {hold}{name_check}</div>'
+            f'{escape(card["shelf"])} · {card["chars"]} chars'
+            f'{" · OVER by " + str(card["over"]) if card["over"] else ""} '
+            f'{hold}{name_check}</div>'
             f'{shots}<div class="text">{body}</div>{notes}</div>')
     return "".join(out)
 
@@ -284,6 +291,8 @@ TEMPLATE = r"""<!doctype html>
   <button class="filter" id="f-todo" aria-pressed="false">undecided</button>
   <button class="filter" id="f-ev"   aria-pressed="false">evergreen</button>
   <button class="filter" id="f-warn" aria-pressed="false">has warnings</button>
+  <button class="filter" id="f-post" aria-pressed="false">postable</button>
+  <button class="filter" id="f-over" aria-pressed="false">over 280</button>
 </div>
 <div id="deck"></div>
 
@@ -412,14 +421,19 @@ function decide(card, verdict, host) {
 function paintTally() {
   const yes = Object.values(state).filter(v => v === 'approved').length;
   const no  = Object.values(state).filter(v => v === 'rejected').length;
+  const over = CARDS.filter(c => c.over > 0).length;
   document.getElementById('tally').textContent =
-    `${CARDS.length} total · ${yes} approved · ${no} rejected · ${CARDS.length - yes - no} left`;
+    `${CARDS.length} total · ${CARDS.length - over} postable`
+    + (over ? ` · ${over} OVER 280 (cut by hand)` : '')
+    + ` · ${yes} approved · ${no} rejected · ${CARDS.length - yes - no} left`;
 }
 
 function visible(card) {
   if (filter === 'todo') return !state[card.id];
   if (filter === 'ev')   return card.shelf === 'evergreen';
   if (filter === 'warn') return card.notes.length > 0;
+  if (filter === 'post') return !card.over;
+  if (filter === 'over') return card.over > 0;
   return true;
 }
 
@@ -472,7 +486,8 @@ function render() {
   paintTally();
 }
 
-[['f-all','all'], ['f-todo','todo'], ['f-ev','ev'], ['f-warn','warn']].forEach(([id, key]) => {
+[['f-all','all'], ['f-todo','todo'], ['f-ev','ev'], ['f-warn','warn'],
+ ['f-post','post'], ['f-over','over']].forEach(([id, key]) => {
   document.getElementById(id).onclick = () => {
     filter = key;
     document.querySelectorAll('.filter').forEach(b =>

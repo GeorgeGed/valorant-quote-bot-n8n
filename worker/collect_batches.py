@@ -28,6 +28,7 @@ from audit import posting_digest, transcript_manifest_sha256  # noqa: E402
 from posted import drop_posted  # noqa: E402
 import newsbeat  # noqa: E402
 from safety import is_low_value_ranked_play  # noqa: E402
+from tweet_compose import TWEET_LIMIT, weighted_length as weighted_tweet_length  # noqa: E402
 from substance import (  # noqa: E402
     crosses_into_live_comms,
     is_off_topic,
@@ -1081,7 +1082,32 @@ def apply_final_priority(quotes: list[dict]) -> list[dict]:
             quote.get("_streamer", ""), quote.get("verbatimQuote") or "",
             quote.get("leadIn") or "")
         quote["_score"] = round(base * factor, 4)
-    quotes.sort(key=lambda item: -item.get("_score", 0.0))
+    # POSTABILITY IS THE FIRST SORT KEY, AND DELIBERATELY NOT A MULTIPLIER.
+    #
+    # `final_priority_multiplier` above records that every card on the deck of
+    # 28 October scored between 0.78 and 1.25 and that only the news term is
+    # big enough to decide an order. Measured across the archive the band is
+    # p10 0.653 to p90 1.535, so a multiplier small enough to be honest cannot
+    # move an over-limit card, and one large enough to move it would also sink
+    # a scoop below a tidy coaching card. A sort key does not touch `_score` at
+    # all: the news term keeps its full authority INSIDE each bucket.
+    #
+    # Measured on the 285 cards of the 46 archived batches: unpostable cards
+    # carry a mean `_score` of 1.2112 against 1.0687 for postable ones, so the
+    # order George reads today prefers the cards he cannot post by 13%.
+    #
+    # This does not shorten, drop or reword anything. Every card still ships;
+    # the over-limit ones become a contiguous block at the end carrying the
+    # note they already had, instead of being scattered through the live ones.
+    # Nothing is written onto the card: the length is recomputed here rather
+    # than stamped on, because a key persisted into the batch files that no
+    # reader ever reads is how the `_warnings` field came to be set and never
+    # displayed.
+    def _unpostable(item: dict) -> bool:
+        draft = item.get("tweetDraft") or ""
+        return weighted_tweet_length(draft) > TWEET_LIMIT
+
+    quotes.sort(key=lambda item: (_unpostable(item), -item.get("_score", 0.0)))
     return quotes
 
 # Words that carry no meaning for comparing two quotes.
