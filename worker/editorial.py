@@ -1621,6 +1621,76 @@ _FUNCTION_WORD_HANDLES = {
 
 
 @lru_cache(maxsize=1)
+def _ordinary_english_floor() -> frozenset[str]:
+    """Ordinary English that is never an unverified name.
+
+    unknown_capitalised_names decided this against a hand vocabulary of 628
+    words, so every ordinary word missing from it became "'X' is not in
+    roster.json — confirm it is a real name" on a card. George's deck of
+    4 November 2026 carried 53 of those notes and 32 were words — Instead,
+    Quite, Hoping, Acceptable, Shooting, Percentage, Relates, Watching,
+    Nowadays, People, States, Road, Fight, Live, Unlucky, Contact — which he
+    has to read past to reach the 21 that are real.
+
+    This is a VENDORED list and deliberately not the host dictionary, which is
+    the one decision here worth keeping. _handles_that_are_words reads
+    /usr/share/dict/words and has to carry a frozen floor beside it because the
+    host decides what that file is: web2 on the dev Mac has 234,291 entries,
+    wamerican in the production image 104,334, and they disagree about 166
+    handles. The same hazard bites harder here, in the opposite direction —
+    web2 contains "fluorescence", so a host-dictionary rule would go quiet on
+    the Game Changers player the transcriber rendered as "Fluorescence" on the
+    dev Mac and keep the note in production. A rare English word standing
+    capitalised mid-sentence is usually a name; a common one is usually the
+    transcriber's stray capital. Only the common ones belong here, by hand,
+    each one measured off a real deck.
+    """
+    vendored = Path(__file__).with_name("english_floor.json")
+    if not vendored.exists():
+        return frozenset()
+    try:
+        return frozenset(
+            w.lower() for w in
+            json.loads(vendored.read_text(encoding="utf-8")).get("words", [])
+            if w
+        )
+    except (ValueError, OSError):
+        return frozenset()  # a damaged floor degrades to the hand vocabulary
+
+
+# A capital standing in a name's grammatical slot is a name even when it spells
+# an ordinary word, so the floor must not clear it. This is the guard for the
+# day a player is handled "Contact" or "Live" — both are on the floor, and both
+# are plausible handles.
+#
+# Bound by shape, not by vocabulary. A bare comma is NOT a name slot: it is a
+# clause break far more often, and admitting it reported Sunset, Breach and
+# Chamber off "For instance, Sunset Gecko" and "Like, Breach was never good".
+# "like" is absent for the same reason — these speakers use it as filler several
+# times a sentence.
+_NAME_SLOT = re.compile(
+    r"\b(?:from|about|against|versus|vs|beat|beating|replacing|signed|signing)"
+    r"\s+([A-Z][a-zA-Z0-9]{2,})\b"
+)
+_NAME_POSSESSIVE = re.compile(r"\b([A-Z][a-zA-Z0-9]{2,})['\u2019]s\b")
+# A capital joined to another capital by "and" or a comma is a roster being
+# listed: "Crashy, Saucy, and Tens", "on OP and Razor". The left-hand token may
+# be two characters, because team and agent short names are ("OP", "T1", "G2").
+_NAME_LIST = re.compile(
+    r"\b[A-Z][a-zA-Z0-9]{1,}\b\s*(?:,\s*|\s+and\s+)([A-Z][a-zA-Z0-9]{2,})\b"
+)
+
+
+def names_in_name_slots(text: str) -> set[str]:
+    """Capitalised tokens standing where only a name can stand."""
+    out: set[str] = set()
+    for pattern in (_NAME_SLOT, _NAME_POSSESSIVE, _NAME_LIST):
+        for match in pattern.finditer(text or ""):
+            out.add(match.group(1))
+    return out
+
+
+@lru_cache(maxsize=1)
 def _handles_that_are_words() -> frozenset[str]:
     """Roster handles that collide with ordinary English.
 
@@ -2369,10 +2439,21 @@ def unknown_capitalised_names(text: str) -> list[str]:
     ):
         mid_sentence.add(match.group(1))
 
+    # Computed once for the whole quote rather than per word.
+    name_slots = names_in_name_slots(text)
+    floor = _ordinary_english_floor()
+
     found: list[str] = []
     for word in mid_sentence:
         low = word.lower()
+        # The roster and the hand vocabulary clear a word outright. The hand
+        # vocabulary holds the agents, maps and gaming words, and one of those
+        # standing after "and" is not a signing.
         if low in known or ordinary(low) or word in found:
+            continue
+        # The floor is wider and therefore conditional: an ordinary word only
+        # loses its note when nothing about its position says "name".
+        if low in floor and word not in name_slots:
             continue
         # The speaker's own casing, used against the capital rather than for it.
         # A word this quote ALSO says in lower case is a word, and the capital is

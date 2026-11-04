@@ -1,0 +1,29 @@
+{
+  "_comment": "Common English that unknown_capitalised_names must not report as an unverified name. Vendored, never the host dictionary: see _ordinary_english_floor in editorial.py for why a host dictionary would go quiet on a real name like 'Fluorescence' on one machine and not the other. Every word here was a real note on George's deck of 4 November 2026. Words a transcriber capitalises by accident are common; a rare word standing capitalised mid-sentence is usually a name, so rare words are deliberately absent.",
+  "words": [
+    "acceptable",
+    "changers",
+    "contact",
+    "counter",
+    "fight",
+    "game",
+    "hopefully",
+    "hoping",
+    "instead",
+    "internationals",
+    "live",
+    "new",
+    "nowadays",
+    "people",
+    "percentage",
+    "quite",
+    "relates",
+    "road",
+    "shooting",
+    "states",
+    "strike",
+    "united",
+    "unlucky",
+    "watching"
+  ]
+}
