@@ -562,7 +562,11 @@ def extract_candidates(
             if beatless:
                 review_notes = review_notes + [beatless]
             # Three sentences cross a speaker turn more often than one did.
-            asked = swallowed_question_note(card.quote)
+            # The TITLE has to reach the rail. The co-host half of this note is
+            # a claim about the SOURCE, and without the title it was asserted
+            # from a question mark: 442 of 4,748 stored cards, 213 of them on a
+            # stream the register calls solo.
+            asked = swallowed_question_note(card.quote, stream_title)
             if asked:
                 review_notes = review_notes + [asked]
 
@@ -688,7 +692,8 @@ def extract_candidates(
             beatless = unpunctuated_card_note(quote, beats)
             if beatless:
                 fresh = fresh + [beatless]
-            asked = swallowed_question_note(quote)
+            asked = swallowed_question_note(
+                quote, card.get("streamTitle") or "")
             if asked:
                 fresh = fresh + [asked]
             card["verify"] = notes + [n for n in fresh if n not in notes]

@@ -740,7 +740,70 @@ def unpunctuated_card_note(text: str, evidence: BeatEvidence | None) -> str | No
     )
 
 
-def swallowed_question_note(text: str) -> str | None:
+# ------------------------------------------------------- the source register
+#
+# Whether a second microphone is in the audio is a fact about the SOURCE, not
+# about the words, and the rail below used to assert it from a question mark
+# alone. attribution.is_watch_party is the register this codebase already
+# keeps for that question — it is what inverts the burden of proof on a
+# #VCTWatchParty — and a title's own "w/", "duo", "ft." or "interview" credit
+# is the same kind of evidence for a party. Shape, not topic: no esports
+# vocabulary appears here, so the register cannot be fooled by what the stream
+# happens to be about.
+#
+# Measured over the 445 distinct (login, title) pairs in the 530 candidate
+# work files: 99 titles are watch parties, 14 more declare a second mic
+# ("100T DUO GRINDING RANKED w/ ASUNA", "SEN ss2johnqt // duo w/ oxydize",
+# "COACH 5 STACK SUPERTEAM w/ sliggy neil weber doombros"), and the rest are
+# solo. This is deliberately NOT a per-login list: a streamer is co-hosted on
+# the VODs where his own title says he is, not for ever.
+SECOND_MIC_TITLE = re.compile(
+    r"\bw/\s*\S|\bwith\s+@|\bduos?\b|\btrio\b|\b\d\s*stack\b|"
+    r"\bft\.?\s*\S|\bfeat(?:uring)?\.?\s*\S|\bco-?host\b|"
+    r"\bpodcast\b|\binterview\b|\bguests?\b",
+    re.I,
+)
+
+
+def source_register(stream_title: str) -> tuple[str, str]:
+    """Is a second microphone in this source's audio: "second_mic"/"solo"/"unknown".
+
+    "unknown" is the honest answer when no title reached the rail, and it is
+    not the same answer as "solo": a caller that forgets to pass the title is
+    told so on the card instead of quietly receiving the solo verdict.
+    """
+    title = str(stream_title or "").strip()
+    if not title:
+        return "unknown", ""
+    # A co-stream is read off the register attribution already keeps. If that
+    # module cannot be imported the title test below still stands on its own:
+    # giving up here would answer "unknown" for every card and put the old
+    # noise straight back.
+    try:
+        from attribution import is_watch_party
+    except Exception:          # pragma: no cover - attribution always imports
+        is_watch_party = None
+    if is_watch_party is not None and is_watch_party(title):
+        return "second_mic", "this VOD is a co-stream, so the broadcast is in the audio"
+    declared = SECOND_MIC_TITLE.search(title)
+    if declared:
+        return "second_mic", f"the title declares a second mic ({declared.group(0).strip()!r})"
+    return "solo", "a solo stream by its own title"
+
+
+def self_answered_question(text: str) -> tuple[str, str] | None:
+    """The first punctuated question with speech after it, and that speech."""
+    body = str(text or "").strip()
+    parts = [p for p in re.split(r"(?<=[.!?])\s+", body) if p.strip()]
+    if len(parts) < 2:
+        return None
+    for index, part in enumerate(parts[:-1]):
+        if part.rstrip().endswith("?"):
+            return part.strip(), parts[index + 1].strip()
+    return None
+
+
+def swallowed_question_note(text: str, stream_title: str = "") -> str | None:
     """Warn when a quote may contain the interviewer's question, not the speaker's.
 
     These transcripts carry no speaker markers, and asking for three sentences
@@ -782,26 +845,97 @@ def swallowed_question_note(text: str) -> str | None:
     it is the same trap as the overlap gate, which the sweep that followed
     found 81% wrong — so it stays a note, and the note names the question and
     the answer so George can settle it by eye.
+
+    THE PUNCTUATED ROUTE WAS NOT A ROUTE. It fired on any non-final sentence
+    ending in "?" — no second person, no answer, no source — and then asserted
+    "a host that is usually two people talking", which is a claim about the
+    CHANNEL that nothing in the text can support. Measured over the 4,748
+    stored cards in the 530 candidate work files, 4 November 2026:
+
+        fires on                                      accepted   rejected
+        punctuated "?"                                442/4,707   801/13,814
+        crosses_a_speaker_turn (the shape route)       175/4,707   396/13,814
+
+    It fires MORE often on quotes the desk ACCEPTED (9.4%) than on quotes it
+    threw away (5.8%), which is the signature of a rail measuring "this is a
+    take with a question in it" rather than a turn crossing. Of the 321
+    accepted spans it flagged that the shape route does not, 282 (88%) carry
+    none of the three second-voice tells this file already knows — no "you"
+    aimed at anybody, no tag question, no bare "Nope" answering — and 0 carry
+    any attribution.CONVERSATION tell. 213 of the 281 notes actually stored on
+    cards sit on a title the register below calls solo, so the sentence was
+    false on its face; and reading the real transcript window around all 281,
+    attribution.check_card finds anything at all to say about the voice on 25.
+
+    On George's deck of 4 November it fired on 14 of 72 cards, including
+    ardiis's "CS 2 is so shit, bro. So shit. Why? Because CS GO is 10 times
+    the game CS 2 will ever be" and tarik's "So help me God, they nerfed the
+    Odin now? I'll legit freak out" — one voice each, on ranked and chatting
+    titles. Of the 27 candidates in that run carrying the note, 5 are
+    corroborated by the shape route, 2 are on a title that declares a duo, and
+    20 are a solo streamer answering his own question, which is the format.
+
+    So: the shape route speaks FIRST — it used to be shadowed, and the 121
+    accepted spans that trip both routes all got the weaker sentence, which
+    names no answer — and the co-host claim is only made when the SOURCE
+    REGISTER says a second microphone is in this audio. Across the 4,748
+    stored cards that takes the co-host sentence from 442 to 111, every one of
+    the 111 on a title that is a co-stream (99 of the 445 titles) or declares
+    a duo, a stack or an interview (14). The number of cards carrying a
+    two-voice warning WITH evidence rises from 55 to 176. 210 cards lose a
+    note; all 210 are the punctuation-only claim on a solo title and none of
+    them carried the shape route's wording, and no card gains a note it did
+    not have. On the 3-4 November batches the 27 stored notes become 5 shape
+    notes, 2 register notes and 20 silences.
+
+    Not rejecting, still: 1 plausible case in the newest run is a bare
+    "Which guy? Which guy? Stalker." on a solo title, which only the window
+    can settle. Extending the shape route to fire on any bare yes/no answer
+    would reach 24 more accepted spans and almost all of them are the streamer
+    answering his own chat ("Do I think MiniBoo is good enough for Tier 2?
+    Yes, obviously"), so that bound was measured and left out.
     """
     body = str(text or "").strip()
     if not body:
         return None
-    parts = [p for p in re.split(r"(?<=[.!?])\s+", body) if p.strip()]
-    asked = [p for p in parts[:-1] if p.rstrip().endswith("?")] if len(parts) >= 2 else []
-    if asked:
-        return (
-            "this quote asks a question and then answers it — on a stream with a "
-            f"host that is usually two people talking ({asked[0].strip()[:60]!r}). "
-            "Check who asked before posting."
-        )
+    pair = self_answered_question(body)
     crossed, why = crosses_a_speaker_turn(body)
-    if crossed:
+    if crossed and pair is None:
         return (
             f"this may be two people, not one: {why}. The transcriber left no "
             "question mark to go on, so listen to the clip and check nobody "
             "else is speaking before posting."
         )
-    return None
+    if crossed:
+        # The mark IS there on these spans, so do not tell George it is
+        # missing. That sentence was written for the unpunctuated route, and
+        # 121 of the 176 notes this rail emits are these spans: reading "the
+        # transcriber left no question mark" on a card that carries a "?" is
+        # the same kind of unfounded claim this change exists to remove.
+        return (
+            f"this may be two people, not one: {why}. Read the question with "
+            "the answer and check who asked before posting."
+        )
+    if pair is None:
+        return None
+    question, answer = pair
+    register, register_why = source_register(stream_title)
+    if register == "solo":
+        # A solo streamer reading a question aloud and answering it is the
+        # dominant format on these channels, not a second speaker.
+        return None
+    if register == "second_mic":
+        return (
+            "this quote asks a question and then answers it, and "
+            f"{register_why} — {question[:60]!r} answered by {answer[:40]!r}. "
+            "Check who asked before posting."
+        )
+    return (
+        "this quote asks a question and then answers it "
+        f"({question[:60]!r} answered by {answer[:40]!r}), and no stream title "
+        "reached this rail, so the desk cannot tell whether this source has a "
+        "second microphone. Check who asked before posting."
+    )
 
 
 # ---------------------------------------------------------------- one voice
