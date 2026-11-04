@@ -45,6 +45,73 @@ AGENT_VARIANTS: tuple[str, ...] = ("kay/o", "harbour", "brim")
 AGENT_NAMES: frozenset[str] = frozenset(AGENTS + AGENT_VARIANTS)
 
 
+# The maps and the guns, on the same footing as the agents above and for the
+# same measured reason. Each list was written out THREE times — collect_batches
+# .NAMED_MAP / .GUN_NAME, substance.VALORANT_TERMS and
+# editorial.NOT_A_NAME_VOCABULARY — and they agree today only by luck: two of
+# the three still carry "summit", which has never been a VALORANT map, and none
+# of them carries the knife.
+MAPS: tuple[str, ...] = (
+    "ascent", "bind", "breeze", "fracture", "haven", "icebox", "lotus",
+    "pearl", "split", "sunset", "abyss", "corrode",
+)
+GUNS: tuple[str, ...] = (
+    "classic", "shorty", "frenzy", "ghost", "sheriff", "stinger", "spectre",
+    "bucky", "judge", "bulldog", "guardian", "phantom", "vandal", "marshal",
+    "outlaw", "operator", "ares", "odin",
+)
+
+
+def _loose_fold(name: str) -> str:
+    """enrich_cards._loose, minus the Finnish J rule which no agent needs.
+
+    Whisper doubles and undoubles letters and swaps the consonants that sound
+    alike, so "Gecko" and "Gekko" both fold to "geko" while Jett and Yoru stay
+    themselves. Duplicated rather than imported because editorial imports this
+    module and enrich_cards imports editorial.
+    """
+    import re as _re
+
+    text = _re.sub(r"[^a-z0-9]", "", str(name).lower())
+    text = (text.replace("ph", "f").replace("ck", "k").replace("c", "k")
+                .replace("z", "s").replace("w", "v"))
+    return _re.sub(r"(.)\1+", r"\1", text)
+
+
+# folded spelling -> (what to call it, what kind of thing it is). The index the
+# name rails consult to answer "this is not a player at all".
+THINGS_BY_FOLD: dict[str, tuple[str, str]] = {}
+for _n in AGENTS:
+    THINGS_BY_FOLD[_loose_fold(_n)] = ("KAY/O" if _n == "kayo" else _n.title(),
+                                       "agent")
+for _n in MAPS:
+    THINGS_BY_FOLD[_loose_fold(_n)] = (_n.title(), "map")
+for _n in GUNS:
+    THINGS_BY_FOLD[_loose_fold(_n)] = (_n.title(), "weapon")
+del _n
+
+
+def misheard_thing(word: str) -> tuple[str, str]:
+    """(canonical, kind) when `word` is a mis-spelling of an agent, map or gun.
+
+    ("", "") for a word that is not one, and for the canonical spelling itself —
+    a card that says "Gekko" is correct and must draw no note.
+
+    Equality on the fold, never a ratio: a difflib near-miss against this list
+    was measured over the 502 archived bodies and is wrong more often than right
+    at every threshold that reaches today's cases. Measured cost of this
+    function: 0 of 165 flagged tokens over that corpus, 0 vocabulary words, and
+    2 of the 4120 roster spellings ('geekkooo' and 'jet'), both of which the
+    roster check upstream clears before this is ever consulted.
+    """
+    found = THINGS_BY_FOLD.get(_loose_fold(word))
+    if not found:
+        return "", ""
+    if word.lower() in (found[0].lower(), found[0].lower().replace("/", "")):
+        return "", ""  # the canonical spelling, which is not a mangling
+    return found
+
+
 def alternation(extra: tuple[str, ...] = ()) -> str:
     """The agents as a regex alternation fragment, longest first.
 

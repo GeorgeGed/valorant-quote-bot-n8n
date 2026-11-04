@@ -26,6 +26,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 from audit import posting_digest, transcript_manifest_sha256  # noqa: E402
 from posted import drop_posted  # noqa: E402
+from agents import alternation as _agent_alternation  # noqa: E402
 import newsbeat  # noqa: E402
 from safety import is_low_value_ranked_play  # noqa: E402
 from tweet_compose import TWEET_LIMIT, weighted_length as weighted_tweet_length  # noqa: E402
@@ -1376,10 +1377,19 @@ def shared_phrase_owner(
 # surprised they Haven't buffed him at all" as the map Haven and the card
 # escaped the gate.
 _SUBJECT_END = r"(?![\w'])"
+# Built from agents.py, which exists because this list had been written out
+# four times and each copy went stale on its own. This was the FIFTH and it was
+# missed: it still lacked Hush, who shipped on 18 October 2026, so every card
+# about the newest agent fell through the subject gate with no symptom.
+# AGENT_NAME.search("Hush is the most broken agent in the game") was False while
+# the same sentence about Gekko or Waylay was True.
+#
+# ("sky",) is the one spelling this file needs that agents.py does not carry:
+# the transcriber writes Skye as "Sky". It is passed as `extra` rather than
+# added to AGENT_VARIANTS, because the variants are spellings a PERSON writes
+# and this one is a mishearing.
 AGENT_NAME = re.compile(
-    r"\b(?:Astra|Breach|Brimstone|Chamber|Clove|Cypher|Deadlock|Fade|Gekko|"
-    r"Harbor|Iso|Jett|KAY/?O|Killjoy|Neon|Omen|Phoenix|Raze|Reyna|Sage|"
-    r"Skye|Sky|Sova|Tejo|Viper|Vyse|Waylay|Yoru)" + _SUBJECT_END,
+    r"\b(?:" + _agent_alternation(("sky",)) + r")" + _SUBJECT_END,
     re.I,
 )
 GUN_NAME = re.compile(

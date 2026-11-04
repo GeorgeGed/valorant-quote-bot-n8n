@@ -47,7 +47,7 @@ from liquipedia_names import (  # noqa: E402
     load_or_refresh,
 )
 from source_credit import credit_line  # noqa: E402
-from agents import AGENT_NAMES  # noqa: E402
+from agents import AGENT_NAMES, GUNS, MAPS  # noqa: E402
 from substance import repair_names  # noqa: E402
 from attribution import check_card, is_watch_party  # noqa: E402
 
@@ -431,6 +431,186 @@ def team_spelling_conflicts(lead_in: str, body: str, roster: dict,
     return hits
 
 
+_PERSON_FORM_INDEX: tuple[dict, tuple[dict[str, str], list[tuple[str, str]]]] | None = None
+
+
+def _person_form_index(roster: dict) -> tuple[dict[str, str], list[tuple[str, str]]]:
+    """(single-word form -> handle, [(multi-word form, handle)]).
+
+    Built once per roster rather than walked per card. Scanning all 3793 players
+    with a regex per form cost 17.3 ms a card against team_spelling_conflicts'
+    0.4, measured over the 234 archived lead-in + quote pairs; with the index it
+    is 0.04.
+    """
+    global _PERSON_FORM_INDEX
+    if _PERSON_FORM_INDEX and _PERSON_FORM_INDEX[0] is roster:
+        return _PERSON_FORM_INDEX[1]
+    single: dict[str, str] = {}
+    multi: list[tuple[str, str]] = []
+    for entry in (roster.get("players") or []):
+        handle = str(entry.get("handle") or "").strip()
+        if len(handle) < 3:
+            continue
+        for form in [handle] + [str(a) for a in (entry.get("aliases") or []) if a]:
+            low = form.strip().lower()
+            if len(low) < 3:
+                continue
+            if re.fullmatch(r"[\w'’-]+", low):
+                single.setdefault(low, handle)
+            else:
+                multi.append((low, handle))
+    index = (single, multi)
+    # Memoised on the caller's own roster object rather than inside it: the
+    # roster is shared and the batch is what gets written out, so nothing of
+    # ours belongs in it.
+    _PERSON_FORM_INDEX = (roster, index)
+    return index
+
+
+def _people_named_in(lead_in: str, roster: dict) -> dict[str, set[str]]:
+    """handle -> every spelling the roster knows for it, for each person the
+    lead-in names. The person-shaped sibling of _teams_named_in."""
+    plain = strip_emoji(lead_in or "")
+    single, multi = _person_form_index(roster)
+    # The guards about_person already carries, and which this rail cannot do
+    # without. Measured over the 234 archived lead-in + quote pairs: without
+    # them the lead-in "names" a person 47 times and about 45 are ordinary
+    # words or game nouns - AfteR x10, Impact x4, Luke x3, OuTLaW x3 (the gun),
+    # Neon x3 (the agent), Will x3, Loss x3, spike - and the rail raised 7
+    # false notes (fakes->Fake, outlaws->OuTLaW, lose/lost->Loss x4,
+    # plucked->Luke). With them: zero. enrich_cards.py:206 records this exact
+    # failure by name: "'slowly improving' is not TYLOO's slowly".
+    #
+    # A word handle is dropped as a comparison TARGET as well as a source,
+    # which is what kills outlaws->OuTLaW and plucked->Luke.
+    try:
+        from editorial import _handles_that_are_words
+        word_handles = _handles_that_are_words()
+    except Exception:  # noqa: BLE001 - no editorial config: no note, never a crash
+        return {}
+    things = {n.lower() for n in AGENT_NAMES} | set(MAPS) | set(GUNS)
+    handles: set[str] = set()
+    for match in re.finditer(r"[\w'’-]{3,}", plain):
+        token = match.group(0)
+        low = token.lower()
+        found = single.get(low)
+        if not found:
+            # The token class holds the apostrophe, so a possessive arrives
+            # whole: "on Karon's baiting" tokenises to "karon's" and misses.
+            # That is not an edge case — the desk's lead-ins are overwhelmingly
+            # possessive ("on Luxio's lurking impact", "on LOUD's attack
+            # approach"), so without this the rail is silent on almost every
+            # card it exists for. Measured: 0 of 4 real spellings caught
+            # before, 4 of 4 after, and the false-note corpus stays at zero.
+            bare = re.sub(r"['’]s$", "", low)
+            if bare == low:
+                continue
+            low, found = bare, single.get(bare)
+            if not found:
+                continue
+        if low in _AMBIGUOUS_HANDLES or found.lower() in _AMBIGUOUS_HANDLES:
+            continue
+        if low in things or found.lower() in things:
+            continue
+        if low in word_handles or found.lower() in word_handles:
+            continue
+        handles.add(found)
+    low_all = plain.lower()
+    for form, handle in multi:
+        if form in low_all:
+            handles.add(handle)
+    if not handles:
+        return {}
+    named: dict[str, set[str]] = {}
+    for entry in (roster.get("players") or []):
+        handle = str(entry.get("handle") or "").strip()
+        if handle not in handles:
+            continue
+        named[handle] = {
+            f.strip().lower()
+            for f in [handle] + [str(a) for a in (entry.get("aliases") or []) if a]
+            if len(f.strip()) >= 3
+        }
+    return named
+
+
+def person_spelling_conflicts(lead_in: str, body: str, roster: dict,
+                              threshold: float = 0.80) -> list[tuple[str, str]]:
+    """(stray word, person the lead-in names) where the card spells one PERSON
+    twice.
+
+    team_spelling_conflicts above has caught this for teams since 30 October and
+    is the only rail that fired on George's deck of 4 November: card 23 said
+    "Louder" of LOUD and drew the right note, while cards 8 ("Caron" of Karon)
+    and 67 ("Luxio" of lukxo) drew only "is not in roster.json", because the
+    thing mangled was a person and this function did not exist.
+
+    Case-INSENSITIVE, unlike every other name rail in the desk, which all read
+    unknown_capitalised_names and therefore see nothing in a quote the
+    transcriber left in lower case. Lowering case for the general rail was
+    measured and rejected — it takes one deck's roster notes from 21 to 84 — but
+    the comparison here is against the one or two people the card's OWN lead-in
+    names, so the search space is a handful of spellings rather than 4120.
+    Measured over the 234 lead-in + quote pairs of the 46 archived batches: ZERO
+    notes at this threshold, and 'Caron' scores 1.00 against Karon (_loose maps
+    c to k) and 'Luxio' 0.80 against lukxo. The ordinary-word filter is
+    load-bearing and not decoration: without it the same corpus raises three
+    false notes, 'bro' against brawk twice and 'than' against Ethan.
+
+    It does NOT reach card 43, where the lead-in says saadhak and the quote says
+    "sassy": that folds to 0.40 against saadhak and 1.00 against Sacy, a
+    DIFFERENT player, so no rail may resolve it and the house rule forbids
+    guessing. Nothing here may be widened to reach it: a case-insensitive scan
+    of the body against anything broader than the lead-in's own people raises
+    1299 candidates on 661 distinct tokens over those same 234 cards, "playing",
+    "says", "player", "game" and "year" among them.
+    """
+    from difflib import SequenceMatcher
+
+    named = _people_named_in(lead_in, roster)
+    if not named:
+        return []
+    try:
+        from editorial import (CLOSED_CLASS_WORDS, GAMING_ACRONYMS,
+                               NOT_A_NAME_VOCABULARY, _ordinary_english_floor,
+                               roster_name_forms)
+        known = roster_name_forms()
+        ordinary = (NOT_A_NAME_VOCABULARY | CLOSED_CLASS_WORDS
+                    | GAMING_ACRONYMS | _ordinary_english_floor())
+    except Exception:  # noqa: BLE001 - no editorial config: no note, never a crash
+        return []
+    hits: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    for raw in re.findall(r"[A-Za-z][A-Za-z0-9’']{2,}",
+                          strip_emoji(body or "")):
+        # Same possessive trap as the lead-in side: the token class holds the
+        # apostrophe, so "Luxio's being aggressive" arrives as "luxio's" and
+        # scores 0.67 against "lukxo" instead of the 0.80 the bare name
+        # reaches. The quotes on this desk are full of possessives, so without
+        # this the rail is silent on exactly the cards it was written for.
+        # The bare name is also what George should read in the note.
+        token = re.sub(r"['’]s$", "", raw)
+        if len(token) < 3:
+            continue
+        low = token.lower()
+        if low in seen:
+            continue
+        seen.add(low)
+        if low in known or low in ordinary:
+            continue  # a real handle or alias, or ordinary English
+        best = ("", 0.0)
+        for handle, spellings in named.items():
+            if low in spellings:
+                continue
+            for form in spellings:
+                score = SequenceMatcher(None, _loose(token), _loose(form)).ratio()
+                if score > best[1]:
+                    best = (handle, score)
+        if best[1] >= threshold:
+            hits.append((token, best[0]))
+    return hits
+
+
 def _team_code(team: str, roster: dict) -> str:
     """The roster's code for a team name. teams is keyed BY code, with the
     display name and aliases inside, so the lookup runs the other way round."""
@@ -759,6 +939,22 @@ def main() -> int:
             note = (f"NAME CHECK: the quote says '{stray}'; the lead-in says "
                     f"{team} — one team, two spellings. Listen before posting; "
                     f"do not edit the quote.")
+            warnings = card.setdefault("_warnings", [])
+            if note not in warnings:
+                warnings.append(note)
+            card["nameUnverified"] = True
+
+        # One PERSON, two spellings. Same place and same idempotence as the team
+        # check above, because it is the same fault about a different kind of
+        # noun — cards 8 and 67 of the 4 November deck.
+        for stray, who in person_spelling_conflicts(
+            card.get("leadIn", ""), card.get("verbatimQuote", ""), roster
+        ):
+            note = (f"NAME CHECK: the quote says '{stray}'; the lead-in says "
+                    f"{display_handle(who)} — one person, two spellings. The "
+                    f"quote keeps '{stray}': post it as it stands if the "
+                    f"mis-spelling reads, and drop or re-cut the card if it does "
+                    f"not. Do not edit the quote.")
             warnings = card.setdefault("_warnings", [])
             if note not in warnings:
                 warnings.append(note)

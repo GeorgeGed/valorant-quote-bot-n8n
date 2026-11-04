@@ -31,6 +31,7 @@ import sys as _sys
 
 _sys.path.insert(0, str(Path(__file__).resolve().parent))
 from agents import AGENT_NAMES  # noqa: E402
+from agents import misheard_thing  # noqa: E402
 from substance import (  # noqa: E402
     VALORANT_TERMS,
     makes_a_checkable_record_claim,
@@ -891,11 +892,40 @@ def validated_identifications(
         canonical = display_handle(entry.get("handle") or handle)
         accepted.append((spoken, canonical, flag))
         if spoken.lower() != canonical.lower():
-            notes.append(
-                f"the speaker said '{spoken}' and the model read it as "
-                f"{canonical} {flag} — the quote keeps '{spoken}'; confirm "
-                f"the person before posting"
-            )
+            # Two different notes, because they carry different certainty and
+            # the decision differs. "tens" is a hand-verified ALIAS of TenZ in
+            # roster.json — 90 of the roster's 188 aliases are transcriber
+            # manglings recorded on purpose — so for card 4 of the 4 November
+            # deck the desk KNEW who was meant and still said "confirm the
+            # person before posting", which names no action. Where the spelling
+            # is not a registered alias the identification is the model's word
+            # alone, and that has to read differently.
+            #
+            # Both branches keep the phrase "read it as":
+            # test_identified_players.py:92 asserts it, and it is the clause
+            # that tells George the model touched this card at all.
+            registered = {
+                str(alias).strip().lower()
+                for alias in (entry.get("aliases") or []) if alias
+            }
+            if spoken.lower() in registered:
+                notes.append(
+                    f"the speaker said '{spoken}' and the model read it as "
+                    f"{canonical} {flag} — roster.json lists '{spoken}' as a known "
+                    f"mis-spelling of {canonical}, so the person is not in doubt, "
+                    f"only the spelling is. The quote keeps '{spoken}': post it as "
+                    f"it stands if the mis-spelling reads, and drop or re-cut the "
+                    f"card if it does not. Do not edit the quote."
+                )
+            else:
+                notes.append(
+                    f"the speaker said '{spoken}' and the model read it as "
+                    f"{canonical} {flag} on its own word — roster.json does not "
+                    f"list '{spoken}' as a spelling of {canonical}. Listen to the "
+                    f"clip and confirm it is {canonical} before posting; if it is, "
+                    f"the quote still keeps '{spoken}', so drop or re-cut the card "
+                    f"rather than correcting it. Do not edit the quote."
+                )
     return accepted, notes
 
 
@@ -2071,6 +2101,57 @@ SUSPECT_TEAM_MANGLINGS = [
 ]
 
 
+# Caption manglings of AGENTS, MAPS and GUNS. The sibling of the team table
+# above, and the gap it closes: an agent is not in roster.json and never will
+# be, so every mis-heard agent arrived as "'Kayle' is not in roster.json —
+# confirm it is a real name", which sends George to look up a player who does
+# not exist. George's deck of 4 November 2026: #15 and #48 said "Kayle" for the
+# agent KAY/O, #41 said "Corotta" for the map Corrode, and the only rail that
+# fired on any of the seven mangled names that morning was
+# team_spelling_conflicts on #23, because LOUD happens to be a team.
+#
+# Hand patterns and not a fuzzy match, measured. Over the 502 distinct bodies of
+# the 46 archived batches and posted_cards.json, a difflib near-miss against the
+# agent/map/gun list is wrong more often than right at every usable threshold:
+# at 0.70 it raises 7 notes of which 3 are false (Heaven is a real callsite,
+# "Flaude" is LOUD and "Abista" is a CS map), and it catches NEITHER of today's
+# cases — Kayle scores 0.67 against kayo and Corotta 0.57 against corrode. The
+# threshold that reaches Corotta tags 74 of the 165 flagged tokens in that
+# corpus, Iowa->iso, Jordan->odin, Spain->split and Bandit->bind among them.
+#
+# Every pattern below fires ZERO times across those 502 bodies and shadows zero
+# of the 4120 roster spellings, and agents.misheard_thing carries the general
+# case so a new agent needs no entry here.
+SUSPECT_VALORANT_MANGLINGS = [
+    # "you cannot play Kayle into that comp" — cards 15 and 48.
+    (re.compile(r"\bkayl?e+\b|\bkay\s?el\b|\bcayo\b", re.I), "KAY/O", "agent"),
+    # "they keep putting Corotta in the pool" — card 41. Written out rather than
+    # as cor+od[ae], which also matches the CORRECT spelling "Corrode".
+    (re.compile(r"\bcor+ot+a\b|\bcorroda\b|\bcorode\b|\bkor+od[ae]\b", re.I),
+     "Corrode", "map"),
+    # Also reached by agents.misheard_thing, which folds gecko and gekko
+    # together; kept here so the note fires on a lower-case quote too.
+    (re.compile(r"\bgecko\b", re.I), "Gekko", "agent"),
+    # Razer the mouse brand is spelt with an e and is deliberately not matched;
+    # "a razor thin margin" is the one ordinary use and is excluded by hand.
+    (re.compile(r"\brazor\b(?!\s*(?:thin|sharp|edge|blade|wire))", re.I),
+     "Raze", "agent"),
+]
+
+
+def not_a_player_note(heard: str, thing: str, kind: str) -> str:
+    """The note for a mis-heard agent, map or gun.
+
+    Says what the thing is and what to DO, which is the whole difference between
+    this and the note card 4 drew: "confirm the person before posting" names no
+    action, so it reads as "check this" and the card shipped as it stood.
+    """
+    return (f"the quote says '{heard}'; there is no player of that name — it is "
+            f"the {kind} {thing} mis-heard. The quote keeps '{heard}': listen "
+            f"before posting, and drop the card if the mis-spelling makes it "
+            f"unreadable. Do not edit the quote.")
+
+
 def detect_name_manglings(text: str) -> list[str]:
     """Names that look mangled by the captions.
 
@@ -2086,6 +2167,17 @@ def detect_name_manglings(text: str) -> list[str]:
                 f"captions may have mangled '{match.group(0).strip()}' "
                 f"— likely '{likely}'. Listen before posting; do not edit the quote."
             )
+    # Agents, maps and guns. A regex on the raw body rather than a pass over
+    # unknown_capitalised_names, so the note survives a quote the transcriber
+    # left in lower case — which is how card 48 read.
+    for pattern, likely, kind in SUSPECT_VALORANT_MANGLINGS:
+        # finditer, not search: one pattern reaches two spellings in one body
+        # ("Kayle ... and Cayo"), and the roster-note wire-in skips every name
+        # this table matches. A single note here would leave the second name
+        # with nothing said about it at all.
+        for heard in dict.fromkeys(
+                m.group(0).strip() for m in pattern.finditer(text)):
+            notes.append(not_a_player_note(heard, likely, kind))
     return notes
 
 
@@ -3250,6 +3342,20 @@ def compose_card(
         verify.append(repeat_note)
     unknown_names = unknown_capitalised_names(body)
     for name in unknown_names:
+        # Already named by SUSPECT_VALORANT_MANGLINGS above, which ran on the
+        # whole body a few lines up. Tested against the word itself rather than
+        # by scanning the notes, so an unrelated note that happens to quote the
+        # same word cannot silence this one.
+        if any(pattern.search(name)
+               for pattern, _likely, _kind in SUSPECT_VALORANT_MANGLINGS):
+            continue
+        # Not a player at all. The roster note is true but useless for an agent,
+        # and agents.misheard_thing carries every agent in agents.py, so a name
+        # Riot ships next month needs no new pattern.
+        thing, kind = misheard_thing(name)
+        if thing:
+            verify.append(not_a_player_note(name, thing, kind))
+            continue
         verify.append(f"'{name}' is not in roster.json — confirm it is a real name")
     # A card whose casing is alive enough to produce a note can never also be
     # told its casing is dead, so this is only ever the rail reporting that it

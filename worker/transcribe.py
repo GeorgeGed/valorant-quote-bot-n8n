@@ -34,10 +34,29 @@ log = logging.getLogger("vqd.transcribe")
 # because the decoder only reads ~224 tokens of prompt — past that the tail is
 # silently dropped, which is worse than choosing what goes in.
 
+# The SIXTH hand-written copy of the agent and map lists, and the only one that
+# can prevent a mangling rather than report it: a word the decoder has never
+# been shown is a word it will spell as something else. It held 11 of the 28
+# agents, 8 of the 12 maps and none of the 18 guns, and the three names it was
+# missing are the three George's deck of 4 November 2026 got wrong — KAY/O came
+# out "Kayle" on cards 15 and 48, Gekko "Gecko", Corrode "Corotta".
+#
+# Deliberately NOT completed from agents.py, measured: the whole prompt is
+# capped at _VOCAB_CHARS and 48 team names plus the streamer list already leave
+# room for only 20 of the 320 roster handles _roster_vocab_terms offers. A full
+# 28 agents + 12 maps takes that to 2, and agents alone to 4 — the cure would
+# cost more mangled PLAYER names than it saves agents. These three cost 23
+# characters and take the player handles from 20 to 18, dropping Demon1 and
+# al0rante.
+#
+# The budget is the real defect and it is George's call, not this file's: 300 of
+# the 320 handles never reach the decoder, Karon, lukxo and Sacy among them,
+# which is why cards 8, 43 and 67 of that deck mis-spelt a person.
 _VOCAB_TAIL = (
     "Valorant, VCT, Champions, Masters, Game Changers, "
     "Jett, Raze, Omen, Viper, Sova, Cypher, Killjoy, Chamber, Iso, Clove, Hush, "
-    "Lotus, Sunset, Bind, Haven, Icebox, Ascent, Split, Abyss, "
+    "KAY/O, Gekko, "
+    "Lotus, Sunset, Bind, Haven, Icebox, Ascent, Split, Abyss, Corrode, "
     "pistol, eco, retake, lurk, duelist, controller, sentinel, initiator"
 )
 
