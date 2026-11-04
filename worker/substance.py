@@ -862,12 +862,15 @@ def swallowed_question_note(text: str, stream_title: str = "") -> str | None:
     accepted spans it flagged that the shape route does not, 282 (88%) carry
     none of the three second-voice tells this file already knows — no "you"
     aimed at anybody, no tag question, no bare "Nope" answering — and 0 carry
-    any attribution.CONVERSATION tell. 213 of the 281 notes actually stored on
+    any attribution.CONVERSATION tell. 190 of the 281 notes actually stored on
     cards sit on a title the register below calls solo, so the sentence was
-    false on its face; and reading the real transcript window around all 281,
+    false on its face (68 are on an outright watch party and 23 more on a
+    title that declares a duo or a stack); and reading the real transcript
+    window around all 281,
     attribution.check_card finds anything at all to say about the voice on 25.
 
-    On George's deck of 4 November it fired on 14 of 72 cards, including
+    On the deck George pasted on 4 November it fired on 13 of 72 cards — 12
+    through this punctuated route and one through the shape route — including
     ardiis's "CS 2 is so shit, bro. So shit. Why? Because CS GO is 10 times
     the game CS 2 will ever be" and tarik's "So help me God, they nerfed the
     Odin now? I'll legit freak out" — one voice each, on ranked and chatting

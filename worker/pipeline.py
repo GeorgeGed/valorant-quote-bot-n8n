@@ -564,7 +564,7 @@ def extract_candidates(
             # Three sentences cross a speaker turn more often than one did.
             # The TITLE has to reach the rail. The co-host half of this note is
             # a claim about the SOURCE, and without the title it was asserted
-            # from a question mark: 442 of 4,748 stored cards, 213 of them on a
+            # from a question mark: 442 of 4,748 stored cards, 190 of them on a
             # stream the register calls solo.
             asked = swallowed_question_note(card.quote, stream_title)
             if asked:
