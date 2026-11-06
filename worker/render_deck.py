@@ -106,6 +106,47 @@ def full_image_data_uri(path: str) -> str:
         return ""
 
 
+
+# "name repaired: leviathan -> Leviatán" and "team casing: Loud -> LOUD" are
+# corrections the desk ALREADY applied. They arrive in the same list as the
+# attribution verdict, and the deck drew all of them as amber warnings, so a
+# changelog line looked exactly like "this may not be the streamer".
+_ALREADY_FIXED = re.compile(r"^(name repaired|team casing|spelling)\s*:", re.I)
+
+
+def classify_notes(card: dict) -> list[dict]:
+    """Every note the card carries, each labelled with what it actually is.
+
+    Nothing is dropped — a note nobody sees is the defect this codebase keeps
+    relearning — but they are four different kinds of thing and the deck used
+    to render them identically:
+
+      flag   something the desk could not settle. Loudest. _warnings defaults
+             here, so an unrecognised note is never quietly demoted.
+      check  an editorial question for a human: a name off the roster, an
+             unnamed subject, a superlative to verify.
+      photo  facts about the images. Mostly "second image is X", which is
+             information rather than a warning.
+      fixed  a correction already made. A record, not a question.
+
+    `label` is the part before the em dash, which is what the deck shows; the
+    full text is one click away.
+    """
+    out: list[dict] = []
+    for kind, notes in (("check", card.get("verify")),
+                        ("photo", card.get("imageWarnings")),
+                        ("flag", card.get("_warnings"))):
+        for note in notes or []:
+            text = str(note).strip()
+            if not text:
+                continue
+            settled = "fixed" if (kind == "flag" and _ALREADY_FIXED.match(text)) else kind
+            head, _, rest = text.partition(" — ")
+            out.append({"kind": settled, "label": head.strip(),
+                        "rest": rest.strip(), "full": text})
+    return out
+
+
 def build(cards: list[dict], thumb_width: int = THUMB_WIDTH,
           with_downloads: bool = False) -> str:
     payload = []
@@ -157,9 +198,12 @@ def build(cards: list[dict], thumb_width: int = THUMB_WIDTH,
             # had ALREADY flagged as possibly-not-the-streamer looked clean in
             # the deck and went out under his byline. A warning nobody sees is
             # not a warning.
-            "notes": [*card.get("verify", []),
-                      *card.get("imageWarnings", []),
-                      *card.get("_warnings", [])],
+            "notes": classify_notes(card),
+            # For grouping and sorting. `speaker` is withheld on a held card,
+            # so it cannot be the grouping key; the SOURCE stream is not a
+            # claim about who spoke and is safe to group by.
+            "streamer": card.get("_streamer", ""),
+            "score": float(card.get("_score") or 0.0),
             "thumbs": [thumbnail_data_uri(i["path"], thumb_width) for i in images],
             "subjects": [i.get("subject", "") for i in images],
             # Full-size files for the operator to attach to the tweet. Only
@@ -177,7 +221,9 @@ def build(cards: list[dict], thumb_width: int = THUMB_WIDTH,
     # the original text.
     blob = json.dumps(payload, ensure_ascii=False)
     blob = blob.replace("</", "<\\/").replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
-    html = TEMPLATE.replace("__CARDS__", blob)
+    html = (TEMPLATE.replace("__CARDS__", blob)
+            .replace("__URL_WEIGHT__", str(URL_WEIGHT))
+            .replace("__TWEET_LIMIT__", str(TWEET_LIMIT)))
 
     # Cards are built by JavaScript into an empty <div id="deck">, which works
     # in a browser and renders a blank box anywhere scripts are sandboxed —
@@ -207,7 +253,8 @@ def static_cards(payload: list[dict]) -> str:
     out = []
     for card in payload:
         notes = "".join(
-            f'<div class="note">{escape(str(note))}</div>' for note in card["notes"])
+            f'<div class="note">{escape(str(note["full"]))}</div>'
+            for note in card["notes"])
         subjects = ", ".join(s for s in card["subjects"] if s)
         shots = (f'<div class="shots-note">{len(card["thumbs"])} images'
                  f'{" · " + escape(subjects) if subjects else ""}</div>')
@@ -252,7 +299,7 @@ TEMPLATE = r"""<!doctype html>
      free to mean nothing but stop. */
   :root {
     --ink:    #0e1620;
-    --raised: #141d27;   /* only under cards that need attention */
+    --raised: #141d27;
     --sunken: #0a111a;
     --line:   #223040;
     --paper:  #ece8e1;
@@ -281,11 +328,11 @@ TEMPLATE = r"""<!doctype html>
   body { margin: 0; background: var(--ink); color: var(--paper);
          font: 15px/1.5 var(--font, ui-sans-serif, system-ui, sans-serif); }
   /* #deck is styled here rather than being given the wrap class, because
-     build() finds the empty deck container by its exact opening tag in order
-     to inject the no-script cards. Adding a class to that tag silently
-     skipped the injection and the deck simply had no fallback.
-     This comment deliberately does not spell the tag out: when it did, the
-     replace matched the comment too and every card was injected twice. */
+     build() finds the empty deck container by its exact opening tag to inject
+     the no-script cards. A class on that tag silently skipped the injection
+     and the deck simply had no fallback. This comment deliberately does not
+     spell the tag out: when it did, the replace matched the comment too and
+     every card was injected twice. */
   .wrap, #deck { max-width: 660px; margin-inline: auto; padding-inline: 20px; }
 
   /* ── header ─────────────────────────────────────────────────────────── */
@@ -307,17 +354,29 @@ TEMPLATE = r"""<!doctype html>
   .filter:hover { color: var(--paper); }
   .filter[aria-pressed="true"] { color: var(--paper); border-bottom-color: var(--red); }
 
+  .tools { display: flex; gap: 10px; align-items: center; flex-wrap: wrap;
+           margin-top: 10px; font-size: 12.5px; color: var(--dim); }
+  .tools label { display: flex; gap: 6px; align-items: center; }
+  .tools select, .tools input[type="search"] {
+    font: inherit; font-size: 12.5px; color: var(--paper); background: var(--sunken);
+    border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; }
+  .tools input[type="search"] { flex: 1 1 150px; min-width: 110px; }
+  .tools input[type="checkbox"] { accent-color: var(--red); }
+
+  .group { font-size: 12px; letter-spacing: .1em; text-transform: uppercase;
+           color: var(--dim); font-weight: 700; margin: 30px 0 0;
+           padding-bottom: 7px; border-bottom: 1px solid var(--line); }
+
   /* ── one post ───────────────────────────────────────────────────────── */
   .card { padding-block: 26px; border-top: 1px solid var(--line); }
-  #deck > .card:first-child { border-top: 0; }
+  #deck > .card:first-child, .group + .card { border-top: 0; }
   .card:focus-visible, .card.cursor { outline: 2px solid var(--paper); outline-offset: 6px; }
   .card[data-state="approved"] { opacity: .4; }
   .card[data-state="rejected"] { opacity: .28; }
 
-  /* A clean card is plain. These three are not clean, so they are boxed. */
+  /* A clean card is plain. These are not clean, so they are boxed. */
   .card.flagged { background: var(--raised); border-radius: 10px;
-                  border: 1px solid var(--line); border-top: 1px solid var(--line);
-                  padding: 20px; margin-block: 14px; }
+                  border: 1px solid var(--line); padding: 20px; margin-block: 14px; }
   .card.over      { border-left: 3px solid var(--red); }
   .card.name-check{ border-left: 3px solid var(--gold); }
   .card.voice-hold{ border-left: 3px solid var(--red);
@@ -325,17 +384,16 @@ TEMPLATE = r"""<!doctype html>
 
   .meta { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap;
           font-size: 12px; color: var(--dim); margin-bottom: 12px; }
-  .meta .n { font-variant-numeric: tabular-nums; font-weight: 700;
-             letter-spacing: .05em; }
+  .meta .n { font-variant-numeric: tabular-nums; font-weight: 700; letter-spacing: .05em; }
   .meta .who { color: var(--paper); font-weight: 650; font-size: 13px; }
   .meta .sep { opacity: .45; }
   .meta .len { margin-left: auto; font-variant-numeric: tabular-nums; }
   .meta .len.bad { color: var(--red); font-weight: 650; }
   .meta .stop  { color: var(--red);  font-weight: 700; letter-spacing: .05em; }
   .meta .check { color: var(--gold); font-weight: 700; letter-spacing: .05em; }
+  .meta .edited { color: var(--green); font-weight: 650; }
 
-  /* The draft, exactly as it will be posted. Nothing is reordered, nothing is
-     restyled by part — what is read here is the string the copy button sends. */
+  /* The draft, exactly as it will be posted. */
   .draft { white-space: pre-wrap; font-size: 17px; line-height: 1.5;
            letter-spacing: -.003em; overflow-wrap: anywhere; }
   /* Where X's limit falls, and everything after it. Naming a number left
@@ -343,8 +401,11 @@ TEMPLATE = r"""<!doctype html>
      place. It is not a delete-this instruction — the run reaches the credit
      line, which has to stay — it is how much has to come out of the card. */
   .draft mark { background: color-mix(in srgb, var(--red) 26%, transparent);
-                color: inherit; border-bottom: 1px solid var(--red);
-                border-radius: 2px; }
+                color: inherit; border-bottom: 1px solid var(--red); border-radius: 2px; }
+  textarea.edit { width: 100%; font: inherit; font-size: 17px; line-height: 1.5;
+                  color: var(--paper); background: var(--sunken);
+                  border: 1px solid var(--green); border-radius: 8px;
+                  padding: 12px; resize: vertical; }
 
   /* ── the two selects ────────────────────────────────────────────────── */
   /* Shown at the size a face is actually judged at. They were 108px, which is
@@ -367,11 +428,23 @@ TEMPLATE = r"""<!doctype html>
   .shots .none { flex: 1 1 0; aspect-ratio: 5/7; border-radius: 8px; display: grid;
                  place-items: center; font-size: 12px; text-align: center;
                  border: 1px dashed var(--line); color: var(--dim); }
+  .photo-notes { margin: 7px 0 0; font-size: 11.5px; color: var(--dim); }
 
-  .flags { margin: 16px 0 0; padding: 0 0 0 11px; list-style: none;
-           border-left: 2px solid var(--gold);
-           display: flex; flex-direction: column; gap: 4px; }
-  .flags li { font-size: 12.5px; color: var(--gold); }
+  /* ── notes, by what they actually are ───────────────────────────────── */
+  .flagline { margin: 16px 0 0; padding-left: 11px; font-size: 13px;
+              color: var(--red); border-left: 2px solid var(--red); }
+  .checks { margin: 14px 0 0; padding: 0; list-style: none;
+            display: flex; gap: 6px; flex-wrap: wrap; }
+  .checks button { font: inherit; font-size: 11.5px; cursor: pointer;
+                   border: 1px solid color-mix(in srgb, var(--gold) 45%, transparent);
+                   color: var(--gold); background: none;
+                   border-radius: 999px; padding: 2px 9px; text-align: left; }
+  .checks button:hover { border-color: var(--gold); }
+  .checks .rest { display: block; width: 100%; font-size: 12px; color: var(--dim);
+                  margin-top: 5px; }
+  .fixed { margin-top: 12px; font-size: 11.5px; color: var(--dim); }
+  .fixed summary { cursor: pointer; }
+  .fixed div { margin-top: 4px; padding-left: 12px; }
 
   /* ── actions ────────────────────────────────────────────────────────── */
   .row { display: flex; gap: 10px; align-items: center; margin-top: 18px; flex-wrap: wrap; }
@@ -401,10 +474,6 @@ TEMPLATE = r"""<!doctype html>
   .zoom p { margin: 0; color: var(--paper); font-size: 13px; text-align: center; }
 
   /* ── the no-script fallback ─────────────────────────────────────────── */
-  /* Every selector is pinned to [data-review-card], which only the static
-     markup carries. Written as `#deck > .card` it also matched the cards
-     render() builds, and `display: block` then beat the built card's own
-     layout. */
   #deck > .card[data-review-card] { background: var(--raised); border: 1px solid var(--line);
                                     border-radius: 10px; padding: 18px; margin-block: 12px; }
   #deck > .card[data-review-card] .meta { display: block; }
@@ -421,7 +490,7 @@ TEMPLATE = r"""<!doctype html>
 
   @media (max-width: 560px) {
     .keys { display: none; }
-    .draft { font-size: 16px; }
+    .draft, textarea.edit { font-size: 16px; }
   }
 </style>
 
@@ -430,7 +499,7 @@ TEMPLATE = r"""<!doctype html>
     <div class="bar-top">
       <span class="mark">Quote deck</span>
       <span class="tally" id="tally"></span>
-      <span class="keys">j k · c copy · x reject</span>
+      <span class="keys">j k · c copy · e edit · x reject</span>
     </div>
     <div class="filters">
       <button class="filter" id="f-all"  aria-pressed="true">all</button>
@@ -440,6 +509,20 @@ TEMPLATE = r"""<!doctype html>
       <button class="filter" id="f-post" aria-pressed="false">postable</button>
       <button class="filter" id="f-over" aria-pressed="false">over 280</button>
     </div>
+    <div class="tools">
+      <label>Sort
+        <select id="sort">
+          <option value="deck">deck order</option>
+          <option value="streamer">streamer</option>
+          <option value="longest">longest first</option>
+          <option value="shortest">shortest first</option>
+          <option value="score">desk score</option>
+          <option value="flags">most to check</option>
+        </select>
+      </label>
+      <label><input type="checkbox" id="grouped"> group by streamer</label>
+      <input type="search" id="find" placeholder="find a word, a player, a team">
+    </div>
   </div>
 </div>
 <div id="deck"></div>
@@ -447,8 +530,42 @@ TEMPLATE = r"""<!doctype html>
 <script>
 const CARDS = __CARDS__;
 const state = {};                       // id -> 'approved' | 'rejected'
-let filter = 'all';
+const edits = {};                       // id -> text George has cut by hand
+let filter = 'all', sortBy = 'deck', grouped = false, query = '';
 let cursor = 0;
+
+/* X's own counting rules, written in by the renderer from tweet_compose, so
+   the editor in the page cannot drift from the Python that produced the
+   numbers printed beside it. */
+const URL_WEIGHT = __URL_WEIGHT__;
+const LIMIT = __TWEET_LIMIT__;
+const URL_RE = /https?:\/\/\S+/g;       // mirrors _URL in tweet_compose.py
+
+function weighted(text) {
+  URL_RE.lastIndex = 0;
+  const urls = text.match(URL_RE) || [];
+  return text.replace(URL_RE, '').length + URL_WEIGHT * urls.length;
+}
+
+/* Mirrors cut_index() in render_deck.py: a URL costs 23 whatever its length,
+   so the walk steps over a whole one rather than counting into it. */
+function cutIndex(text) {
+  let cost = 0, pos = 0, m;
+  URL_RE.lastIndex = 0;
+  while ((m = URL_RE.exec(text)) !== null) {
+    for (let i = pos; i < m.index; i++) { if (++cost > LIMIT) return i; }
+    cost += URL_WEIGHT;
+    if (cost > LIMIT) return m.index;
+    pos = m.index + m[0].length;
+  }
+  for (let i = pos; i < text.length; i++) { if (++cost > LIMIT) return i; }
+  return null;
+}
+
+const textOf = card => (card.id in edits) ? edits[card.id] : card.text;
+const charsOf = card => (card.id in edits) ? weighted(edits[card.id]) : card.chars;
+const overOf  = card => Math.max(0, charsOf(card) - LIMIT);
+const cutOf   = card => (card.id in edits) ? cutIndex(edits[card.id]) : card.overFrom;
 
 function esc(s) {
   return String(s == null ? '' : s).replace(/[&<>"]/g,
@@ -484,11 +601,15 @@ function composeOnX(card, host) {
     return;
   }
 
+  // Whatever is on screen now, including anything cut by hand.
+  const text = textOf(card);
   const ok = (msg) => { said.textContent = msg; said.className = 'said'; };
 
   if (navigator.clipboard && window.isSecureContext) {
-    navigator.clipboard.writeText(card.text).then(() => {
-      ok('✓ text copied · images saving — paste into X and drag them in');
+    navigator.clipboard.writeText(text).then(() => {
+      ok(overOf(card)
+        ? '⚠ copied, but still ' + overOf(card) + ' over — X will refuse it'
+        : '✓ text copied · images saving — paste into X and drag them in');
     }).catch(() => offerManualCopy(card, host));
   } else {
     offerManualCopy(card, host);
@@ -506,7 +627,7 @@ function offerManualCopy(card, host) {
   const said = host.querySelector('.said');
   if (host.querySelector('.fallback')) return;   // don't stack boxes
   const box = document.createElement('textarea');
-  box.className = 'fallback'; box.rows = 6; box.value = card.text;
+  box.className = 'fallback'; box.rows = 6; box.value = textOf(card);
   host.querySelector('.row').after(box);
   box.focus(); box.select();
   said.textContent = '⚠ clipboard blocked — text selected below, press ⌘C';
@@ -543,11 +664,14 @@ function saveImages(card, host, quiet) {
 
 function decide(card, verdict, host) {
   state[card.id] = verdict;
+  const edited = (card.id in edits) && edits[card.id] !== card.text;
   const prompt = verdict === 'approved'
     ? `Approve card ${card.n} (id ${card.id}) from the review deck and compose it as an X draft. Do not post it.`
     : `Reject card ${card.n} (id ${card.id}) from the review deck. Record why it failed so the selection prompt learns from it.`;
 
-  const result = bridge(prompt);
+  const result = bridge(edited
+    ? prompt + `\n\nGeorge cut this card by hand in the deck. Use exactly this text:\n\n${edits[card.id]}`
+    : prompt);
   host.dataset.state = verdict;
   host.querySelectorAll('button.act').forEach(b => { b.disabled = true; });
 
@@ -570,32 +694,183 @@ function decide(card, verdict, host) {
 function paintTally() {
   const yes  = Object.values(state).filter(v => v === 'approved').length;
   const no   = Object.values(state).filter(v => v === 'rejected').length;
-  const over = CARDS.filter(c => c.over > 0).length;
+  const over = CARDS.filter(c => overOf(c) > 0).length;
   const left = CARDS.length - yes - no;
   document.getElementById('tally').innerHTML =
     `<b>${left}</b> left of ${CARDS.length}`
-    + (over ? ` · <span class="bad"><b>${over}</b> over 280</span>` : '')
+    + (over ? ` · <span class="bad"><b>${over}</b> over ${LIMIT}</span>` : '')
     + (yes ? ` · <b>${yes}</b> copied` : '')
     + (no ? ` · <b>${no}</b> rejected` : '');
 }
 
+/* ── which cards, in what order ──────────────────────────────────────── */
+function matchesQuery(card) {
+  if (!query) return true;
+  const hay = [textOf(card), card.speaker, card.about, card.streamer,
+               ...card.notes.map(n => n.full)].join(' ').toLowerCase();
+  return hay.includes(query);
+}
+
 function visible(card) {
+  if (!matchesQuery(card)) return false;
   if (filter === 'todo') return !state[card.id];
   if (filter === 'ev')   return card.shelf === 'evergreen';
-  if (filter === 'warn') return card.notes.length > 0 || card.voiceHold || card.nameUnverified;
-  if (filter === 'post') return !card.over;
-  if (filter === 'over') return card.over > 0;
+  if (filter === 'warn') return card.notes.some(n => n.kind !== 'fixed')
+                              || card.voiceHold || card.nameUnverified;
+  if (filter === 'post') return !overOf(card);
+  if (filter === 'over') return overOf(card) > 0;
   return true;
 }
 
-/* The draft verbatim, with the characters past X's limit marked. The split is
-   by index only — every character of card.text is rendered, in order, and the
-   copy button still sends the original string. */
+const toCheck = c => c.notes.filter(n => n.kind === 'check' || n.kind === 'flag').length;
+const SORTS = {
+  streamer: (a, b) => a.streamer.localeCompare(b.streamer) || a.n - b.n,
+  longest:  (a, b) => charsOf(b) - charsOf(a),
+  shortest: (a, b) => charsOf(a) - charsOf(b),
+  score:    (a, b) => b.score - a.score || a.n - b.n,
+  flags:    (a, b) => toCheck(b) - toCheck(a) || a.n - b.n,
+};
+
+function ordered() {
+  const list = CARDS.filter(visible);
+  // "deck order" is the order the desk shipped, which already puts what
+  // George can actually post first. Only re-sort when he asks.
+  const key = grouped ? 'streamer' : sortBy;
+  return SORTS[key] ? list.slice().sort(SORTS[key]) : list;
+}
+
+/* ── one card ────────────────────────────────────────────────────────── */
 function draftHtml(card) {
-  const text = String(card.text == null ? '' : card.text);
-  if (card.overFrom == null) return esc(text);
-  return esc(text.slice(0, card.overFrom))
-       + '<mark>' + esc(text.slice(card.overFrom)) + '</mark>';
+  const text = textOf(card);
+  const cut = cutOf(card);
+  if (cut == null) return esc(text);
+  return esc(text.slice(0, cut)) + '<mark>' + esc(text.slice(cut)) + '</mark>';
+}
+
+function metaHtml(card) {
+  const over = overOf(card);
+  const edited = (card.id in edits) && edits[card.id] !== card.text;
+  return [
+    `<span class="n">${String(card.n).padStart(2, '0')}</span>`,
+    `<span class="who">${esc(card.speaker || '—')}</span>`,
+    card.shelf ? `<span class="sep">·</span><span>${esc(card.shelf)}</span>` : '',
+    card.about ? `<span class="sep">·</span><span>about ${esc(card.about)}</span>` : '',
+    card.voiceHold ? `<span class="sep">·</span><span class="stop">VOICE HOLD</span>` : '',
+    card.nameUnverified ? `<span class="sep">·</span><span class="check">NAME CHECK</span>` : '',
+    edited ? `<span class="sep">·</span><span class="edited">edited</span>` : '',
+    `<span class="len${over ? ' bad' : ''}">${charsOf(card)}/${LIMIT}`
+      + `${over ? ` · ${over} past the limit` : ''}</span>`,
+  ].join('');
+}
+
+function notesHtml(card) {
+  const of = k => card.notes.filter(n => n.kind === k);
+  let html = '';
+  // Unsettled, and the desk could not decide. Loudest, never collapsed.
+  for (const n of of('flag')) html += `<p class="flagline">${esc(n.full)}</p>`;
+  // Questions for a human. The label is the part before the em dash; the rest
+  // is one click away, because the full sentences were a wall.
+  const checks = of('check');
+  if (checks.length) {
+    html += `<ul class="checks">` + checks.map((n, i) =>
+      `<li><button type="button" data-rest="${i}">${esc(n.label)}</button>`
+      + (n.rest ? `<span class="rest" hidden>${esc(n.rest)}</span>` : '')
+      + `</li>`).join('') + `</ul>`;
+  }
+  // Already corrected by the desk. A record, not a question.
+  const fixed = of('fixed');
+  if (fixed.length) {
+    html += `<details class="fixed"><summary>${fixed.length} correction`
+          + `${fixed.length > 1 ? 's' : ''} already applied</summary>`
+          + fixed.map(n => `<div>${esc(n.full)}</div>`).join('') + `</details>`;
+  }
+  return html;
+}
+
+function cardEl(card) {
+  const el = document.createElement('article');
+  el.className = 'card';
+  el.tabIndex = -1;
+  el.dataset.id = card.id;
+  const over = overOf(card);
+  if (card.voiceHold || card.nameUnverified || over > 0) el.classList.add('flagged');
+  if (card.voiceHold) el.classList.add('voice-hold');
+  if (card.nameUnverified) el.classList.add('name-check');
+  if (over > 0) el.classList.add('over');
+  if (state[card.id]) el.dataset.state = state[card.id];
+
+  const shots = [0, 1].map(i => card.thumbs[i]
+    ? `<figure><img src="${card.thumbs[i]}" alt="${esc(card.subjects[i] || '')}" data-i="${i}">`
+      + `<figcaption>${esc(card.subjects[i] || 'subject not recorded')}</figcaption></figure>`
+    : `<div class="none">no image</div>`).join('');
+  const photoNotes = card.notes.filter(n => n.kind === 'photo');
+
+  const t = card.at;
+  const stamp = `${Math.floor(t/3600)}h${String(Math.floor(t%3600/60)).padStart(2,'0')}m`;
+  const link = card.vod + (card.vod.includes('youtube') ? '&t=' : '?t=') + t + 's';
+
+  el.innerHTML = `
+    <div class="meta">${metaHtml(card)}</div>
+    <div class="draft">${draftHtml(card)}</div>
+    <div class="shots">${shots}</div>
+    ${photoNotes.length ? `<p class="photo-notes">${photoNotes.map(n => esc(n.full)).join(' · ')}</p>` : ''}
+    ${notesHtml(card)}
+    <div class="row">
+      <button class="act go" ${card.voiceHold ? 'disabled' : ''}>Copy + save images</button>
+      <button class="act ed">Edit</button>
+      <button class="act img">Images only</button>
+      <button class="act no">Reject</button>
+      <a class="vod" href="${esc(link)}" target="_blank" rel="noopener">VOD @ ${stamp}</a>
+      <span class="said"></span>
+    </div>`;
+
+  el.querySelector('.go').onclick = () => composeOnX(card, el);
+  el.querySelector('.img').onclick = () => saveImages(card, el);
+  el.querySelector('.no').onclick = () => decide(card, 'rejected', el);
+  el.querySelector('.ed').onclick = () => startEdit(card, el);
+  el.querySelectorAll('.shots img').forEach(img => {
+    img.onclick = () => openZoom(img.src, card.subjects[Number(img.dataset.i)] || '');
+  });
+  el.querySelectorAll('.checks button').forEach(b => {
+    b.onclick = () => { const r = b.nextElementSibling;
+                        if (r) r.hidden = !r.hidden; };
+  });
+  return el;
+}
+
+/* Cutting by hand, in the deck. Half of a recent deck was over the limit and
+   the only way to fix one was to paste it into X and cut it there, where the
+   warnings and the photographs are not. The copy button sends whatever is
+   here, and the card is marked "edited" so an altered draft is never mistaken
+   for the desk's own words. */
+function startEdit(card, host) {
+  if (host.querySelector('textarea.edit')) return;
+  const draft = host.querySelector('.draft');
+  const box = document.createElement('textarea');
+  box.className = 'edit';
+  box.value = textOf(card);
+  box.rows = Math.max(4, box.value.split('\n').length + 1);
+  draft.replaceWith(box);
+  const len = host.querySelector('.len');
+  const paint = () => {
+    const n = weighted(box.value), over = Math.max(0, n - LIMIT);
+    len.textContent = `${n}/${LIMIT}${over ? ` · ${over} past the limit` : ''}`;
+    len.className = 'len' + (over ? ' bad' : '');
+  };
+  box.oninput = paint;
+  const commit = () => {
+    if (box.value === card.text) delete edits[card.id]; else edits[card.id] = box.value;
+    const fresh = cardEl(card);
+    host.replaceWith(fresh);
+    paintTally();
+  };
+  box.onblur = commit;
+  box.onkeydown = (e) => {
+    if (e.key === 'Escape') { box.value = textOf(card); box.blur(); }
+    e.stopPropagation();          // j/k/c/x are text, not commands, in here
+  };
+  box.focus();
+  paint();
 }
 
 function openZoom(src, caption) {
@@ -612,68 +887,28 @@ function openZoom(src, caption) {
 function render() {
   const deck = document.getElementById('deck');
   deck.textContent = '';
-  const shown = CARDS.filter(visible);
+  const shown = ordered();
 
   if (!shown.length) {
     const empty = document.createElement('p');
     empty.className = 'empty';
-    empty.textContent = 'No cards match this filter.';
+    empty.textContent = query ? `Nothing matches “${query}”.` : 'No cards match this filter.';
     deck.appendChild(empty);
     paintTally();
     return;
   }
 
+  let seen = null;
   shown.forEach(card => {
-    const el = document.createElement('article');
-    el.className = 'card';
-    el.tabIndex = -1;
-    const flagged = card.voiceHold || card.nameUnverified || card.over > 0;
-    if (flagged) el.classList.add('flagged');
-    if (card.voiceHold) el.classList.add('voice-hold');
-    if (card.nameUnverified) el.classList.add('name-check');
-    if (card.over > 0) el.classList.add('over');
-    if (state[card.id]) el.dataset.state = state[card.id];
-
-    const shots = [0, 1].map(i => card.thumbs[i]
-      ? `<figure><img src="${card.thumbs[i]}" alt="${esc(card.subjects[i] || '')}" data-i="${i}">`
-        + `<figcaption>${esc(card.subjects[i] || 'subject not recorded')}</figcaption></figure>`
-      : `<div class="none">no image</div>`).join('');
-
-    const t = card.at;
-    const stamp = `${Math.floor(t/3600)}h${String(Math.floor(t%3600/60)).padStart(2,'0')}m`;
-    const link = card.vod + (card.vod.includes('youtube') ? '&t=' : '?t=') + t + 's';
-
-    const bits = [
-      `<span class="n">${String(card.n).padStart(2, '0')}</span>`,
-      `<span class="who">${esc(card.speaker || '—')}</span>`,
-      card.shelf ? `<span class="sep">·</span><span>${esc(card.shelf)}</span>` : '',
-      card.about ? `<span class="sep">·</span><span>about ${esc(card.about)}</span>` : '',
-      card.voiceHold ? `<span class="sep">·</span><span class="stop">VOICE HOLD</span>` : '',
-      card.nameUnverified ? `<span class="sep">·</span><span class="check">NAME CHECK</span>` : '',
-      `<span class="len${card.over ? ' bad' : ''}">${card.chars}/280`
-        + `${card.over ? ` · ${card.over} past the limit` : ''}</span>`,
-    ].join('');
-
-    el.innerHTML = `
-      <div class="meta">${bits}</div>
-      <div class="draft">${draftHtml(card)}</div>
-      <div class="shots">${shots}</div>
-      ${card.notes.length ? `<ul class="flags">${card.notes.map(n => `<li>${esc(n)}</li>`).join('')}</ul>` : ''}
-      <div class="row">
-        <button class="act go" ${card.voiceHold ? 'disabled' : ''}>Copy + save images</button>
-        <button class="act img">Images only</button>
-        <button class="act no">Reject</button>
-        <a class="vod" href="${esc(link)}" target="_blank" rel="noopener">VOD @ ${stamp}</a>
-        <span class="said"></span>
-      </div>`;
-
-    el.querySelector('.go').onclick = () => composeOnX(card, el);
-    el.querySelector('.img').onclick = () => saveImages(card, el);
-    el.querySelector('.no').onclick = () => decide(card, 'rejected', el);
-    el.querySelectorAll('.shots img').forEach(img => {
-      img.onclick = () => openZoom(img.src, card.subjects[Number(img.dataset.i)] || '');
-    });
-    deck.appendChild(el);
+    if (grouped && card.streamer !== seen) {
+      seen = card.streamer;
+      const n = shown.filter(c => c.streamer === seen).length;
+      const head = document.createElement('h2');
+      head.className = 'group';
+      head.textContent = `${seen || 'unknown stream'} · ${n} card${n > 1 ? 's' : ''}`;
+      deck.appendChild(head);
+    }
+    deck.appendChild(cardEl(card));
   });
 
   cursor = Math.min(cursor, shown.length - 1);
@@ -681,8 +916,7 @@ function render() {
 }
 
 /* Sixty cards is a lot of scrolling and aiming. j/k walk the deck, c copies
-   the card under the cursor and x rejects it. Typing into the manual-copy
-   textarea must not trigger any of this, hence the tag guard. */
+   the card under the cursor, e opens it for cutting and x rejects it. */
 function cards() { return Array.from(document.querySelectorAll('#deck > .card')); }
 
 function moveTo(i) {
@@ -699,13 +933,14 @@ function moveTo(i) {
 
 document.addEventListener('keydown', e => {
   const tag = (e.target.tagName || '').toLowerCase();
-  if (tag === 'textarea' || tag === 'input' || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (tag === 'textarea' || tag === 'input' || tag === 'select'
+      || e.metaKey || e.ctrlKey || e.altKey) return;
   if (e.key === 'j') { moveTo(cursor + 1); e.preventDefault(); }
   else if (e.key === 'k') { moveTo(cursor - 1); e.preventDefault(); }
-  else if (e.key === 'c' || e.key === 'x') {
+  else if (e.key === 'c' || e.key === 'x' || e.key === 'e') {
     const el = cards()[cursor];
     if (!el) return;
-    const btn = el.querySelector(e.key === 'c' ? '.go' : '.no');
+    const btn = el.querySelector(e.key === 'c' ? '.go' : e.key === 'x' ? '.no' : '.ed');
     if (btn && !btn.disabled) { btn.click(); el.classList.add('cursor'); }
     e.preventDefault();
   }
@@ -721,6 +956,19 @@ document.addEventListener('keydown', e => {
     render();
   };
 });
+
+document.getElementById('sort').onchange = (e) => {
+  sortBy = e.target.value; cursor = 0; render();
+};
+document.getElementById('grouped').onchange = (e) => {
+  grouped = e.target.checked; cursor = 0; render();
+};
+let findTimer = 0;
+document.getElementById('find').oninput = (e) => {
+  clearTimeout(findTimer);
+  const value = e.target.value.trim().toLowerCase();
+  findTimer = setTimeout(() => { query = value; cursor = 0; render(); }, 140);
+};
 
 render();
 </script>

@@ -70,7 +70,7 @@ def test_no_paging_state_remains(page):
 
 
 def test_cards_render_into_a_scrolling_list(page):
-    assert "deck.appendChild(el)" in page
+    assert "deck.appendChild(cardEl(card))" in page
     assert "position: sticky" in page          # header stays while scrolling
 
 
@@ -126,7 +126,13 @@ def test_the_button_cannot_publish(page):
 
 def test_the_exact_card_text_is_what_gets_copied(page):
     """Copied from card.text — never a rebuilt or re-escaped string."""
-    assert "writeText(card.text)" in page
+    # The deck can now be edited in place, so the copy button sends whatever
+    # is on screen — but it must still be a STRING THE DECK WAS GIVEN OR
+    # GEORGE TYPED, never one the page reassembled from its own rendering.
+    # textOf() is that guarantee: the card's own text until he changes it.
+    assert "navigator.clipboard.writeText(text)" in page
+    assert "const text = textOf(card);" in page
+    assert "const textOf = card => (card.id in edits) ? edits[card.id] : card.text;" in page
 
 
 def test_no_popup_is_opened(page):
@@ -220,7 +226,7 @@ def test_over_length_cards_are_flagged():
     # The static fallback says it in words, for a frame where scripts cannot run.
     assert f"OVER by {over['over']}" in html
     # ...and the built card boxes it and marks the run past the limit.
-    assert "card.over > 0" in html and "<mark>" in html
+    assert "overOf(card) > 0" in html and "<mark>" in html
 
     # The mark starts exactly where X's count crosses 280, so the operator can
     # see the place rather than counting backwards from the end.
@@ -326,3 +332,56 @@ def test_a_held_card_with_no_lead_in_still_hides_the_name():
     }])
     assert "UNVERIFIED SPEAKER:" in html
     assert "Subroza 🇲🇦" not in html
+
+
+# ---------------------------------------------------- notes, by what they are
+
+def test_an_unrecognised_warning_stays_loud():
+    """_warnings is mixed, and the unknown case must fail safe.
+
+    It carries both the attribution verdict — "this may not be the streamer",
+    which is the note that ten sliggy cards went out without — and routine
+    corrections the desk already applied. Only the corrections may be
+    demoted. Anything the classifier does not recognise is a flag, because a
+    note nobody reads is the defect this codebase keeps relearning.
+    """
+    card = dict(CARDS[0], _warnings=[
+        "speaker may not be sliggy — two voices in the clip",
+        "name repaired: leviathan -> Leviatán",
+    ])
+    kinds = {note["full"]: note["kind"] for note in render_deck.classify_notes(card)}
+    assert kinds["speaker may not be sliggy — two voices in the clip"] == "flag"
+    assert kinds["name repaired: leviathan -> Leviatán"] == "fixed"
+
+
+def test_every_note_survives_classification():
+    card = dict(CARDS[0],
+                verify=["'Backside' is not in roster.json — confirm it is a real name"],
+                imageWarnings=["second image is Ivy, the subject of the quote"],
+                _warnings=["team casing: Loud -> LOUD"])
+    notes = render_deck.classify_notes(card)
+    assert [n["kind"] for n in notes] == ["check", "photo", "fixed"]
+    assert {n["full"] for n in notes} == {
+        "'Backside' is not in roster.json — confirm it is a real name",
+        "second image is Ivy, the subject of the quote",
+        "team casing: Loud -> LOUD",
+    }
+    # The chip shows the part before the em dash; the rest is one click away.
+    check = notes[0]
+    assert check["label"] == "'Backside' is not in roster.json"
+    assert check["rest"] == "confirm it is a real name"
+
+
+def test_the_editor_counts_characters_the_way_python_does(page):
+    """The deck lets George cut a card by hand, so the page counts too.
+
+    Two counts of the same string that disagree would show him 279/280 on a
+    draft X refuses. The renderer writes the constants in from tweet_compose
+    rather than the template hard-coding them.
+    """
+    from tweet_compose import TWEET_LIMIT as LIMIT, URL_WEIGHT as WEIGHT
+    assert f"const URL_WEIGHT = {WEIGHT};" in page
+    assert f"const LIMIT = {LIMIT};" in page
+    assert "__URL_WEIGHT__" not in page and "__TWEET_LIMIT__" not in page
+    # and the same URL rule on both sides
+    assert r"const URL_RE = /https?:\/\/\S+/g;" in page
