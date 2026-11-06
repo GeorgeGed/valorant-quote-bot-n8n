@@ -23,6 +23,7 @@ import pytest
 
 import render_deck
 from render_deck import build
+from tweet_compose import weighted_length
 
 CARDS = [
     {
@@ -218,8 +219,40 @@ def test_over_length_cards_are_flagged():
 
     # The static fallback says it in words, for a frame where scripts cannot run.
     assert f"OVER by {over['over']}" in html
-    # ...and the built card marks the gauge and the card's own severity stripe.
-    assert "is-over" in html and "card.over > 0" in html
+    # ...and the built card boxes it and marks the run past the limit.
+    assert "card.over > 0" in html and "<mark>" in html
+
+    # The mark starts exactly where X's count crosses 280, so the operator can
+    # see the place rather than counting backwards from the end.
+    assert over["overFrom"] == render_deck.cut_index(over["text"])
+    assert weighted_length(over["text"][: over["overFrom"]]) == 280
+    assert under["overFrom"] is None
+
+
+def test_a_url_costs_twenty_three_wherever_the_limit_falls():
+    """X counts every link as 23 characters, long or short.
+
+    Walking the draft one character at a time puts the mark in the wrong
+    place on any card carrying a link — it would run out of budget inside
+    the URL instead of 23 characters after it started.
+    """
+    link = "https://www.twitch.tv/videos/" + "9" * 90
+    text = "a" * 260 + " " + link + " tail"
+    assert render_deck.cut_index(text) == 260 + 1   # the URL itself tips it over
+    assert render_deck.cut_index("a" * 100 + link) is None   # 100 + 23 fits
+
+
+def test_the_no_script_fallback_is_injected_exactly_once():
+    """The cards are injected by matching the empty deck container's tag.
+
+    `str.replace` has no count by default, so when a CSS comment in the
+    template quoted that same tag, every card was written into the comment
+    as well — and rendered_deck_counts, which counts data-review-card, then
+    reported twice as many cards as the deck held.
+    """
+    html = build(CARDS)
+    marked = re.findall(r'<[^>]*data-review-card\s*=\s*["\']1["\'][^>]*>', html)
+    assert len(marked) == len(CARDS)
 
 
 def test_verify_notes_reach_the_page(page):

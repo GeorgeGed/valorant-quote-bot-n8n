@@ -32,9 +32,42 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 
-from tweet_compose import card_id, weighted_length  # noqa: E402
+from tweet_compose import (  # noqa: E402
+    TWEET_LIMIT, URL_WEIGHT, _URL, card_id, weighted_length,
+)
 
-THUMB_WIDTH = 230        # px; small enough for 140 of them, big enough to judge
+
+def cut_index(text: str, limit: int = TWEET_LIMIT) -> int | None:
+    """Where `text` crosses X's limit, as an index into `text` itself.
+
+    Everything from this index on is what has to go. None when it fits.
+
+    Telling George a card is "over by 36" leaves him counting backwards from
+    the end to find out which 36 characters, and he has been doing that by
+    hand on roughly half the deck. The deck can just show him.
+
+    A URL costs X 23 characters however long it is, so the walk steps over a
+    whole URL at once; counting it character by character would put the mark
+    in the wrong place on any card carrying a link.
+    """
+    cost = 0
+    position = 0
+    for match in _URL.finditer(text):
+        for index in range(position, match.start()):
+            cost += 1
+            if cost > limit:
+                return index
+        cost += URL_WEIGHT
+        if cost > limit:
+            return match.start()
+        position = match.end()
+    for index in range(position, len(text)):
+        cost += 1
+        if cost > limit:
+            return index
+    return None
+
+THUMB_WIDTH = 320        # px; shown at ~290, so sharp without upscaling
 
 
 def thumbnail_data_uri(path: str, width: int = THUMB_WIDTH) -> str:
@@ -106,6 +139,11 @@ def build(cards: list[dict], thumb_width: int = THUMB_WIDTH,
             # this lets the page say how many, and lets George read the live
             # cards as one block. 34 of his 72 cards on 4 November were dead.
             "over": max(0, weighted_length(text) - 280),
+            # The index the overflow starts at, so the page can mark the exact
+            # characters to delete instead of only naming a number.
+            # NOT "cutAt": a card already carries that, as the ISO timestamp a
+            # clip was cut at, which card_age_days reads to age clip cards.
+            "overFrom": cut_index(text),
             "speaker": ((card.get("_streamer", "") + " stream")
                         if voice_hold else card.get("_streamer", "")),
             "shelf": card.get("shelfLife", ""),
@@ -147,8 +185,12 @@ def build(cards: list[dict], thumb_width: int = THUMB_WIDTH,
     # inside that div means the page shows something before a line of script
     # runs; render() replaces it on load where scripts DO run, so the
     # interactive filters and buttons are unchanged.
+    # count=1. Without it, any other occurrence of the same literal anywhere
+    # in the template — a CSS comment explaining this very contract, in the
+    # case that caught it — gets its own copy of every card, and
+    # rendered_deck_counts then reports twice the real number.
     return html.replace('<div id="deck"></div>',
-                        '<div id="deck">' + static_cards(payload) + "</div>")
+                        '<div id="deck">' + static_cards(payload) + "</div>", 1)
 
 
 def static_cards(payload: list[dict]) -> str:
@@ -197,142 +239,119 @@ TEMPLATE = r"""<!doctype html>
      desktop width and then shrunk to illegibility rather than reflowing. -->
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
-  /* Layout: a contact sheet. One row per card — the draft reads as the hero on
-     the left, the two 5:7 selects sit beside it at a size where a face can
-     actually be judged, and a severity stripe runs down the left edge so a
-     broken card is visible before a word is read.
+  /* Layout: a feed of posts, not a table of fields. One centred column at the
+     measure of a tweet, the draft set exactly as it will go out, and the two
+     5:7 photographs beneath it at the size they are actually judged at.
 
-     Colour comes from the chat theme where the chat supplies it
-     (--background/--foreground/--card/--border/--muted-foreground), with a
-     dark fallback for the same file opened straight from disk. The accent and
-     the three semantic colours are ours, because the host has no equivalent,
-     and they are redefined for a light host below. */
+     A card that is fine is plain text on the page. Only a card with something
+     wrong gets a box and a tint, so the eye lands on the problems instead of
+     travelling down sixty identical rectangles.
+
+     Colour is the game's own: ink, paper and #FF4655. Paper-on-ink is the
+     primary button, which is what VALORANT's own UI does, and it leaves red
+     free to mean nothing but stop. */
   :root {
-    --bg:       var(--background, #0f1217);
-    --surface:  var(--card, #161a21);
-    --sunken:   #0b0e12;
-    --line:     var(--border, #252b35);
-    --fg:       var(--foreground, #e7e9ee);
-    --dim:      var(--muted-foreground, #8c93a2);
-    --accent:   #5ea9e6;   /* selection, links, focus — never a verdict */
-    --ok:       #4fb783;
-    --warn:     #e0a85a;
-    --stop:     #e05a5a;
-    --rail:     transparent;
+    --ink:    #0e1620;
+    --raised: #141d27;   /* only under cards that need attention */
+    --sunken: #0a111a;
+    --line:   #223040;
+    --paper:  #ece8e1;
+    --dim:    #8a96a3;
+    --red:    #ff4655;
+    --gold:   #e0a93b;
+    --green:  #46c98b;
     color-scheme: dark;
   }
-  /* A light host. The chat's own variables still win where it sets them; the
-     fallbacks are what the same file uses opened straight from disk, and
-     without a light set here that file rendered dark text tokens on a dark
-     fallback background no matter the theme. The accent and the three
-     semantic colours are darkened to hold their contrast on a pale ground. */
   @media (prefers-color-scheme: light) {
     :root {
-      --bg:      var(--background, #f6f7f9);
-      --surface: var(--card, #ffffff);
-      --sunken:  #eceef2;
-      --line:    var(--border, #dde1e8);
-      --fg:      var(--foreground, #15181e);
-      --dim:     var(--muted-foreground, #5d6472);
-      --accent:  #1f6fb2;
-      --ok:      #1a7349;
-      --warn:    #8a5a0d;
-      --stop:    #b23636;
+      --ink:    #f5f3ee;
+      --raised: #fffdf9;
+      --sunken: #e7e4dd;
+      --line:   #d8d3c8;
+      --paper:  #15202b;
+      --dim:    #5f6b78;
+      --red:    #c4303d;
+      --gold:   #8a6412;
+      --green:  #1c7a53;
       color-scheme: light;
     }
   }
 
   * { box-sizing: border-box; }
-  body { margin: 0; padding: 0 14px 56px;
-         font: 14.5px/1.55 var(--font, ui-sans-serif, system-ui, sans-serif);
-         color: var(--fg); background: var(--bg); }
+  body { margin: 0; background: var(--ink); color: var(--paper);
+         font: 15px/1.5 var(--font, ui-sans-serif, system-ui, sans-serif); }
+  /* #deck is styled here rather than being given the wrap class, because
+     build() finds the empty deck container by its exact opening tag in order
+     to inject the no-script cards. Adding a class to that tag silently
+     skipped the injection and the deck simply had no fallback.
+     This comment deliberately does not spell the tag out: when it did, the
+     replace matched the comment too and every card was injected twice. */
+  .wrap, #deck { max-width: 660px; margin-inline: auto; padding-inline: 20px; }
 
-  /* ── status bar ─────────────────────────────────────────────────────── */
-  .bar { position: sticky; top: 0; z-index: 5; background: var(--bg);
-         border-bottom: 1px solid var(--line); padding: 10px 0 0; margin-bottom: 6px; }
-  .bar-top { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; }
-  .bar h1 { font-size: 13px; letter-spacing: .09em; text-transform: uppercase;
-            font-weight: 700; margin: 0; color: var(--dim); }
-  .stats { display: flex; gap: 14px; flex-wrap: wrap; align-items: baseline;
-           font-variant-numeric: tabular-nums; }
-  .stat { display: flex; align-items: baseline; gap: 5px; font-size: 12px; color: var(--dim); }
-  .stat b { font-size: 15px; font-weight: 650; color: var(--fg); }
-  .stat.is-over b { color: var(--stop); }
-  .stat.is-ok b    { color: var(--ok); }
-  .keys { margin-left: auto; font-size: 11.5px; color: var(--dim); }
-  .keys kbd { font: inherit; font-weight: 650; color: var(--fg);
-              border: 1px solid var(--line); border-bottom-width: 2px;
-              border-radius: 4px; padding: 0 4px; }
+  /* ── header ─────────────────────────────────────────────────────────── */
+  .bar { position: sticky; top: 0; z-index: 5; background: var(--ink);
+         border-bottom: 1px solid var(--line); }
+  .bar .wrap { padding-block: 12px 10px; }
+  .bar-top { display: flex; align-items: baseline; gap: 12px; }
+  .mark { font-size: 12px; font-weight: 700; letter-spacing: .13em;
+          text-transform: uppercase; color: var(--dim); }
+  .tally { font-size: 13px; color: var(--dim); font-variant-numeric: tabular-nums; }
+  .tally b { color: var(--paper); font-weight: 650; }
+  .tally .bad { color: var(--red); }
+  .keys { margin-left: auto; font-size: 11px; color: var(--dim); }
 
-  .progress { height: 3px; border-radius: 2px; background: var(--line);
-              margin: 9px 0 0; overflow: hidden; }
-  .progress i { display: block; height: 100%; width: 0; background: var(--accent);
-                transition: width .18s ease; }
-  @media (prefers-reduced-motion: reduce) { .progress i { transition: none; } }
+  .filters { display: flex; gap: 14px; flex-wrap: wrap; margin-top: 9px; }
+  .filter { font: inherit; font-size: 12.5px; padding: 0 0 3px; cursor: pointer;
+            border: 0; border-bottom: 2px solid transparent; background: none;
+            color: var(--dim); }
+  .filter:hover { color: var(--paper); }
+  .filter[aria-pressed="true"] { color: var(--paper); border-bottom-color: var(--red); }
 
-  .filters { display: flex; gap: 6px; flex-wrap: wrap; padding: 9px 0 10px; }
-  .filter { font: inherit; font-size: 12px; padding: 3px 11px; border-radius: 999px;
-            cursor: pointer; border: 1px solid var(--line);
-            background: transparent; color: var(--dim); }
-  .filter:hover { color: var(--fg); }
-  .filter[aria-pressed="true"] { border-color: var(--accent); color: var(--accent);
-                                 background: color-mix(in srgb, var(--accent) 12%, transparent); }
+  /* ── one post ───────────────────────────────────────────────────────── */
+  .card { padding-block: 26px; border-top: 1px solid var(--line); }
+  #deck > .card:first-child { border-top: 0; }
+  .card:focus-visible, .card.cursor { outline: 2px solid var(--paper); outline-offset: 6px; }
+  .card[data-state="approved"] { opacity: .4; }
+  .card[data-state="rejected"] { opacity: .28; }
 
-  /* ── card ───────────────────────────────────────────────────────────── */
-  .card { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 18px;
-          padding: 15px 16px; margin: 10px 0; border-radius: 12px;
-          border: 1px solid var(--line); border-left: 3px solid var(--rail);
-          background: var(--surface); scroll-margin-top: 112px; }
-  .card:focus-visible, .card.cursor { outline: 2px solid var(--accent); outline-offset: 2px; }
-  .card[data-state="approved"] { --rail: var(--ok); opacity: .5; }
-  .card[data-state="rejected"] { opacity: .32; }
-  .card.over      { --rail: var(--stop); }
-  .card.name-check{ --rail: var(--warn); }
-  .card.voice-hold{ --rail: var(--stop);
-                    background: color-mix(in srgb, var(--stop) 7%, var(--surface)); }
+  /* A clean card is plain. These three are not clean, so they are boxed. */
+  .card.flagged { background: var(--raised); border-radius: 10px;
+                  border: 1px solid var(--line); border-top: 1px solid var(--line);
+                  padding: 20px; margin-block: 14px; }
+  .card.over      { border-left: 3px solid var(--red); }
+  .card.name-check{ border-left: 3px solid var(--gold); }
+  .card.voice-hold{ border-left: 3px solid var(--red);
+                    background: color-mix(in srgb, var(--red) 9%, var(--raised)); }
 
-  .head { display: flex; gap: 7px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
-  .num { font-variant-numeric: tabular-nums; font-size: 11px; font-weight: 700;
-         letter-spacing: .06em; color: var(--dim); min-width: 22px; }
-  .who { font-weight: 650; font-size: 13.5px; }
-  .chip { font-size: 11px; line-height: 1.7; padding: 0 8px; border-radius: 999px;
-          border: 1px solid var(--line); color: var(--dim); white-space: nowrap; }
-  .chip.ev    { border-color: color-mix(in srgb, var(--ok) 55%, transparent); color: var(--ok); }
-  .chip.stop, .voice-hold-tag { border-color: var(--stop); color: var(--stop);
-                                font-weight: 700; letter-spacing: .05em; }
-  .chip.check, .name-check-tag { border-color: var(--warn); color: var(--warn);
-                                 font-weight: 700; letter-spacing: .05em; }
+  .meta { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap;
+          font-size: 12px; color: var(--dim); margin-bottom: 12px; }
+  .meta .n { font-variant-numeric: tabular-nums; font-weight: 700;
+             letter-spacing: .05em; }
+  .meta .who { color: var(--paper); font-weight: 650; font-size: 13px; }
+  .meta .sep { opacity: .45; }
+  .meta .len { margin-left: auto; font-variant-numeric: tabular-nums; }
+  .meta .len.bad { color: var(--red); font-weight: 650; }
+  .meta .stop  { color: var(--red);  font-weight: 700; letter-spacing: .05em; }
+  .meta .check { color: var(--gold); font-weight: 700; letter-spacing: .05em; }
 
-  /* The character budget is the single commonest reason a card is dead, so it
-     is a gauge rather than another grey pill: the bar fills toward 280 and
-     turns red past it. 34 of 72 cards on 4 November were over. */
-  .budget { display: flex; align-items: center; gap: 6px; font-size: 11px;
-            color: var(--dim); font-variant-numeric: tabular-nums; margin-left: auto; }
-  .budget .meter { width: 54px; height: 4px; border-radius: 2px;
-                   background: var(--line); overflow: hidden; }
-  .budget .meter i { display: block; height: 100%; background: var(--dim); }
-  .budget.is-over { color: var(--stop); font-weight: 650; }
-  .budget.is-over .meter i { background: var(--stop); }
-
-  /* ── the draft ──────────────────────────────────────────────────────── */
-  /* Shown exactly as it will be posted — not a character is added or removed.
-     The lead-in and the credit line are only set in a quieter style so the
-     words being judged carry the weight. */
-  .draft { border-left: 2px solid var(--line); padding-left: 13px; }
-  .lead   { margin: 0 0 7px; font-size: 13px; color: var(--dim); }
-  .quote  { margin: 0; white-space: pre-wrap; font-size: 16.5px; line-height: 1.52;
-            letter-spacing: -.004em; }
-  .credit { margin: 8px 0 0; font-size: 12px; color: var(--dim);
-            font-variant-numeric: tabular-nums; }
-
-  .notes { margin: 11px 0 0; padding: 0; list-style: none;
-           display: flex; flex-direction: column; gap: 3px; }
-  .notes li { font-size: 12px; color: var(--warn); padding-left: 15px; position: relative; }
-  .notes li::before { content: "!"; position: absolute; left: 3px; font-weight: 700; }
+  /* The draft, exactly as it will be posted. Nothing is reordered, nothing is
+     restyled by part — what is read here is the string the copy button sends. */
+  .draft { white-space: pre-wrap; font-size: 17px; line-height: 1.5;
+           letter-spacing: -.003em; overflow-wrap: anywhere; }
+  /* Where X's limit falls, and everything after it. Naming a number left
+     George counting backwards from the end to find the place; this is the
+     place. It is not a delete-this instruction — the run reaches the credit
+     line, which has to stay — it is how much has to come out of the card. */
+  .draft mark { background: color-mix(in srgb, var(--red) 26%, transparent);
+                color: inherit; border-bottom: 1px solid var(--red);
+                border-radius: 2px; }
 
   /* ── the two selects ────────────────────────────────────────────────── */
-  .shots { display: flex; gap: 8px; }
-  .shots figure { margin: 0; width: 150px; }
+  /* Shown at the size a face is actually judged at. They were 108px, which is
+     too small to check any of the rules the cropper is held to — closed mouth,
+     sharp, the right person. */
+  .shots { display: flex; gap: 10px; margin-top: 16px; }
+  .shots figure { margin: 0; flex: 1 1 0; min-width: 0; }
   /* contain, not cover.
      The images are ALREADY cropped to exactly 5:7 by hermes_images/crop.py,
      which places the subject deliberately using edge energy and headroom.
@@ -340,89 +359,87 @@ TEMPLATE = r"""<!doctype html>
      crop that shaves whatever the first one carefully kept, which is why
      subjects looked off-centre in the deck but correct on disk.
      `contain` shows the cropper's output exactly as saved. */
-  .shots img { width: 150px; max-width: 100%; aspect-ratio: 5/7; object-fit: contain;
-               border-radius: 8px; background: var(--sunken); display: block;
+  .shots img { width: 100%; aspect-ratio: 5/7; object-fit: contain; display: block;
+               border-radius: 8px; background: var(--sunken);
                border: 1px solid var(--line); cursor: zoom-in; }
-  .shots figcaption { font-size: 11px; color: var(--dim); margin-top: 4px;
-                      text-align: center; overflow: hidden; text-overflow: ellipsis;
-                      white-space: nowrap; }
-  .shots .none { width: 150px; aspect-ratio: 5/7; border-radius: 8px; display: grid;
-                 place-items: center; font-size: 11px; text-align: center;
+  .shots figcaption { font-size: 11.5px; color: var(--dim); margin-top: 6px;
+                      overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .shots .none { flex: 1 1 0; aspect-ratio: 5/7; border-radius: 8px; display: grid;
+                 place-items: center; font-size: 12px; text-align: center;
                  border: 1px dashed var(--line); color: var(--dim); }
 
-  /* ── actions ────────────────────────────────────────────────────────── */
-  .row { display: flex; gap: 8px; align-items: center; margin-top: 13px; flex-wrap: wrap; }
-  button.act { font: inherit; font-size: 13px; padding: 6px 13px; border-radius: 8px;
-               cursor: pointer; border: 1px solid var(--line);
-               background: transparent; color: var(--fg); }
-  button.act:hover { border-color: var(--dim); }
-  /* One primary action per card. Copy is what George does seventy times a
-     morning; the other two are secondary and look it. */
-  button.go { border-color: transparent; font-weight: 600;
-              background: var(--accent);
-              color: color-mix(in srgb, var(--accent) 18%, #06080b); }
-  button.go:hover { border-color: transparent;
-                    background: color-mix(in srgb, var(--accent) 86%, #fff); }
-  button.no:hover { border-color: var(--stop); color: var(--stop); }
-  button.act[disabled] { cursor: default; opacity: .45; }
-  .said { font-size: 12px; color: var(--ok); }
-  .said.bad { color: var(--stop); }
-  a.vod { font-size: 12px; color: var(--accent); margin-left: 2px; }
+  .flags { margin: 16px 0 0; padding: 0 0 0 11px; list-style: none;
+           border-left: 2px solid var(--gold);
+           display: flex; flex-direction: column; gap: 4px; }
+  .flags li { font-size: 12.5px; color: var(--gold); }
 
-  .empty { padding: 40px 4px; color: var(--dim); font-size: 13.5px; }
+  /* ── actions ────────────────────────────────────────────────────────── */
+  .row { display: flex; gap: 10px; align-items: center; margin-top: 18px; flex-wrap: wrap; }
+  button.act { font: inherit; font-size: 13.5px; padding: 7px 0; cursor: pointer;
+               border: 0; background: none; color: var(--dim); }
+  button.act:hover { color: var(--paper); }
+  /* Paper on ink. One primary action, the one done seventy times a morning. */
+  button.go { background: var(--paper); color: var(--ink); font-weight: 650;
+              padding: 8px 16px; border-radius: 6px; }
+  button.go:hover { background: color-mix(in srgb, var(--paper) 88%, var(--red)); }
+  button.no:hover { color: var(--red); }
+  button.act[disabled] { cursor: default; opacity: .35; }
+  button.act[disabled]:hover { color: var(--dim); }
+  .said { font-size: 12.5px; color: var(--green); }
+  .said.bad { color: var(--red); }
+  a.vod { font-size: 12.5px; color: var(--dim); }
+  a.vod:hover { color: var(--paper); }
+
+  .empty { padding: 48px 0; color: var(--dim); }
 
   /* ── zoom ───────────────────────────────────────────────────────────── */
-  /* The frame rules are closed mouth, sharp, right person. At 108px none of
-     those can be checked, which is why the thumbnail is now 150px and clicking
-     one opens it at full size. */
   .zoom { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center;
-          gap: 10px; background: rgba(6, 8, 11, .88); cursor: zoom-out; padding: 20px; }
-  .zoom img { max-width: min(92vw, 520px); max-height: 82vh; width: auto;
+          gap: 12px; align-content: center; cursor: zoom-out; padding: 24px;
+          background: color-mix(in srgb, var(--ink) 92%, #000); }
+  .zoom img { max-width: min(92vw, 560px); max-height: 80vh; width: auto;
               border-radius: 10px; border: 1px solid var(--line); }
-  .zoom p { margin: 0; color: #e7e9ee; font-size: 13px; text-align: center; }
+  .zoom p { margin: 0; color: var(--paper); font-size: 13px; text-align: center; }
 
   /* ── the no-script fallback ─────────────────────────────────────────── */
-  /* Same look as the built cards so a sandboxed frame shows a readable deck
-     rather than an empty box.
-     Every selector here is pinned to [data-review-card], which only the
-     static markup carries. Written as `#deck > .card` it also matched the
-     cards render() builds — and `display: block` then beat `.card`'s own
-     `display: grid`, which dropped both photographs underneath the text on
-     every card in the deck. */
-  #deck > .card[data-review-card] { display: block; }
-  #deck > .card[data-review-card] .meta { font-size: 12px; color: var(--dim); margin-bottom: 9px; }
-  #deck > .card[data-review-card] .shots { display: flex; gap: 7px; margin-bottom: 10px; }
-  #deck > .card[data-review-card] .shots img { border-radius: 6px; display: block; }
-  #deck > .card[data-review-card] .shots-note { font-size: 11.5px; margin-bottom: 9px; color: var(--dim); }
-  #deck > .card[data-review-card] .text { white-space: pre-wrap; line-height: 1.55; }
-  #deck > .card[data-review-card] .note { font-size: 12px; color: var(--warn); margin-top: 7px; }
+  /* Every selector is pinned to [data-review-card], which only the static
+     markup carries. Written as `#deck > .card` it also matched the cards
+     render() builds, and `display: block` then beat the built card's own
+     layout. */
+  #deck > .card[data-review-card] { background: var(--raised); border: 1px solid var(--line);
+                                    border-radius: 10px; padding: 18px; margin-block: 12px; }
+  #deck > .card[data-review-card] .meta { display: block; }
+  #deck > .card[data-review-card] .shots-note { font-size: 11.5px; margin-bottom: 10px;
+                                                color: var(--dim); }
+  #deck > .card[data-review-card] .text { white-space: pre-wrap; line-height: 1.5; }
+  #deck > .card[data-review-card] .note { font-size: 12.5px; color: var(--gold); margin-top: 8px; }
+  .voice-hold-tag { color: var(--red); font-weight: 700; }
+  .name-check-tag { color: var(--gold); font-weight: 700; }
 
-  .fallback { width: 100%; margin-top: 7px; font: 11.5px ui-monospace, monospace;
-              padding: 7px 9px; border-radius: 7px; resize: vertical;
-              border: 1px solid var(--line);
-              background: var(--sunken); color: var(--fg); }
+  .fallback { width: 100%; margin-top: 8px; font: 12px ui-monospace, monospace;
+              padding: 8px 10px; border-radius: 7px; resize: vertical;
+              border: 1px solid var(--line); background: var(--sunken); color: var(--paper); }
 
-  @media (max-width: 680px) {
-    .card { grid-template-columns: minmax(0, 1fr); }
-    .shots figure, .shots img, .shots .none { width: 132px; }
+  @media (max-width: 560px) {
     .keys { display: none; }
+    .draft { font-size: 16px; }
   }
 </style>
 
 <div class="bar">
-  <div class="bar-top">
-    <h1>Quote deck</h1>
-    <div class="stats" id="tally"></div>
-    <div class="keys"><kbd>j</kbd><kbd>k</kbd> move · <kbd>c</kbd> copy · <kbd>x</kbd> reject</div>
-  </div>
-  <div class="progress"><i id="progress"></i></div>
-  <div class="filters">
-    <button class="filter" id="f-all"  aria-pressed="true">all</button>
-    <button class="filter" id="f-todo" aria-pressed="false">undecided</button>
-    <button class="filter" id="f-ev"   aria-pressed="false">evergreen</button>
-    <button class="filter" id="f-warn" aria-pressed="false">has warnings</button>
-    <button class="filter" id="f-post" aria-pressed="false">postable</button>
-    <button class="filter" id="f-over" aria-pressed="false">over 280</button>
+  <div class="wrap">
+    <div class="bar-top">
+      <span class="mark">Quote deck</span>
+      <span class="tally" id="tally"></span>
+      <span class="keys">j k · c copy · x reject</span>
+    </div>
+    <div class="filters">
+      <button class="filter" id="f-all"  aria-pressed="true">all</button>
+      <button class="filter" id="f-todo" aria-pressed="false">undecided</button>
+      <button class="filter" id="f-ev"   aria-pressed="false">evergreen</button>
+      <button class="filter" id="f-warn" aria-pressed="false">flagged</button>
+      <button class="filter" id="f-post" aria-pressed="false">postable</button>
+      <button class="filter" id="f-over" aria-pressed="false">over 280</button>
+    </div>
   </div>
 </div>
 <div id="deck"></div>
@@ -431,7 +448,7 @@ TEMPLATE = r"""<!doctype html>
 const CARDS = __CARDS__;
 const state = {};                       // id -> 'approved' | 'rejected'
 let filter = 'all';
-let cursor = 0;                         // index into the VISIBLE cards
+let cursor = 0;
 
 function esc(s) {
   return String(s == null ? '' : s).replace(/[&<>"]/g,
@@ -550,64 +567,45 @@ function decide(card, verdict, host) {
   paintTally();
 }
 
-/* Six numbers on one line read as a sentence nobody parses. They are separate
-   figures about separate things, so they get separate slots and the two that
-   decide whether the morning is a good one — postable, and how much is left —
-   are the ones coloured. */
 function paintTally() {
   const yes  = Object.values(state).filter(v => v === 'approved').length;
   const no   = Object.values(state).filter(v => v === 'rejected').length;
   const over = CARDS.filter(c => c.over > 0).length;
   const left = CARDS.length - yes - no;
-  const cells = [
-    ['', CARDS.length, 'cards'],
-    ['is-ok', CARDS.length - over, 'postable'],
-    over ? ['is-over', over, 'over 280'] : null,
-    ['', yes, 'approved'],
-    ['', no, 'rejected'],
-    ['', left, 'left'],
-  ].filter(Boolean);
-  document.getElementById('tally').innerHTML = cells.map(
-    ([cls, n, label]) => `<span class="stat ${cls}"><b>${n}</b>${esc(label)}</span>`).join('');
-  const done = CARDS.length ? (yes + no) / CARDS.length * 100 : 0;
-  document.getElementById('progress').style.width = done + '%';
+  document.getElementById('tally').innerHTML =
+    `<b>${left}</b> left of ${CARDS.length}`
+    + (over ? ` · <span class="bad"><b>${over}</b> over 280</span>` : '')
+    + (yes ? ` · <b>${yes}</b> copied` : '')
+    + (no ? ` · <b>${no}</b> rejected` : '');
 }
 
 function visible(card) {
   if (filter === 'todo') return !state[card.id];
   if (filter === 'ev')   return card.shelf === 'evergreen';
-  if (filter === 'warn') return card.notes.length > 0;
+  if (filter === 'warn') return card.notes.length > 0 || card.voiceHold || card.nameUnverified;
   if (filter === 'post') return !card.over;
   if (filter === 'over') return card.over > 0;
   return true;
 }
 
-/* Split for emphasis only. Every character of card.text is rendered, in order:
-   the lead-in line, the words, the credit line. The copy button still sends
-   card.text verbatim, so what is read is what is posted. */
-function draftHtml(text) {
-  const lines = String(text == null ? '' : text).split('\n');
-  let lead = '';
-  if (lines.length > 1 && /^\s*🎙️/.test(lines[0])) lead = lines.shift();
-  let credit = '';
-  for (let i = lines.length - 1; i >= 0; i--) {
-    if (!lines[i].trim()) continue;
-    if (/^\[[^\]]*\]$/.test(lines[i].trim())) credit = lines.splice(i, 1)[0];
-    break;
-  }
-  return (lead ? `<p class="lead">${esc(lead)}</p>` : '')
-       + `<p class="quote">${esc(lines.join('\n').replace(/^\n+|\n+$/g, ''))}</p>`
-       + (credit ? `<p class="credit">${esc(credit)}</p>` : '');
+/* The draft verbatim, with the characters past X's limit marked. The split is
+   by index only — every character of card.text is rendered, in order, and the
+   copy button still sends the original string. */
+function draftHtml(card) {
+  const text = String(card.text == null ? '' : card.text);
+  if (card.overFrom == null) return esc(text);
+  return esc(text.slice(0, card.overFrom))
+       + '<mark>' + esc(text.slice(card.overFrom)) + '</mark>';
 }
 
 function openZoom(src, caption) {
   const box = document.createElement('div');
   box.className = 'zoom';
   box.innerHTML = `<img src="${src}" alt="${esc(caption)}"><p>${esc(caption || 'no subject recorded')}</p>`;
-  box.onclick = () => box.remove();
-  document.addEventListener('keydown', function esc2(e) {
-    if (e.key === 'Escape') { box.remove(); document.removeEventListener('keydown', esc2); }
-  });
+  const shut = () => { box.remove(); document.removeEventListener('keydown', onKey); };
+  const onKey = (e) => { if (e.key === 'Escape') shut(); };
+  box.onclick = shut;
+  document.addEventListener('keydown', onKey);
   document.body.appendChild(box);
 }
 
@@ -629,6 +627,8 @@ function render() {
     const el = document.createElement('article');
     el.className = 'card';
     el.tabIndex = -1;
+    const flagged = card.voiceHold || card.nameUnverified || card.over > 0;
+    if (flagged) el.classList.add('flagged');
     if (card.voiceHold) el.classList.add('voice-hold');
     if (card.nameUnverified) el.classList.add('name-check');
     if (card.over > 0) el.classList.add('over');
@@ -637,38 +637,35 @@ function render() {
     const shots = [0, 1].map(i => card.thumbs[i]
       ? `<figure><img src="${card.thumbs[i]}" alt="${esc(card.subjects[i] || '')}" data-i="${i}">`
         + `<figcaption>${esc(card.subjects[i] || 'subject not recorded')}</figcaption></figure>`
-      : `<div class="none">no<br>image</div>`).join('');
+      : `<div class="none">no image</div>`).join('');
 
     const t = card.at;
     const stamp = `${Math.floor(t/3600)}h${String(Math.floor(t%3600/60)).padStart(2,'0')}m`;
     const link = card.vod + (card.vod.includes('youtube') ? '&t=' : '?t=') + t + 's';
-    const pct = Math.min(100, Math.round(card.chars / 280 * 100));
+
+    const bits = [
+      `<span class="n">${String(card.n).padStart(2, '0')}</span>`,
+      `<span class="who">${esc(card.speaker || '—')}</span>`,
+      card.shelf ? `<span class="sep">·</span><span>${esc(card.shelf)}</span>` : '',
+      card.about ? `<span class="sep">·</span><span>about ${esc(card.about)}</span>` : '',
+      card.voiceHold ? `<span class="sep">·</span><span class="stop">VOICE HOLD</span>` : '',
+      card.nameUnverified ? `<span class="sep">·</span><span class="check">NAME CHECK</span>` : '',
+      `<span class="len${card.over ? ' bad' : ''}">${card.chars}/280`
+        + `${card.over ? ` · ${card.over} past the limit` : ''}</span>`,
+    ].join('');
 
     el.innerHTML = `
-      <div>
-        <div class="head">
-          <span class="num">${String(card.n).padStart(2, '0')}</span>
-          <span class="who">${esc(card.speaker || '—')}</span>
-          <span class="chip${card.shelf === 'evergreen' ? ' ev' : ''}">${esc(card.shelf || '—')}</span>
-          ${card.about ? `<span class="chip">about ${esc(card.about)}</span>` : ''}
-          ${card.voiceHold ? `<span class="chip stop">VOICE HOLD</span>` : ''}
-          ${card.nameUnverified ? `<span class="chip check">NAME CHECK</span>` : ''}
-          <span class="budget${card.over ? ' is-over' : ''}">
-            <span class="meter"><i style="width:${pct}%"></i></span>
-            ${card.chars}/280${card.over ? ` · over by ${card.over}` : ''}
-          </span>
-        </div>
-        <div class="draft">${draftHtml(card.text)}</div>
-        ${card.notes.length ? `<ul class="notes">${card.notes.map(n => `<li>${esc(n)}</li>`).join('')}</ul>` : ''}
-        <div class="row">
-          <button class="act go" ${card.voiceHold ? 'disabled' : ''}>Copy text + save images</button>
-          <button class="act img">Save images only</button>
-          <button class="act no">Reject</button>
-          <a class="vod" href="${esc(link)}" target="_blank" rel="noopener">VOD @ ${stamp}</a>
-          <span class="said"></span>
-        </div>
-      </div>
-      <div class="shots">${shots}</div>`;
+      <div class="meta">${bits}</div>
+      <div class="draft">${draftHtml(card)}</div>
+      <div class="shots">${shots}</div>
+      ${card.notes.length ? `<ul class="flags">${card.notes.map(n => `<li>${esc(n)}</li>`).join('')}</ul>` : ''}
+      <div class="row">
+        <button class="act go" ${card.voiceHold ? 'disabled' : ''}>Copy + save images</button>
+        <button class="act img">Images only</button>
+        <button class="act no">Reject</button>
+        <a class="vod" href="${esc(link)}" target="_blank" rel="noopener">VOD @ ${stamp}</a>
+        <span class="said"></span>
+      </div>`;
 
     el.querySelector('.go').onclick = () => composeOnX(card, el);
     el.querySelector('.img').onclick = () => saveImages(card, el);
@@ -683,10 +680,9 @@ function render() {
   paintTally();
 }
 
-/* Seventy cards is a lot of scrolling and aiming. j/k walk the deck, c copies
-   the card under the cursor and x rejects it, so a morning can be done from
-   the keyboard. Typing into the manual-copy textarea must not trigger any of
-   this, hence the tag guard. */
+/* Sixty cards is a lot of scrolling and aiming. j/k walk the deck, c copies
+   the card under the cursor and x rejects it. Typing into the manual-copy
+   textarea must not trigger any of this, hence the tag guard. */
 function cards() { return Array.from(document.querySelectorAll('#deck > .card')); }
 
 function moveTo(i) {
@@ -696,7 +692,7 @@ function moveTo(i) {
   all.forEach(c => c.classList.remove('cursor'));
   const el = all[cursor];
   el.classList.add('cursor');
-  el.scrollIntoView({ block: 'nearest',
+  el.scrollIntoView({ block: 'center',
                       behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches
                         ? 'auto' : 'smooth' });
 }

@@ -231,7 +231,10 @@ def main() -> int:
         PY, WORKER / "verified_render.py", enriched, "--out", deck,
         "--transcripts-glob", str(WORK_DIR / "n-*.json"),
         *[item for batch in batches for item in ("--transcript", batch)],
-        "--only-complete", "--thumb-width", 200, "--with-images",
+        # 320, not 200: the deck shows each photograph at about 290px, so a
+        # 200px thumbnail is upscaled and soft exactly where the frame has
+        # to be judged.
+        "--only-complete", "--thumb-width", 320, "--with-images",
     ])
     if rendered.returncode != 0 or not deck.is_file():
         print(f"verified render failed: {(rendered.stderr or rendered.stdout)[-300:]}",

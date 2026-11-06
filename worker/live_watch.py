@@ -1542,7 +1542,8 @@ def build_deck(
           "--transcripts", *voice_transcripts, *batches], enriched),
         ([sys.executable, source_root / "verified_render.py", enriched, "--out", deck,
           *[item for batch in batches for item in ("--transcript", batch)],
-          "--only-complete", "--thumb-width", "200", "--with-images",
+          # 320: see nightly_run.py — 200 is upscaled at the deck's display size.
+          "--only-complete", "--thumb-width", "320", "--with-images",
           "--max-age-days", str(DECK_MAX_AGE_HOURS / 24)], deck),
     ]
     for step, expected in steps:
