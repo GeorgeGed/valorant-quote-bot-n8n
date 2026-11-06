@@ -199,8 +199,27 @@ def test_vod_deep_link_uses_the_right_separator(page):
     assert "card.vod.includes('youtube') ? '&t=' : '?t='" in page
 
 
-def test_over_length_cards_are_flagged(page):
-    assert "card.chars > 280" in page
+def test_over_length_cards_are_flagged():
+    """An over-length card must be marked, in the payload and on the page.
+
+    This asserted the literal `card.chars > 280` until the deck was
+    redesigned and the flag became a filled budget gauge. A test that pins
+    one expression passes or fails on the spelling rather than on whether
+    George can see that a card is dead, so it now builds a real over-length
+    card and checks the mark instead.
+    """
+    long_draft = ('🎙️ FNS 🇨🇦 on Paper Rex:\n\n"' + "They overheat. " * 30
+                  + '"\n\n[FNS Stream, Aug 29]')
+    html = build([dict(CARDS[0], tweetDraft=long_draft), CARDS[1]])
+    over, under = embedded_cards(html)
+
+    assert over["chars"] > 280 and over["over"] == over["chars"] - 280
+    assert under["chars"] <= 280 and under["over"] == 0
+
+    # The static fallback says it in words, for a frame where scripts cannot run.
+    assert f"OVER by {over['over']}" in html
+    # ...and the built card marks the gauge and the card's own severity stripe.
+    assert "is-over" in html and "card.over > 0" in html
 
 
 def test_verify_notes_reach_the_page(page):

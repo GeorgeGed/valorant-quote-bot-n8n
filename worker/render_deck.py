@@ -192,52 +192,147 @@ def static_cards(payload: list[dict]) -> str:
 
 TEMPLATE = r"""<!doctype html>
 <meta charset="utf-8">
+<!-- Without this a phone and a narrow chat pane lay the deck out at the 980px
+     default viewport and scale the result down, so every card was rendered at
+     desktop width and then shrunk to illegibility rather than reflowing. -->
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
-  * { box-sizing: border-box; }
-  /* The text colour falls back to a light grey for the dark chat theme. Opened
-     as a file in Chrome there is no --foreground and no theme background, so
-     that same grey landed on the browser's default white and the deck was
-     unreadable. The background needs the matching fallback. */
-  body { margin: 0; font: 14.5px/1.5 var(--font, ui-sans-serif, system-ui, sans-serif);
-         color: var(--foreground, #e8e8ea);
-         background: var(--background, #0e0e11);
-         padding: 0 14px 40px; }
-  .bar { position: sticky; top: 0; z-index: 5; display: flex; gap: 8px; flex-wrap: wrap;
-         align-items: center; padding: 9px 0 10px; margin-bottom: 4px;
-         border-bottom: 1px solid var(--border, #2a2a2e);
-         background: var(--card, #131316); }
-  .bar strong { margin-right: 2px; }
-  .tally { color: var(--muted-foreground, #9b9ba3); font-variant-numeric: tabular-nums; }
-  .filter { font: inherit; font-size: 12.5px; padding: 3px 10px; border-radius: 999px;
-            cursor: pointer; border: 1px solid var(--border, #2a2a2e);
-            background: transparent; color: var(--muted-foreground, #9b9ba3); }
-  .filter[aria-pressed="true"] { border-color: #4a7dbd; color: #b7d4ff; }
+  /* Layout: a contact sheet. One row per card — the draft reads as the hero on
+     the left, the two 5:7 selects sit beside it at a size where a face can
+     actually be judged, and a severity stripe runs down the left edge so a
+     broken card is visible before a word is read.
 
-  .card { display: grid; grid-template-columns: 1fr auto; gap: 14px;
-          padding: 15px 0 16px; border-bottom: 1px solid var(--border, #2a2a2e); }
-  .card[data-state="approved"] { opacity: .55; }
-  .card[data-state="rejected"] { opacity: .35; }
-  .card.voice-hold { border-left: 4px solid #d9534f; padding-left: 11px;
-                     background: rgba(217, 83, 79, .08); }
-  .card.name-check:not(.voice-hold) { border-left: 4px solid #d9a441;
-                                      padding-left: 11px;
-                                      background: rgba(217, 164, 65, .08); }
-  .head { display: flex; gap: 7px; align-items: baseline; flex-wrap: wrap;
-          margin-bottom: 7px; }
-  .num { font-variant-numeric: tabular-nums; color: var(--muted-foreground, #8a8a92);
-         font-size: 12px; min-width: 26px; }
-  .tag { font-size: 11px; padding: 1px 8px; border-radius: 999px;
-         border: 1px solid var(--border, #2a2a2e); color: var(--muted-foreground, #9b9ba3); }
-  .tag.ev { border-color: #2f7d5b; color: #6ee7a8; }
-  .tag.over { border-color: #8c3b3b; color: #ffb4b4; }
-  .tag.hold, .voice-hold-tag { border-color: #d9534f; color: #ff8e8a;
-                               font-weight: 800; letter-spacing: .04em; }
-  .tag.name-check, .name-check-tag { border-color: #d9a441; color: #ffd37a;
-                                     font-weight: 800; letter-spacing: .04em; }
-  .quote { white-space: pre-wrap; font-size: 15px; line-height: 1.6; }
-  .notes { margin: 8px 0 0; padding: 0; list-style: none; }
-  .notes li { font-size: 12px; color: #e0a860; }
-  .shots { display: flex; gap: 7px; }
+     Colour comes from the chat theme where the chat supplies it
+     (--background/--foreground/--card/--border/--muted-foreground), with a
+     dark fallback for the same file opened straight from disk. The accent and
+     the three semantic colours are ours, because the host has no equivalent,
+     and they are redefined for a light host below. */
+  :root {
+    --bg:       var(--background, #0f1217);
+    --surface:  var(--card, #161a21);
+    --sunken:   #0b0e12;
+    --line:     var(--border, #252b35);
+    --fg:       var(--foreground, #e7e9ee);
+    --dim:      var(--muted-foreground, #8c93a2);
+    --accent:   #5ea9e6;   /* selection, links, focus — never a verdict */
+    --ok:       #4fb783;
+    --warn:     #e0a85a;
+    --stop:     #e05a5a;
+    --rail:     transparent;
+    color-scheme: dark;
+  }
+  /* A light host. The chat's own variables still win where it sets them; the
+     fallbacks are what the same file uses opened straight from disk, and
+     without a light set here that file rendered dark text tokens on a dark
+     fallback background no matter the theme. The accent and the three
+     semantic colours are darkened to hold their contrast on a pale ground. */
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg:      var(--background, #f6f7f9);
+      --surface: var(--card, #ffffff);
+      --sunken:  #eceef2;
+      --line:    var(--border, #dde1e8);
+      --fg:      var(--foreground, #15181e);
+      --dim:     var(--muted-foreground, #5d6472);
+      --accent:  #1f6fb2;
+      --ok:      #1a7349;
+      --warn:    #8a5a0d;
+      --stop:    #b23636;
+      color-scheme: light;
+    }
+  }
+
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 0 14px 56px;
+         font: 14.5px/1.55 var(--font, ui-sans-serif, system-ui, sans-serif);
+         color: var(--fg); background: var(--bg); }
+
+  /* ── status bar ─────────────────────────────────────────────────────── */
+  .bar { position: sticky; top: 0; z-index: 5; background: var(--bg);
+         border-bottom: 1px solid var(--line); padding: 10px 0 0; margin-bottom: 6px; }
+  .bar-top { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; }
+  .bar h1 { font-size: 13px; letter-spacing: .09em; text-transform: uppercase;
+            font-weight: 700; margin: 0; color: var(--dim); }
+  .stats { display: flex; gap: 14px; flex-wrap: wrap; align-items: baseline;
+           font-variant-numeric: tabular-nums; }
+  .stat { display: flex; align-items: baseline; gap: 5px; font-size: 12px; color: var(--dim); }
+  .stat b { font-size: 15px; font-weight: 650; color: var(--fg); }
+  .stat.is-over b { color: var(--stop); }
+  .stat.is-ok b    { color: var(--ok); }
+  .keys { margin-left: auto; font-size: 11.5px; color: var(--dim); }
+  .keys kbd { font: inherit; font-weight: 650; color: var(--fg);
+              border: 1px solid var(--line); border-bottom-width: 2px;
+              border-radius: 4px; padding: 0 4px; }
+
+  .progress { height: 3px; border-radius: 2px; background: var(--line);
+              margin: 9px 0 0; overflow: hidden; }
+  .progress i { display: block; height: 100%; width: 0; background: var(--accent);
+                transition: width .18s ease; }
+  @media (prefers-reduced-motion: reduce) { .progress i { transition: none; } }
+
+  .filters { display: flex; gap: 6px; flex-wrap: wrap; padding: 9px 0 10px; }
+  .filter { font: inherit; font-size: 12px; padding: 3px 11px; border-radius: 999px;
+            cursor: pointer; border: 1px solid var(--line);
+            background: transparent; color: var(--dim); }
+  .filter:hover { color: var(--fg); }
+  .filter[aria-pressed="true"] { border-color: var(--accent); color: var(--accent);
+                                 background: color-mix(in srgb, var(--accent) 12%, transparent); }
+
+  /* ── card ───────────────────────────────────────────────────────────── */
+  .card { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 18px;
+          padding: 15px 16px; margin: 10px 0; border-radius: 12px;
+          border: 1px solid var(--line); border-left: 3px solid var(--rail);
+          background: var(--surface); scroll-margin-top: 112px; }
+  .card:focus-visible, .card.cursor { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .card[data-state="approved"] { --rail: var(--ok); opacity: .5; }
+  .card[data-state="rejected"] { opacity: .32; }
+  .card.over      { --rail: var(--stop); }
+  .card.name-check{ --rail: var(--warn); }
+  .card.voice-hold{ --rail: var(--stop);
+                    background: color-mix(in srgb, var(--stop) 7%, var(--surface)); }
+
+  .head { display: flex; gap: 7px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
+  .num { font-variant-numeric: tabular-nums; font-size: 11px; font-weight: 700;
+         letter-spacing: .06em; color: var(--dim); min-width: 22px; }
+  .who { font-weight: 650; font-size: 13.5px; }
+  .chip { font-size: 11px; line-height: 1.7; padding: 0 8px; border-radius: 999px;
+          border: 1px solid var(--line); color: var(--dim); white-space: nowrap; }
+  .chip.ev    { border-color: color-mix(in srgb, var(--ok) 55%, transparent); color: var(--ok); }
+  .chip.stop, .voice-hold-tag { border-color: var(--stop); color: var(--stop);
+                                font-weight: 700; letter-spacing: .05em; }
+  .chip.check, .name-check-tag { border-color: var(--warn); color: var(--warn);
+                                 font-weight: 700; letter-spacing: .05em; }
+
+  /* The character budget is the single commonest reason a card is dead, so it
+     is a gauge rather than another grey pill: the bar fills toward 280 and
+     turns red past it. 34 of 72 cards on 4 November were over. */
+  .budget { display: flex; align-items: center; gap: 6px; font-size: 11px;
+            color: var(--dim); font-variant-numeric: tabular-nums; margin-left: auto; }
+  .budget .meter { width: 54px; height: 4px; border-radius: 2px;
+                   background: var(--line); overflow: hidden; }
+  .budget .meter i { display: block; height: 100%; background: var(--dim); }
+  .budget.is-over { color: var(--stop); font-weight: 650; }
+  .budget.is-over .meter i { background: var(--stop); }
+
+  /* ── the draft ──────────────────────────────────────────────────────── */
+  /* Shown exactly as it will be posted — not a character is added or removed.
+     The lead-in and the credit line are only set in a quieter style so the
+     words being judged carry the weight. */
+  .draft { border-left: 2px solid var(--line); padding-left: 13px; }
+  .lead   { margin: 0 0 7px; font-size: 13px; color: var(--dim); }
+  .quote  { margin: 0; white-space: pre-wrap; font-size: 16.5px; line-height: 1.52;
+            letter-spacing: -.004em; }
+  .credit { margin: 8px 0 0; font-size: 12px; color: var(--dim);
+            font-variant-numeric: tabular-nums; }
+
+  .notes { margin: 11px 0 0; padding: 0; list-style: none;
+           display: flex; flex-direction: column; gap: 3px; }
+  .notes li { font-size: 12px; color: var(--warn); padding-left: 15px; position: relative; }
+  .notes li::before { content: "!"; position: absolute; left: 3px; font-weight: 700; }
+
+  /* ── the two selects ────────────────────────────────────────────────── */
+  .shots { display: flex; gap: 8px; }
+  .shots figure { margin: 0; width: 150px; }
   /* contain, not cover.
      The images are ALREADY cropped to exactly 5:7 by hermes_images/crop.py,
      which places the subject deliberately using edge energy and headroom.
@@ -245,54 +340,90 @@ TEMPLATE = r"""<!doctype html>
      crop that shaves whatever the first one carefully kept, which is why
      subjects looked off-centre in the deck but correct on disk.
      `contain` shows the cropper's output exactly as saved. */
-  .shots img { width: 108px; aspect-ratio: 5/7; object-fit: contain;
-               border-radius: 7px; background: #0d0d0f;
-               display: block; border: 1px solid var(--border, #2a2a2e); }
-  .shots .none { width: 108px; aspect-ratio: 5/7; border-radius: 7px; display: grid;
+  .shots img { width: 150px; max-width: 100%; aspect-ratio: 5/7; object-fit: contain;
+               border-radius: 8px; background: var(--sunken); display: block;
+               border: 1px solid var(--line); cursor: zoom-in; }
+  .shots figcaption { font-size: 11px; color: var(--dim); margin-top: 4px;
+                      text-align: center; overflow: hidden; text-overflow: ellipsis;
+                      white-space: nowrap; }
+  .shots .none { width: 150px; aspect-ratio: 5/7; border-radius: 8px; display: grid;
                  place-items: center; font-size: 11px; text-align: center;
-                 border: 1px dashed var(--border, #444); color: var(--muted-foreground, #8a8a92); }
-  .row { display: flex; gap: 8px; align-items: center; margin-top: 10px; flex-wrap: wrap; }
-  button.act { font: inherit; font-size: 13px; padding: 6px 13px; border-radius: 8px;
-               cursor: pointer; border: 1px solid var(--border, #2a2a2e);
-               background: transparent; color: var(--foreground, #e8e8ea); }
-  button.go { border-color: #2f7d5b; color: #b9f4d2; }
-  button.go:hover { background: #143726; }
-  button.no { border-color: #7d3535; color: #f3b4b4; }
-  button.no:hover { background: #3a1717; }
-  button.act[disabled] { cursor: default; opacity: .7; }
-  .said { font-size: 12px; color: #6ee7a8; }
-  .said.bad { color: #ffb4b4; }
-  a.vod { font-size: 12px; color: #7fb2ff; }
+                 border: 1px dashed var(--line); color: var(--dim); }
 
-  /* The no-script fallback. Same look as the built cards so a sandboxed
-     frame shows a readable deck rather than an empty box. */
-  #deck > .card { border: 1px solid var(--border, #2a2a2e); border-radius: 10px;
-                  background: var(--card, #17171a); padding: 13px 15px; margin: 12px 0; }
-  #deck > .card .meta { font-size: 12px; color: var(--muted-foreground, #9b9ba3);
-                        margin-bottom: 9px; }
-  #deck > .card .shots { display: flex; gap: 7px; margin-bottom: 10px; }
-  #deck > .card .shots img { border-radius: 6px; display: block; }
-  #deck > .card .shots-note { font-size: 11.5px; margin-bottom: 9px;
-                              color: var(--muted-foreground, #7d7d85); }
-  #deck > .card .text { white-space: normal; line-height: 1.55; }
-  #deck > .card .note { font-size: 12px; color: #e0a860; margin-top: 7px; }
+  /* ── actions ────────────────────────────────────────────────────────── */
+  .row { display: flex; gap: 8px; align-items: center; margin-top: 13px; flex-wrap: wrap; }
+  button.act { font: inherit; font-size: 13px; padding: 6px 13px; border-radius: 8px;
+               cursor: pointer; border: 1px solid var(--line);
+               background: transparent; color: var(--fg); }
+  button.act:hover { border-color: var(--dim); }
+  /* One primary action per card. Copy is what George does seventy times a
+     morning; the other two are secondary and look it. */
+  button.go { border-color: transparent; font-weight: 600;
+              background: var(--accent);
+              color: color-mix(in srgb, var(--accent) 18%, #06080b); }
+  button.go:hover { border-color: transparent;
+                    background: color-mix(in srgb, var(--accent) 86%, #fff); }
+  button.no:hover { border-color: var(--stop); color: var(--stop); }
+  button.act[disabled] { cursor: default; opacity: .45; }
+  .said { font-size: 12px; color: var(--ok); }
+  .said.bad { color: var(--stop); }
+  a.vod { font-size: 12px; color: var(--accent); margin-left: 2px; }
+
+  .empty { padding: 40px 4px; color: var(--dim); font-size: 13.5px; }
+
+  /* ── zoom ───────────────────────────────────────────────────────────── */
+  /* The frame rules are closed mouth, sharp, right person. At 108px none of
+     those can be checked, which is why the thumbnail is now 150px and clicking
+     one opens it at full size. */
+  .zoom { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center;
+          gap: 10px; background: rgba(6, 8, 11, .88); cursor: zoom-out; padding: 20px; }
+  .zoom img { max-width: min(92vw, 520px); max-height: 82vh; width: auto;
+              border-radius: 10px; border: 1px solid var(--line); }
+  .zoom p { margin: 0; color: #e7e9ee; font-size: 13px; text-align: center; }
+
+  /* ── the no-script fallback ─────────────────────────────────────────── */
+  /* Same look as the built cards so a sandboxed frame shows a readable deck
+     rather than an empty box.
+     Every selector here is pinned to [data-review-card], which only the
+     static markup carries. Written as `#deck > .card` it also matched the
+     cards render() builds — and `display: block` then beat `.card`'s own
+     `display: grid`, which dropped both photographs underneath the text on
+     every card in the deck. */
+  #deck > .card[data-review-card] { display: block; }
+  #deck > .card[data-review-card] .meta { font-size: 12px; color: var(--dim); margin-bottom: 9px; }
+  #deck > .card[data-review-card] .shots { display: flex; gap: 7px; margin-bottom: 10px; }
+  #deck > .card[data-review-card] .shots img { border-radius: 6px; display: block; }
+  #deck > .card[data-review-card] .shots-note { font-size: 11.5px; margin-bottom: 9px; color: var(--dim); }
+  #deck > .card[data-review-card] .text { white-space: pre-wrap; line-height: 1.55; }
+  #deck > .card[data-review-card] .note { font-size: 12px; color: var(--warn); margin-top: 7px; }
+
   .fallback { width: 100%; margin-top: 7px; font: 11.5px ui-monospace, monospace;
               padding: 7px 9px; border-radius: 7px; resize: vertical;
-              border: 1px solid var(--border, #2a2a2e);
-              background: color-mix(in srgb, var(--card, #17171a) 92%, transparent);
-              color: var(--foreground, #e8e8ea); }
-  @media (max-width: 620px) { .card { grid-template-columns: 1fr; } }
+              border: 1px solid var(--line);
+              background: var(--sunken); color: var(--fg); }
+
+  @media (max-width: 680px) {
+    .card { grid-template-columns: minmax(0, 1fr); }
+    .shots figure, .shots img, .shots .none { width: 132px; }
+    .keys { display: none; }
+  }
 </style>
 
 <div class="bar">
-  <strong>Cards</strong>
-  <span class="tally" id="tally"></span>
-  <button class="filter" id="f-all"  aria-pressed="true">all</button>
-  <button class="filter" id="f-todo" aria-pressed="false">undecided</button>
-  <button class="filter" id="f-ev"   aria-pressed="false">evergreen</button>
-  <button class="filter" id="f-warn" aria-pressed="false">has warnings</button>
-  <button class="filter" id="f-post" aria-pressed="false">postable</button>
-  <button class="filter" id="f-over" aria-pressed="false">over 280</button>
+  <div class="bar-top">
+    <h1>Quote deck</h1>
+    <div class="stats" id="tally"></div>
+    <div class="keys"><kbd>j</kbd><kbd>k</kbd> move · <kbd>c</kbd> copy · <kbd>x</kbd> reject</div>
+  </div>
+  <div class="progress"><i id="progress"></i></div>
+  <div class="filters">
+    <button class="filter" id="f-all"  aria-pressed="true">all</button>
+    <button class="filter" id="f-todo" aria-pressed="false">undecided</button>
+    <button class="filter" id="f-ev"   aria-pressed="false">evergreen</button>
+    <button class="filter" id="f-warn" aria-pressed="false">has warnings</button>
+    <button class="filter" id="f-post" aria-pressed="false">postable</button>
+    <button class="filter" id="f-over" aria-pressed="false">over 280</button>
+  </div>
 </div>
 <div id="deck"></div>
 
@@ -300,6 +431,7 @@ TEMPLATE = r"""<!doctype html>
 const CARDS = __CARDS__;
 const state = {};                       // id -> 'approved' | 'rejected'
 let filter = 'all';
+let cursor = 0;                         // index into the VISIBLE cards
 
 function esc(s) {
   return String(s == null ? '' : s).replace(/[&<>"]/g,
@@ -418,14 +550,27 @@ function decide(card, verdict, host) {
   paintTally();
 }
 
+/* Six numbers on one line read as a sentence nobody parses. They are separate
+   figures about separate things, so they get separate slots and the two that
+   decide whether the morning is a good one — postable, and how much is left —
+   are the ones coloured. */
 function paintTally() {
-  const yes = Object.values(state).filter(v => v === 'approved').length;
-  const no  = Object.values(state).filter(v => v === 'rejected').length;
+  const yes  = Object.values(state).filter(v => v === 'approved').length;
+  const no   = Object.values(state).filter(v => v === 'rejected').length;
   const over = CARDS.filter(c => c.over > 0).length;
-  document.getElementById('tally').textContent =
-    `${CARDS.length} total · ${CARDS.length - over} postable`
-    + (over ? ` · ${over} OVER 280 (cut by hand)` : '')
-    + ` · ${yes} approved · ${no} rejected · ${CARDS.length - yes - no} left`;
+  const left = CARDS.length - yes - no;
+  const cells = [
+    ['', CARDS.length, 'cards'],
+    ['is-ok', CARDS.length - over, 'postable'],
+    over ? ['is-over', over, 'over 280'] : null,
+    ['', yes, 'approved'],
+    ['', no, 'rejected'],
+    ['', left, 'left'],
+  ].filter(Boolean);
+  document.getElementById('tally').innerHTML = cells.map(
+    ([cls, n, label]) => `<span class="stat ${cls}"><b>${n}</b>${esc(label)}</span>`).join('');
+  const done = CARDS.length ? (yes + no) / CARDS.length * 100 : 0;
+  document.getElementById('progress').style.width = done + '%';
 }
 
 function visible(card) {
@@ -437,42 +582,89 @@ function visible(card) {
   return true;
 }
 
+/* Split for emphasis only. Every character of card.text is rendered, in order:
+   the lead-in line, the words, the credit line. The copy button still sends
+   card.text verbatim, so what is read is what is posted. */
+function draftHtml(text) {
+  const lines = String(text == null ? '' : text).split('\n');
+  let lead = '';
+  if (lines.length > 1 && /^\s*🎙️/.test(lines[0])) lead = lines.shift();
+  let credit = '';
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (!lines[i].trim()) continue;
+    if (/^\[[^\]]*\]$/.test(lines[i].trim())) credit = lines.splice(i, 1)[0];
+    break;
+  }
+  return (lead ? `<p class="lead">${esc(lead)}</p>` : '')
+       + `<p class="quote">${esc(lines.join('\n').replace(/^\n+|\n+$/g, ''))}</p>`
+       + (credit ? `<p class="credit">${esc(credit)}</p>` : '');
+}
+
+function openZoom(src, caption) {
+  const box = document.createElement('div');
+  box.className = 'zoom';
+  box.innerHTML = `<img src="${src}" alt="${esc(caption)}"><p>${esc(caption || 'no subject recorded')}</p>`;
+  box.onclick = () => box.remove();
+  document.addEventListener('keydown', function esc2(e) {
+    if (e.key === 'Escape') { box.remove(); document.removeEventListener('keydown', esc2); }
+  });
+  document.body.appendChild(box);
+}
+
 function render() {
   const deck = document.getElementById('deck');
   deck.textContent = '';
-  CARDS.filter(visible).forEach(card => {
-    const el = document.createElement('div');
+  const shown = CARDS.filter(visible);
+
+  if (!shown.length) {
+    const empty = document.createElement('p');
+    empty.className = 'empty';
+    empty.textContent = 'No cards match this filter.';
+    deck.appendChild(empty);
+    paintTally();
+    return;
+  }
+
+  shown.forEach(card => {
+    const el = document.createElement('article');
     el.className = 'card';
+    el.tabIndex = -1;
     if (card.voiceHold) el.classList.add('voice-hold');
     if (card.nameUnverified) el.classList.add('name-check');
+    if (card.over > 0) el.classList.add('over');
     if (state[card.id]) el.dataset.state = state[card.id];
 
     const shots = [0, 1].map(i => card.thumbs[i]
-      ? `<img src="${card.thumbs[i]}" alt="${esc(card.subjects[i] || '')}" title="${esc(card.subjects[i] || '')}">`
+      ? `<figure><img src="${card.thumbs[i]}" alt="${esc(card.subjects[i] || '')}" data-i="${i}">`
+        + `<figcaption>${esc(card.subjects[i] || 'subject not recorded')}</figcaption></figure>`
       : `<div class="none">no<br>image</div>`).join('');
 
     const t = card.at;
     const stamp = `${Math.floor(t/3600)}h${String(Math.floor(t%3600/60)).padStart(2,'0')}m`;
     const link = card.vod + (card.vod.includes('youtube') ? '&t=' : '?t=') + t + 's';
+    const pct = Math.min(100, Math.round(card.chars / 280 * 100));
 
     el.innerHTML = `
       <div>
         <div class="head">
-          <span class="num">${card.n}</span>
-          <span class="tag${card.shelf === 'evergreen' ? ' ev' : ''}">${esc(card.shelf || '—')}</span>
-          <span class="tag${card.chars > 280 ? ' over' : ''}">${card.chars}/280</span>
-          <span class="tag">${esc(card.speaker)}</span>
-          ${card.voiceHold ? `<span class="tag hold">VOICE HOLD</span>` : ''}
-          ${card.nameUnverified ? `<span class="tag name-check">NAME CHECK</span>` : ''}
-          ${card.about ? `<span class="tag">about ${esc(card.about)}</span>` : ''}
+          <span class="num">${String(card.n).padStart(2, '0')}</span>
+          <span class="who">${esc(card.speaker || '—')}</span>
+          <span class="chip${card.shelf === 'evergreen' ? ' ev' : ''}">${esc(card.shelf || '—')}</span>
+          ${card.about ? `<span class="chip">about ${esc(card.about)}</span>` : ''}
+          ${card.voiceHold ? `<span class="chip stop">VOICE HOLD</span>` : ''}
+          ${card.nameUnverified ? `<span class="chip check">NAME CHECK</span>` : ''}
+          <span class="budget${card.over ? ' is-over' : ''}">
+            <span class="meter"><i style="width:${pct}%"></i></span>
+            ${card.chars}/280${card.over ? ` · over by ${card.over}` : ''}
+          </span>
         </div>
-        <div class="quote">${esc(card.text)}</div>
-        ${card.notes.length ? `<ul class="notes">${card.notes.map(n => `<li>! ${esc(n)}</li>`).join('')}</ul>` : ''}
+        <div class="draft">${draftHtml(card.text)}</div>
+        ${card.notes.length ? `<ul class="notes">${card.notes.map(n => `<li>${esc(n)}</li>`).join('')}</ul>` : ''}
         <div class="row">
           <button class="act go" ${card.voiceHold ? 'disabled' : ''}>Copy text + save images</button>
           <button class="act img">Save images only</button>
           <button class="act no">Reject</button>
-          <a class="vod" href="${esc(link)}" target="_blank">VOD @ ${stamp}</a>
+          <a class="vod" href="${esc(link)}" target="_blank" rel="noopener">VOD @ ${stamp}</a>
           <span class="said"></span>
         </div>
       </div>
@@ -481,15 +673,53 @@ function render() {
     el.querySelector('.go').onclick = () => composeOnX(card, el);
     el.querySelector('.img').onclick = () => saveImages(card, el);
     el.querySelector('.no').onclick = () => decide(card, 'rejected', el);
+    el.querySelectorAll('.shots img').forEach(img => {
+      img.onclick = () => openZoom(img.src, card.subjects[Number(img.dataset.i)] || '');
+    });
     deck.appendChild(el);
   });
+
+  cursor = Math.min(cursor, shown.length - 1);
   paintTally();
 }
+
+/* Seventy cards is a lot of scrolling and aiming. j/k walk the deck, c copies
+   the card under the cursor and x rejects it, so a morning can be done from
+   the keyboard. Typing into the manual-copy textarea must not trigger any of
+   this, hence the tag guard. */
+function cards() { return Array.from(document.querySelectorAll('#deck > .card')); }
+
+function moveTo(i) {
+  const all = cards();
+  if (!all.length) return;
+  cursor = Math.max(0, Math.min(i, all.length - 1));
+  all.forEach(c => c.classList.remove('cursor'));
+  const el = all[cursor];
+  el.classList.add('cursor');
+  el.scrollIntoView({ block: 'nearest',
+                      behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches
+                        ? 'auto' : 'smooth' });
+}
+
+document.addEventListener('keydown', e => {
+  const tag = (e.target.tagName || '').toLowerCase();
+  if (tag === 'textarea' || tag === 'input' || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.key === 'j') { moveTo(cursor + 1); e.preventDefault(); }
+  else if (e.key === 'k') { moveTo(cursor - 1); e.preventDefault(); }
+  else if (e.key === 'c' || e.key === 'x') {
+    const el = cards()[cursor];
+    if (!el) return;
+    const btn = el.querySelector(e.key === 'c' ? '.go' : '.no');
+    if (btn && !btn.disabled) { btn.click(); el.classList.add('cursor'); }
+    e.preventDefault();
+  }
+});
 
 [['f-all','all'], ['f-todo','todo'], ['f-ev','ev'], ['f-warn','warn'],
  ['f-post','post'], ['f-over','over']].forEach(([id, key]) => {
   document.getElementById(id).onclick = () => {
     filter = key;
+    cursor = 0;
     document.querySelectorAll('.filter').forEach(b =>
       b.setAttribute('aria-pressed', String(b.id === id)));
     render();
