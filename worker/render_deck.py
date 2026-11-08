@@ -32,6 +32,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 
+from deskfit import fit_for_card  # noqa: E402
 from tweet_compose import (  # noqa: E402
     TWEET_LIMIT, URL_WEIGHT, _URL, card_id, weighted_length,
 )
@@ -153,6 +154,7 @@ def build(cards: list[dict], thumb_width: int = THUMB_WIDTH,
     for index, card in enumerate(cards, 1):
         images = card.get("images", [])
         text = card.get("tweetDraft", "")
+        fit_points, fit_why = fit_for_card(card)
         voice_hold = bool(card.get("voiceUnverified"))
         if voice_hold:
             # Never display an uncertain voice under a person's byline. Keep the
@@ -204,6 +206,11 @@ def build(cards: list[dict], thumb_width: int = THUMB_WIDTH,
             # claim about who spoke and is safe to group by.
             "streamer": card.get("_streamer", ""),
             "score": float(card.get("_score") or 0.0),
+            # Two different questions, and the deck shows both. `score` is the
+            # desk's own soundness rank; `fit` is how much the card resembles
+            # the 204 posts on the account, with the reasons that made it.
+            "fit": fit_points,
+            "fitWhy": fit_why,
             "thumbs": [thumbnail_data_uri(i["path"], thumb_width) for i in images],
             "subjects": [i.get("subject", "") for i in images],
             # Full-size files for the operator to attach to the tweet. Only
@@ -390,7 +397,15 @@ TEMPLATE = r"""<!doctype html>
   .meta .n { font-variant-numeric: tabular-nums; font-weight: 700; }
   .meta .who { color: var(--paper); font-weight: 650; font-size: 12px; }
   .meta .sep { opacity: .4; }
-  .meta .len { margin-left: auto; font-variant-numeric: tabular-nums; }
+  /* How much this looks like what the account posts, 0-100, measured against
+     204 audited posts. Hover for the reasons: a number George cannot
+     interrogate is a number he will not trust. */
+  .fit { margin-left: auto; font-variant-numeric: tabular-nums; font-weight: 700;
+         cursor: help; }
+  .fit.hot  { color: var(--green); }
+  .fit.warm { color: var(--dim); }
+  .fit.cold { color: var(--dim); opacity: .5; }
+  .meta .len { font-variant-numeric: tabular-nums; }
   .meta .len.bad { color: var(--red); font-weight: 650; }
   .meta .stop  { color: var(--red);  font-weight: 700; }
   .meta .check { color: var(--gold); font-weight: 700; }
@@ -523,6 +538,7 @@ TEMPLATE = r"""<!doctype html>
         <option value="streamer">streamer</option>
         <option value="longest">longest</option>
         <option value="shortest">shortest</option>
+        <option value="fit">best fit</option>
         <option value="score">desk score</option>
         <option value="flags">most to check</option>
       </select>
@@ -789,6 +805,7 @@ const SORTS = {
   streamer: (a, b) => a.streamer.localeCompare(b.streamer) || a.n - b.n,
   longest:  (a, b) => charsOf(b) - charsOf(a),
   shortest: (a, b) => charsOf(a) - charsOf(b),
+  fit:      (a, b) => b.fit - a.fit || a.n - b.n,
   score:    (a, b) => b.score - a.score || a.n - b.n,
   flags:    (a, b) => toCheck(b) - toCheck(a) || a.n - b.n,
 };
@@ -820,6 +837,9 @@ function metaHtml(card) {
     card.voiceHold ? `<span class="sep">·</span><span class="stop">VOICE HOLD</span>` : '',
     card.nameUnverified ? `<span class="sep">·</span><span class="check">NAME</span>` : '',
     edited ? `<span class="sep">·</span><span class="edited">edited</span>` : '',
+    `<span class="fit ${card.fit >= 70 ? 'hot' : card.fit >= 45 ? 'warm' : 'cold'}"`
+      + ` title="${esc(card.fitWhy.join(' · ') || 'nothing matched the account')}">`
+      + `${card.fit}</span>`,
     `<span class="len${over ? ' bad' : ''}">${charsOf(card)}/${LIMIT}`
       + `${over ? ` +${over}` : ''}</span>`,
   ].join('');
@@ -880,7 +900,7 @@ function cardEl(card) {
       <button class="act ed">Edit</button>
       <button class="act img">Images</button>
       <button class="act no">Reject</button>
-      <a class="vod" href="${esc(link)}" target="_blank" rel="noopener">${stamp}</a>
+      <a class="vod" href="${esc(link)}" target="_blank" rel="noopener" title="Hear it said">VOD ${stamp}</a>
       <span class="said"></span>
     </div>`;
 
