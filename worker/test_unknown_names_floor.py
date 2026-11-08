@@ -156,3 +156,22 @@ def test_an_ordinary_opener_is_still_grammar():
 
 def test_a_possessive_opener_is_checked():
     assert editorial.unknown_capitalised_names("Oxi's aim is unreal.") == ["Oxi"]
+
+
+def test_keiko_and_lukxo_are_known_to_the_desk():
+    """Both were absent from the roster, so no rail could do anything but
+    shrug at them. Added 8 November, each cited to two sources that agree.
+    """
+    for correct in ("Keiko", "Lukxo"):
+        assert editorial.unknown_capitalised_names(
+            f"I think {correct} is the best player here.") == [], correct
+
+
+def test_the_mis_hearings_are_not_taught_as_correct():
+    """"Kiko" and "Lucho" are transcripts to fix, not spellings to accept.
+
+    Listing them as aliases would clear them and the cards would ship
+    misspelling the men they are about, which is how they shipped already.
+    """
+    assert editorial.unknown_capitalised_names("I think Kiko is good.") == ["Kiko"]
+    assert editorial.unknown_capitalised_names("He beat Lucho yesterday.") == ["Lucho"]
