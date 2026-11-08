@@ -115,6 +115,19 @@ def full_image_data_uri(path: str) -> str:
 # changelog line looked exactly like "this may not be the streamer".
 _ALREADY_FIXED = re.compile(r"^(name repaired|team casing|spelling)\s*:", re.I)
 
+# George: "It's fine if they're over 280 characters, that's not a problem.
+# It's more so like the actual quotes themselves are correct." On his deck of
+# 8 November this was 29 of 198 notes — a seventh of everything the deck had
+# to say, about the one thing he had just said he does not care about.
+_NOT_A_PROBLEM = re.compile(r"character\(s\) OVER the \d+ limit", re.I)
+
+# Not about whether the card is right. The news matcher fires on the quote's
+# words, and on that same deck five of the seven LOUD flags were "🔥 NEWS —
+# nobody: the desk is covering this now (matched 'nobody')". Keeping them,
+# because a desk that drops its own notes is the defect this codebase keeps
+# relearning — but not at the top of the card in red.
+_ASIDE = re.compile(r"^\s*(🔥\s*NEWS|NEWS)\b", re.I)
+
 
 def classify_notes(card: dict) -> list[dict]:
     """Every note the card carries, each labelled with what it actually is.
@@ -142,7 +155,14 @@ def classify_notes(card: dict) -> list[dict]:
             text = str(note).strip()
             if not text:
                 continue
-            settled = "fixed" if (kind == "flag" and _ALREADY_FIXED.match(text)) else kind
+            if _NOT_A_PROBLEM.search(text):
+                continue
+            if _ASIDE.match(text):
+                settled = "aside"
+            elif kind == "flag" and _ALREADY_FIXED.match(text):
+                settled = "fixed"
+            else:
+                settled = kind
             head, _, rest = text.partition(" — ")
             out.append({"kind": settled, "label": head.strip(),
                         "rest": rest.strip(), "full": text})
@@ -946,7 +966,7 @@ function cardEl(card) {
     ? `<figure><img src="${card.thumbs[i]}" alt="${esc(card.subjects[i] || '')}" data-i="${i}">`
       + `<figcaption>${esc(card.subjects[i] || 'no subject')}</figcaption></figure>`
     : `<div class="none">no image</div>`).join('');
-  const photoNotes = card.notes.filter(n => n.kind === 'photo');
+  const photoNotes = card.notes.filter(n => n.kind === 'photo' || n.kind === 'aside');
 
   const t = card.at;
   const h = Math.floor(t / 3600), m = Math.floor(t % 3600 / 60), sec = Math.floor(t % 60);

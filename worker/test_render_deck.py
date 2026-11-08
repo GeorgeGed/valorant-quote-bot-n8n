@@ -450,3 +450,32 @@ def test_a_known_vod_is_aged_from_its_publish_time():
     stamp = entry["timestamp"] if isinstance(entry, dict) else entry
     age = render_deck.vod_age_days({"vodUrl": url}, now=stamp + 86400 * 3)
     assert abs(age - 3) < 0.01
+
+
+def test_the_length_note_is_dropped():
+    """George: over 280 is not a fault, the quote being right is.
+
+    On his deck of 8 November this was 29 of 198 notes — a seventh of
+    everything the deck had to say, about the one thing he had just said he
+    did not care about.
+    """
+    card = dict(CARDS[0], verify=[
+        "120 character(s) OVER the 280 limit (400 as X counts them)",
+        "'Super' is not in roster.json — confirm it is a real name",
+    ])
+    labels = [n["label"] for n in render_deck.classify_notes(card)]
+    assert labels == ["'Super' is not in roster.json"]
+
+
+def test_a_news_match_is_an_aside_not_a_flag():
+    """Five of seven LOUD flags were the news matcher hitting "nobody".
+
+    Nothing is dropped — a note nobody sees is this codebase's recurring
+    defect — but a story match is not a reason to distrust the card, so it
+    does not sit at the top in red.
+    """
+    card = dict(CARDS[0],
+                _warnings=["🔥 NEWS — nobody: the desk is covering this now (matched 'nobody')",
+                           "voice unverified — two speakers in the clip"])
+    kinds = {n["kind"] for n in render_deck.classify_notes(card)}
+    assert "aside" in kinds and "flag" in kinds
