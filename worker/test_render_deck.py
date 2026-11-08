@@ -196,7 +196,13 @@ def test_a_missing_image_file_never_breaks_the_page():
 
 def test_saving_images_reports_when_the_deck_has_none(page):
     """Silent no-ops are the bug this whole file exists for."""
-    assert "built without image downloads" in page
+    # The message is no longer gated on the `quiet` flag. composeOnX called
+    # saveImages quietly, so a deck built without --with-images copied the
+    # text, said "images saving", and saved nothing — which is what George
+    # hit. A button that does nothing must say nothing happened.
+    assert "No image files in this deck" in page
+    assert "function saveImages(card, host, quiet) {" in page
+    assert "if (!quiet) {\n      said.textContent" not in page
 
 
 def test_prompts_carry_the_card_id(page):
@@ -234,7 +240,11 @@ def test_over_length_cards_are_flagged():
     # The static fallback says it in words, for a frame where scripts cannot run.
     assert f"OVER by {over['over']}" in html
     # ...and the built card boxes it and marks the run past the limit.
-    assert "overOf(card) > 0" in html and "<mark>" in html
+    # No longer an alarm. George posts longer than 280 — "it's fine if
+    # they're over 280 characters, that's not a problem" — so the count is
+    # information in the meta line and the red run through his words is gone.
+    assert "<mark>" not in html
+    assert "${charsOf(card)} chars" in html
 
     # The mark starts exactly where X's count crosses 280, so the operator can
     # see the place rather than counting backwards from the end.

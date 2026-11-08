@@ -2531,6 +2531,29 @@ def unknown_capitalised_names(text: str) -> list[str]:
     ):
         mid_sentence.add(match.group(1))
 
+    # The one sentence-initial word worth reading: the person the quote opens
+    # by addressing or by possessing.
+    #
+    # "Kiko, one of the best players in the world" shipped on George's card 14
+    # with nothing flagged, because Kiko is the first word and the guard above
+    # skips the start of a sentence. Kiko is keiko, and the card went out
+    # misspelling the man it is about.
+    #
+    # The exemption is right in general \u2014 a capital at a sentence start is
+    # grammar \u2014 so this takes back only the shape where it is not. Measured
+    # across all 274 quotes on disk: admitting every opener adds 20 notes of
+    # which about six are real, while requiring a following comma or a
+    # possessive keeps Kiko, Oxi's and Yuditan's and drops 25 ordinary
+    # openers \u2014 Seems, Energy, Mix, Destroy, Comfort, Form, Geared, Defense,
+    # Dangerous. Grammar, not a longer word list.
+    opener = re.match(
+        r"[\"\u201c\u2018']?\s*([A-Z][a-zA-Z0-9]{2,})"
+        r"(?:(?:['\u2019]s\b)|\s*,)",
+        text.lstrip(),
+    )
+    if opener:
+        mid_sentence.add(opener.group(1))
+
     # Computed once for the whole quote rather than per word.
     name_slots = names_in_name_slots(text)
     floor = _ordinary_english_floor()

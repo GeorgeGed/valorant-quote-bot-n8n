@@ -359,6 +359,9 @@ TEMPLATE = r"""<!doctype html>
   .tally b { color: var(--paper); font-weight: 650; }
   .tally .bad { color: var(--red); }
   .keys { margin-left: auto; font-size: 11px; color: var(--dim); }
+  .keys kbd { font: inherit; font-weight: 700; color: var(--paper); background: var(--sunken);
+              border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px;
+              padding: 0 4px; margin: 0 1px 0 6px; }
 
   .filters { display: flex; gap: 13px; flex-wrap: wrap; margin-top: 8px; }
   .filter { font: inherit; font-size: 12px; padding: 0 0 3px; cursor: pointer;
@@ -387,7 +390,6 @@ TEMPLATE = r"""<!doctype html>
   .card:focus-visible, .card.cursor { outline: 2px solid var(--paper); outline-offset: 3px; }
   .card[data-state="approved"] { opacity: .38; }
   .card[data-state="rejected"] { opacity: .26; }
-  .card.over      { border-left-color: var(--red); }
   .card.name-check{ border-left-color: var(--gold); }
   .card.voice-hold{ border-left-color: var(--red);
                     background: color-mix(in srgb, var(--red) 9%, var(--raised)); }
@@ -418,8 +420,6 @@ TEMPLATE = r"""<!doctype html>
      George counting backwards from the end to find the place; this is the
      place. It is not a delete-this instruction — the run reaches the credit
      line, which has to stay — it is how much has to come out of the card. */
-  .draft mark { background: color-mix(in srgb, var(--red) 26%, transparent);
-                color: inherit; border-bottom: 1px solid var(--red); border-radius: 2px; }
   textarea.edit { width: 100%; font: inherit; font-size: var(--draft); line-height: 1.45;
                   color: var(--paper); background: var(--sunken);
                   border: 1px solid var(--green); border-radius: 7px;
@@ -462,6 +462,14 @@ TEMPLATE = r"""<!doctype html>
                    border: 1px solid color-mix(in srgb, var(--gold) 45%, transparent);
                    color: var(--gold); background: none;
                    border-radius: 999px; padding: 1px 8px; text-align: left; }
+  /* A misspelt name is the one defect that makes a card useless, so it is a
+     line across the card and not a pill among pills. "Kiko" shipped for
+     keiko and "Lucho" for lukxo while the desk had flagged both. */
+  .checks li.word { flex-basis: 100%; }
+  .checks li.word button { display: block; width: 100%; border-radius: 6px;
+                           border-color: var(--gold); font-size: 12px;
+                           padding: 5px 9px; font-weight: 600;
+                           background: color-mix(in srgb, var(--gold) 12%, transparent); }
   .checks button:hover { border-color: var(--gold); }
   .checks .rest { display: block; width: 100%; font-size: 11px; color: var(--dim);
                   margin-top: 4px; }
@@ -522,22 +530,17 @@ TEMPLATE = r"""<!doctype html>
     <div class="bar-top">
       <span class="mark">Quote deck</span>
       <span class="tally" id="tally"></span>
-      <span class="keys">j k · c copy · e edit · x reject</span>
+      <span class="keys"><kbd>J</kbd><kbd>K</kbd> move <kbd>C</kbd> copy <kbd>E</kbd> edit <kbd>X</kbd> reject</span>
     </div>
     <div class="filters">
       <button class="filter" id="f-all"  aria-pressed="true">all</button>
       <button class="filter" id="f-todo" aria-pressed="false">undecided</button>
-      <button class="filter" id="f-ev"   aria-pressed="false">evergreen</button>
-      <button class="filter" id="f-warn" aria-pressed="false">flagged</button>
-      <button class="filter" id="f-post" aria-pressed="false">postable</button>
-      <button class="filter" id="f-over" aria-pressed="false">over 280</button>
+      <button class="filter" id="f-warn" aria-pressed="false">needs checking</button>
     </div>
     <div class="tools">
       <select id="sort" aria-label="Sort">
         <option value="deck">deck order</option>
         <option value="streamer">streamer</option>
-        <option value="longest">longest</option>
-        <option value="shortest">shortest</option>
         <option value="fit">best fit</option>
         <option value="score">desk score</option>
         <option value="flags">most to check</option>
@@ -559,7 +562,7 @@ TEMPLATE = r"""<!doctype html>
         <option value="small" selected>photos small</option>
         <option value="off">no photos</option>
       </select>
-      <label><input type="checkbox" id="grouped"> group</label>
+      <label><input type="checkbox" id="grouped" checked> group</label>
       <label><input type="checkbox" id="notes" checked> notes</label>
       <input type="search" id="find" placeholder="search">
     </div>
@@ -571,7 +574,7 @@ TEMPLATE = r"""<!doctype html>
 const CARDS = __CARDS__;
 const state = {};                       // id -> 'approved' | 'rejected'
 const edits = {};                       // id -> text George has cut by hand
-let filter = 'all', sortBy = 'deck', grouped = false, query = '', showNotes = true;
+let filter = 'all', sortBy = 'deck', grouped = true, query = '', showNotes = true;
 let cursor = 0;
 
 /* X's own counting rules, written in by the renderer from tweet_compose, so
@@ -615,7 +618,11 @@ function esc(s) {
 /* The deck is rebuilt every morning, so the reader's layout has to outlive
    it. Storage is per-browser and can be absent or throw outright in a private
    window, so every touch is guarded and the page is correct without it. */
-const PREFS = 'vqd-deck-prefs';
+// Versioned. A saved preference beats a default, so changing a default is
+// invisible to anyone who has used the deck before: "group by streamer" was
+// switched on here and still came up off, because an older sitting had
+// written grouped:false. Bump this whenever the defaults change.
+const PREFS = 'vqd-deck-prefs-2';
 function savePrefs() {
   try {
     localStorage.setItem(PREFS, JSON.stringify({
@@ -684,10 +691,17 @@ function composeOnX(card, host) {
   const text = textOf(card);
   const ok = (msg) => { said.textContent = msg; said.className = 'said'; };
 
+  // Copy does two jobs and used to claim both while doing one. saveImages was
+  // called quiet, so a deck built without --with-images copied the text and
+  // said "images saving" with no images to save and nothing to say otherwise.
+  // Never report work that did not happen.
+  const haveFiles = !!(card.files && card.files.length);
+
   if (navigator.clipboard && window.isSecureContext) {
     navigator.clipboard.writeText(text).then(() => {
-      ok(overOf(card) ? 'Copied, still ' + overOf(card) + ' over — X will refuse it'
-                      : 'Copied, images saving');
+      ok(haveFiles ? 'Copied, images saving'
+                   : 'Text copied. No image files in this build — save them from the card');
+      if (!haveFiles) said.className = 'said bad';
     }).catch(() => offerManualCopy(card, host));
   } else {
     offerManualCopy(card, host);
@@ -715,10 +729,10 @@ function offerManualCopy(card, host) {
 function saveImages(card, host, quiet) {
   const said = host.querySelector('.said');
   if (!card.files || !card.files.length) {
-    if (!quiet) {
-      said.textContent = 'This deck was built without image downloads';
-      said.className = 'said bad';
-    }
+    // Said whether or not the caller asked to be quiet: a button that does
+    // nothing and reports nothing is the defect this deck was built to avoid.
+    said.textContent = 'No image files in this deck — it was built without them';
+    said.className = 'said bad';
     return;
   }
   // Chrome drops downloads fired in the same tick — the second image silently
@@ -772,11 +786,9 @@ function decide(card, verdict, host) {
 function paintTally() {
   const yes  = Object.values(state).filter(v => v === 'approved').length;
   const no   = Object.values(state).filter(v => v === 'rejected').length;
-  const over = CARDS.filter(c => overOf(c) > 0).length;
   const left = CARDS.length - yes - no;
   document.getElementById('tally').innerHTML =
     `<b>${left}</b> left of ${CARDS.length}`
-    + (over ? ` · <span class="bad"><b>${over}</b> over</span>` : '')
     + (yes ? ` · <b>${yes}</b> copied` : '')
     + (no ? ` · <b>${no}</b> rejected` : '');
 }
@@ -792,19 +804,14 @@ function matchesQuery(card) {
 function visible(card) {
   if (!matchesQuery(card)) return false;
   if (filter === 'todo') return !state[card.id];
-  if (filter === 'ev')   return card.shelf === 'evergreen';
   if (filter === 'warn') return card.notes.some(n => n.kind !== 'fixed')
                               || card.voiceHold || card.nameUnverified;
-  if (filter === 'post') return !overOf(card);
-  if (filter === 'over') return overOf(card) > 0;
   return true;
 }
 
 const toCheck = c => c.notes.filter(n => n.kind === 'check' || n.kind === 'flag').length;
 const SORTS = {
   streamer: (a, b) => a.streamer.localeCompare(b.streamer) || a.n - b.n,
-  longest:  (a, b) => charsOf(b) - charsOf(a),
-  shortest: (a, b) => charsOf(a) - charsOf(b),
   fit:      (a, b) => b.fit - a.fit || a.n - b.n,
   score:    (a, b) => b.score - a.score || a.n - b.n,
   flags:    (a, b) => toCheck(b) - toCheck(a) || a.n - b.n,
@@ -820,28 +827,25 @@ function ordered() {
 
 /* ── one card ────────────────────────────────────────────────────────── */
 function draftHtml(card) {
-  const text = textOf(card);
-  const cut = cutOf(card);
-  if (cut == null) return esc(text);
-  return esc(text.slice(0, cut)) + '<mark>' + esc(text.slice(cut)) + '</mark>';
+  // No limit marking. The deck used to strike a red run through everything
+  // past 280 characters, which reads as "this is wrong" over words that are
+  // right — and George posts longer than 280 anyway. The count stays in the
+  // meta line as information; it is not a verdict.
+  return esc(textOf(card));
 }
 
 function metaHtml(card) {
-  const over = overOf(card);
   const edited = (card.id in edits) && edits[card.id] !== card.text;
   return [
     `<span class="n">${String(card.n).padStart(2, '0')}</span>`,
     `<span class="who">${esc(card.speaker || '—')}</span>`,
-    card.shelf ? `<span class="sep">·</span><span>${esc(card.shelf)}</span>` : '',
-    card.about ? `<span class="sep">·</span><span>${esc(card.about)}</span>` : '',
     card.voiceHold ? `<span class="sep">·</span><span class="stop">VOICE HOLD</span>` : '',
     card.nameUnverified ? `<span class="sep">·</span><span class="check">NAME</span>` : '',
     edited ? `<span class="sep">·</span><span class="edited">edited</span>` : '',
     `<span class="fit ${card.fit >= 70 ? 'hot' : card.fit >= 45 ? 'warm' : 'cold'}"`
       + ` title="${esc(card.fitWhy.join(' · ') || 'nothing matched the account')}">`
       + `${card.fit}</span>`,
-    `<span class="len${over ? ' bad' : ''}">${charsOf(card)}/${LIMIT}`
-      + `${over ? ` +${over}` : ''}</span>`,
+    `<span class="len">${charsOf(card)} chars</span>`,
   ].join('');
 }
 
@@ -854,8 +858,9 @@ function notesHtml(card) {
   // is one click away, because the full sentences were a wall.
   const checks = of('check');
   if (checks.length) {
+    const aboutWords = (n) => /roster\.json|transcription|spell|NAME THE SUBJECT|mis-?heard/i.test(n.full);
     html += `<ul class="checks">` + checks.map((n, i) =>
-      `<li><button type="button" data-rest="${i}">${esc(n.label)}</button>`
+      `<li class="${aboutWords(n) ? 'word' : ''}"><button type="button" data-rest="${i}">${esc(n.label)}</button>`
       + (n.rest ? `<span class="rest" hidden>${esc(n.rest)}</span>` : '')
       + `</li>`).join('') + `</ul>`;
   }
@@ -876,7 +881,6 @@ function cardEl(card) {
   const over = overOf(card);
   if (card.voiceHold) el.classList.add('voice-hold');
   if (card.nameUnverified) el.classList.add('name-check');
-  if (over > 0) el.classList.add('over');
   if (state[card.id]) el.dataset.state = state[card.id];
 
   const shots = [0, 1].map(i => card.thumbs[i]
@@ -931,11 +935,7 @@ function startEdit(card, host) {
   box.rows = Math.max(5, box.value.split('\n').length + 1);
   draft.replaceWith(box);
   const len = host.querySelector('.len');
-  const paint = () => {
-    const n = weighted(box.value), over = Math.max(0, n - LIMIT);
-    len.textContent = `${n}/${LIMIT}${over ? ` +${over}` : ''}`;
-    len.className = 'len' + (over ? ' bad' : '');
-  };
+  const paint = () => { len.textContent = `${weighted(box.value)} chars`; };
   box.oninput = paint;
   const commit = () => {
     if (box.value === card.text) delete edits[card.id]; else edits[card.id] = box.value;
@@ -1024,8 +1024,7 @@ document.addEventListener('keydown', e => {
   }
 });
 
-[['f-all','all'], ['f-todo','todo'], ['f-ev','ev'], ['f-warn','warn'],
- ['f-post','post'], ['f-over','over']].forEach(([id, key]) => {
+[['f-all','all'], ['f-todo','todo'], ['f-warn','warn']].forEach(([id, key]) => {
   document.getElementById(id).onclick = () => {
     filter = key;
     cursor = 0;

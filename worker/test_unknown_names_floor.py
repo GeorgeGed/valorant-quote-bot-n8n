@@ -124,3 +124,35 @@ def test_the_hand_vocabulary_outranks_the_name_slot():
 def test_casing_is_dead_path_is_unaffected():
     """A quote with no capitals of its own still reports nothing to verify."""
     assert names("i think harbor is more than viable over omen on all maps") == []
+
+
+def test_a_name_the_quote_opens_by_addressing_is_still_checked():
+    """"Kiko, one of the best players in the world" shipped unflagged.
+
+    The sentence-initial exemption is right in general — a capital at the
+    start of a sentence is grammar — but a quote very often opens on the
+    person it is about, and Kiko is keiko, so the card went out misspelling
+    the man it was about. Card 14, 5 September.
+    """
+    body = ("Kiko, one of the best players in the world over the last two "
+            "years. And yet, in a chamber, head-to-head-to-head versus "
+            "Lucho, he could make him look like a beginner and amateur.")
+    found = editorial.unknown_capitalised_names(body)
+    assert "Kiko" in found and "Lucho" in found
+
+
+def test_an_ordinary_opener_is_still_grammar():
+    """The exemption is only taken back for the addressed or possessive shape.
+
+    Measured over all 274 quotes on disk: admitting every capitalised opener
+    adds 20 notes, about six of them real. Requiring a following comma or a
+    possessive keeps Kiko, Oxi's and Yuditan's and drops these.
+    """
+    for opener in ("Seems like they are good.", "Energy drinks are fine.",
+                   "Destroy them all.", "Mix it up a bit.",
+                   "Comfort is the whole thing.", "This is the best map."):
+        assert editorial.unknown_capitalised_names(opener) == [], opener
+
+
+def test_a_possessive_opener_is_checked():
+    assert editorial.unknown_capitalised_names("Oxi's aim is unreal.") == ["Oxi"]
