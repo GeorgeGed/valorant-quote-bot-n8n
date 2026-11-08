@@ -27,6 +27,7 @@ import os
 import re
 import sys
 import tempfile
+from functools import lru_cache
 from datetime import date, datetime
 from pathlib import Path
 
@@ -148,6 +149,49 @@ def classify_notes(card: dict) -> list[dict]:
     return out
 
 
+# Twitch deletes a partner's past broadcasts after 60 days. vod_dates.json
+# holds the publish time for the VODs the desk has seen, so the deck can say
+# which of its links are already dead instead of offering all of them alike.
+_VOD_DATES = Path(__file__).with_name("vod_dates.json")
+
+
+@lru_cache(maxsize=1)
+def _vod_published() -> dict[str, int]:
+    try:
+        raw = json.loads(_VOD_DATES.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    out: dict[str, int] = {}
+    for url, entry in raw.items():
+        stamp = (entry or {}).get("timestamp") if isinstance(entry, dict) else entry
+        if isinstance(stamp, (int, float)):
+            out[str(url)] = int(stamp)
+    return out
+
+
+def vod_age_days(card: dict, now: float | None = None) -> float | None:
+    """How old the source VOD is, or None when the desk does not know.
+
+    None means "say nothing" — the deck keeps the link rather than hiding a
+    source it cannot date. Guessing an age would hide working VODs, which is
+    a worse failure than showing one that turns out to be gone.
+    """
+    stamp = _vod_published().get(card.get("vodUrl") or "")
+    if stamp:
+        import time
+        return ((now if now is not None else time.time()) - stamp) / 86400.0
+    # vod_dates.json only holds what the desk happened to record, and it held
+    # none of the four VODs in the 6 September batch. The credit line carries
+    # the date the words were said — "[FNS Stream, Sep 6]" — and for a live
+    # broadcast that is the VOD's date, so it is the right second source.
+    if card.get("sourceKind") == "clip":
+        return None        # a clip's credit is its upload date, not the stream's
+    from datetime import date as _date
+    when = _date.fromtimestamp(now) if now is not None else None
+    age = card_age_days(card, today=when)
+    return float(age) if age is not None else None
+
+
 def build(cards: list[dict], thumb_width: int = THUMB_WIDTH,
           with_downloads: bool = False) -> str:
     payload = []
@@ -209,6 +253,7 @@ def build(cards: list[dict], thumb_width: int = THUMB_WIDTH,
             # Two different questions, and the deck shows both. `score` is the
             # desk's own soundness rank; `fit` is how much the card resembles
             # the 204 posts on the account, with the reasons that made it.
+            "vodAgeDays": vod_age_days(card),
             "fit": fit_points,
             "fitWhy": fit_why,
             "thumbs": [thumbnail_data_uri(i["path"], thumb_width) for i in images],
@@ -313,9 +358,11 @@ TEMPLATE = r"""<!doctype html>
     --gold:   #e0a93b;
     --green:  #46c98b;
     /* set by the display controls */
-    --col:    380px;
-    --deck:   1560px;
+    --col:    320px;
+    --deck:   min(100%, 2200px);
     --draft:  14.5px;
+    --pad:    13px;
+    --gap:    14px;
     --shot:   1;
     color-scheme: dark;
   }
@@ -345,7 +392,7 @@ TEMPLATE = r"""<!doctype html>
      every card was injected twice. */
   .wrap { max-width: var(--deck); margin-inline: auto; padding-inline: 18px; }
   #deck { max-width: var(--deck); margin-inline: auto; padding: 4px 18px 60px;
-          display: grid; gap: 14px; align-items: start;
+          display: grid; gap: var(--gap); align-items: start;
           grid-template-columns: repeat(auto-fill, minmax(var(--col), 1fr)); }
 
   /* ── header ─────────────────────────────────────────────────────────── */
@@ -385,7 +432,8 @@ TEMPLATE = r"""<!doctype html>
 
   /* ── one card ───────────────────────────────────────────────────────── */
   .card { background: var(--raised); border: 1px solid var(--line);
-          border-left: 3px solid transparent; border-radius: 9px; padding: 13px 14px;
+          border-left: 3px solid transparent; border-radius: 9px;
+          padding: var(--pad) calc(var(--pad) + 1px);
           display: flex; flex-direction: column; min-width: 0; }
   .card:focus-visible, .card.cursor { outline: 2px solid var(--paper); outline-offset: 3px; }
   .card[data-state="approved"] { opacity: .38; }
@@ -399,15 +447,16 @@ TEMPLATE = r"""<!doctype html>
   .meta .n { font-variant-numeric: tabular-nums; font-weight: 700; }
   .meta .who { color: var(--paper); font-weight: 650; font-size: 12px; }
   .meta .sep { opacity: .4; }
+  .meta .sep:has(+ .fit) { margin-left: auto; }
   /* How much this looks like what the account posts, 0-100, measured against
      204 audited posts. Hover for the reasons: a number George cannot
      interrogate is a number he will not trust. */
-  .fit { margin-left: auto; font-variant-numeric: tabular-nums; font-weight: 700;
+  .fit { margin-right: 2px; font-variant-numeric: tabular-nums; font-weight: 700;
          cursor: help; }
   .fit.hot  { color: var(--green); }
   .fit.warm { color: var(--dim); }
   .fit.cold { color: var(--dim); opacity: .5; }
-  .meta .len { font-variant-numeric: tabular-nums; }
+  .meta .len { font-variant-numeric: tabular-nums; margin-left: 6px; }
   .meta .len.bad { color: var(--red); font-weight: 650; }
   .meta .stop  { color: var(--red);  font-weight: 700; }
   .meta .check { color: var(--gold); font-weight: 700; }
@@ -497,6 +546,8 @@ TEMPLATE = r"""<!doctype html>
   a.vod { font-size: 11.5px; color: var(--dim); margin-left: auto;
           font-variant-numeric: tabular-nums; }
   a.vod:hover { color: var(--paper); }
+  .vod.gone { font-size: 11.5px; color: var(--dim); margin-left: auto; opacity: .65;
+              cursor: help; text-decoration: line-through; }
 
   .empty { grid-column: 1 / -1; padding: 48px 0; color: var(--dim); }
 
@@ -551,6 +602,8 @@ TEMPLATE = r"""<!doctype html>
         <option value="2">2 columns</option>
         <option value="3">3 columns</option>
         <option value="4">4 columns</option>
+        <option value="5">5 columns</option>
+        <option value="6">6 columns</option>
       </select>
       <select id="size" aria-label="Text size">
         <option value="13">small text</option>
@@ -649,10 +702,15 @@ function applyDisplay() {
   const root = document.documentElement;
   const cols = document.getElementById('cols').value;
   // "fit" lets the browser decide from the window; a fixed count divides it.
-  root.style.setProperty('--col', cols === 'auto' ? '380px'
+  root.style.setProperty('--col', cols === 'auto' ? '320px'
                                  : `calc((100% - ${(cols - 1) * 14}px) / ${cols})`);
-  root.style.setProperty('--deck', cols === '1' ? '680px' : '1560px');
-  root.style.setProperty('--draft', document.getElementById('size').value + 'px');
+  root.style.setProperty('--deck', cols === '1' ? '680px' : 'min(100%, 2200px)');
+  const size = Number(document.getElementById('size').value);
+  root.style.setProperty('--draft', size + 'px');
+  // The draft is under half a card. Padding and the grid gap move with the
+  // text, or "small text" only ever shaves 7% off the height.
+  root.style.setProperty('--pad', (size <= 13 ? 9 : size >= 17 ? 16 : 13) + 'px');
+  root.style.setProperty('--gap', (size <= 13 ? 9 : size >= 17 ? 16 : 14) + 'px');
   root.dataset.shot = document.getElementById('shot').value;
   root.dataset.notes = showNotes ? 'on' : 'off';
   savePrefs();
@@ -842,6 +900,7 @@ function metaHtml(card) {
     card.voiceHold ? `<span class="sep">·</span><span class="stop">VOICE HOLD</span>` : '',
     card.nameUnverified ? `<span class="sep">·</span><span class="check">NAME</span>` : '',
     edited ? `<span class="sep">·</span><span class="edited">edited</span>` : '',
+    `<span class="sep">·</span>`,
     `<span class="fit ${card.fit >= 70 ? 'hot' : card.fit >= 45 ? 'warm' : 'cold'}"`
       + ` title="${esc(card.fitWhy.join(' · ') || 'nothing matched the account')}">`
       + `${card.fit}</span>`,
@@ -890,8 +949,24 @@ function cardEl(card) {
   const photoNotes = card.notes.filter(n => n.kind === 'photo');
 
   const t = card.at;
-  const stamp = `${Math.floor(t/3600)}:${String(Math.floor(t%3600/60)).padStart(2,'0')}`;
+  const h = Math.floor(t / 3600), m = Math.floor(t % 3600 / 60), sec = Math.floor(t % 60);
+  // "0:58" for 3493 seconds reads as fifty-eight seconds. Show the hour.
+  const stamp = `${h}:${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}`;
+  // Both hosts take seconds with the unit. Measured against a live partner
+  // VOD: "?t=3493s" seeks to 3493, "?t=0h58m13s" seeks to 3493, and only a
+  // bare unitless "?t=3493" is ignored. The timestamp was never why these
+  // links failed — see vodGone below for what actually breaks them.
   const link = card.vod + (card.vod.includes('youtube') ? '&t=' : '?t=') + t + 's';
+  // Twitch deletes a partner's past broadcasts after 60 days, and the deck
+  // offered a confident "Hear it said" link to all of them regardless.
+  // Measured 8 November: of the 21 distinct Twitch VODs across every batch on
+  // disk, 0 still existed, while all 23 YouTube sources resolved. George
+  // clicked one and got "unless you've got a time machine". A link the deck
+  // knows is dead must not look alive.
+  const ageDays = card.vodAgeDays;
+  const vodGone = card.vod.includes('twitch.tv') && ageDays != null && ageDays > 60;
+  const vodSoon = card.vod.includes('twitch.tv') && ageDays != null
+                  && ageDays > 50 && ageDays <= 60;
 
   el.innerHTML = `
     <div class="meta">${metaHtml(card)}</div>
@@ -904,7 +979,9 @@ function cardEl(card) {
       <button class="act ed">Edit</button>
       <button class="act img">Images</button>
       <button class="act no">Reject</button>
-      <a class="vod" href="${esc(link)}" target="_blank" rel="noopener" title="Hear it said">VOD ${stamp}</a>
+      ${vodGone
+        ? `<span class="vod gone" title="Twitch keeps a partner's VODs for 60 days; this one is ${Math.round(ageDays)} days old">VOD expired · ${stamp}</span>`
+        : `<a class="vod" href="${esc(link)}" target="_blank" rel="noopener" title="Hear it said">VOD ${stamp}${vodSoon ? ` · expires in ${Math.round(60 - ageDays)}d` : ''}</a>`}
       <span class="said"></span>
     </div>`;
 

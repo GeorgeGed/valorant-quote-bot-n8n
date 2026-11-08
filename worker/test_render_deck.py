@@ -215,9 +215,34 @@ def test_reject_prompt_feeds_the_selection_prompt(page):
 
 # ------------------------------------------------------------- card content
 
-def test_vod_deep_link_uses_the_right_separator(page):
-    """YouTube needs &t=, Twitch needs ?t= — a wrong one lands on the VOD start."""
-    assert "card.vod.includes('youtube') ? '&t=' : '?t='" in page
+def test_vod_deep_link_carries_the_seconds_unit(page):
+    """Both hosts take seconds — as long as the unit is there.
+
+    I claimed Twitch ignored "?t=3493s" and wanted 1h23m45s, and changed the
+    deck on that. It was wrong: measured against a live partner VOD, both
+    "?t=3493s" and "?t=0h58m13s" seek to 3493, and only a bare unitless
+    "?t=3493" is dropped. So the unit is the thing worth pinning.
+    """
+    assert "(card.vod.includes('youtube') ? '&t=' : '?t=') + t + 's'" in page
+
+
+def test_an_expired_twitch_vod_is_not_offered_as_a_live_link(page):
+    """Twitch deletes a partner's VODs after 60 days.
+
+    Measured 8 November: of the 21 distinct Twitch VODs across every batch on
+    disk, none still existed, while all 23 YouTube sources resolved. The deck
+    offered every one of them the same confident "Hear it said" link, and
+    George clicked one and got "unless you've got a time machine".
+    """
+    assert "ageDays > 60" in page and "VOD expired" in page
+    # ...and it keeps the link when the desk cannot date the VOD, rather than
+    # hiding a source that may well be alive.
+    assert "ageDays != null" in page
+
+
+def test_the_timestamp_shows_the_hour(page):
+    """"0:58" for 3493 seconds reads as fifty-eight seconds."""
+    assert "${h}:${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}" in page
 
 
 def test_over_length_cards_are_flagged():
@@ -403,3 +428,25 @@ def test_the_editor_counts_characters_the_way_python_does(page):
     assert "__URL_WEIGHT__" not in page and "__TWEET_LIMIT__" not in page
     # and the same URL rule on both sides
     assert r"const URL_RE = /https?:\/\/\S+/g;" in page
+
+
+def test_vod_age_is_unknown_rather_than_guessed():
+    """An undatable VOD keeps its link.
+
+    Guessing an age would hide links that still work, which is the worse
+    failure: a dead link costs a click, a hidden live one costs the only way
+    to hear the words before posting them.
+    """
+    assert render_deck.vod_age_days({"vodUrl": "https://www.twitch.tv/videos/0"}) is None
+    assert render_deck.vod_age_days({}) is None
+
+
+def test_a_known_vod_is_aged_from_its_publish_time():
+    import json as _json
+    from pathlib import Path as _Path
+    dates = _json.loads(
+        (_Path(render_deck.__file__).with_name("vod_dates.json")).read_text(encoding="utf-8"))
+    url, entry = next(iter(dates.items()))
+    stamp = entry["timestamp"] if isinstance(entry, dict) else entry
+    age = render_deck.vod_age_days({"vodUrl": url}, now=stamp + 86400 * 3)
+    assert abs(age - 3) < 0.01
