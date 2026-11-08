@@ -286,13 +286,11 @@ TEMPLATE = r"""<!doctype html>
      desktop width and then shrunk to illegibility rather than reflowing. -->
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
-  /* Layout: a feed of posts, not a table of fields. One centred column at the
-     measure of a tweet, the draft set exactly as it will go out, and the two
-     5:7 photographs beneath it at the size they are actually judged at.
-
-     A card that is fine is plain text on the page. Only a card with something
-     wrong gets a box and a tint, so the eye lands on the problems instead of
-     travelling down sixty identical rectangles.
+  /* Layout: a board. Cards tile across the window so a morning is read in
+     glances rather than sixty scrolls, and the column width, text size and
+     photograph size are the reader's to set — a card is judged differently
+     when the question is "is this worth posting" than when it is "is that
+     the right face".
 
      Colour is the game's own: ink, paper and #FF4655. Paper-on-ink is the
      primary button, which is what VALORANT's own UI does, and it leaves red
@@ -307,6 +305,11 @@ TEMPLATE = r"""<!doctype html>
     --red:    #ff4655;
     --gold:   #e0a93b;
     --green:  #46c98b;
+    /* set by the display controls */
+    --col:    380px;
+    --deck:   1560px;
+    --draft:  14.5px;
+    --shot:   1;
     color-scheme: dark;
   }
   @media (prefers-color-scheme: light) {
@@ -326,92 +329,89 @@ TEMPLATE = r"""<!doctype html>
 
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--ink); color: var(--paper);
-         font: 15px/1.5 var(--font, ui-sans-serif, system-ui, sans-serif); }
-  /* #deck is styled here rather than being given the wrap class, because
-     build() finds the empty deck container by its exact opening tag to inject
-     the no-script cards. A class on that tag silently skipped the injection
-     and the deck simply had no fallback. This comment deliberately does not
+         font: 14px/1.45 var(--font, ui-sans-serif, system-ui, sans-serif); }
+  /* #deck is styled here rather than being given a class, because build()
+     finds the empty deck container by its exact opening tag to inject the
+     no-script cards. A class on that tag silently skipped the injection and
+     the deck simply had no fallback. This comment deliberately does not
      spell the tag out: when it did, the replace matched the comment too and
      every card was injected twice. */
-  .wrap, #deck { max-width: 660px; margin-inline: auto; padding-inline: 20px; }
+  .wrap { max-width: var(--deck); margin-inline: auto; padding-inline: 18px; }
+  #deck { max-width: var(--deck); margin-inline: auto; padding: 4px 18px 60px;
+          display: grid; gap: 14px; align-items: start;
+          grid-template-columns: repeat(auto-fill, minmax(var(--col), 1fr)); }
 
   /* ── header ─────────────────────────────────────────────────────────── */
   .bar { position: sticky; top: 0; z-index: 5; background: var(--ink);
          border-bottom: 1px solid var(--line); }
-  .bar .wrap { padding-block: 12px 10px; }
-  .bar-top { display: flex; align-items: baseline; gap: 12px; }
-  .mark { font-size: 12px; font-weight: 700; letter-spacing: .13em;
+  .bar .wrap { padding-block: 10px 9px; }
+  .bar-top { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+  .mark { font-size: 11px; font-weight: 700; letter-spacing: .14em;
           text-transform: uppercase; color: var(--dim); }
-  .tally { font-size: 13px; color: var(--dim); font-variant-numeric: tabular-nums; }
+  .tally { font-size: 12.5px; color: var(--dim); font-variant-numeric: tabular-nums; }
   .tally b { color: var(--paper); font-weight: 650; }
   .tally .bad { color: var(--red); }
   .keys { margin-left: auto; font-size: 11px; color: var(--dim); }
 
-  .filters { display: flex; gap: 14px; flex-wrap: wrap; margin-top: 9px; }
-  .filter { font: inherit; font-size: 12.5px; padding: 0 0 3px; cursor: pointer;
+  .filters { display: flex; gap: 13px; flex-wrap: wrap; margin-top: 8px; }
+  .filter { font: inherit; font-size: 12px; padding: 0 0 3px; cursor: pointer;
             border: 0; border-bottom: 2px solid transparent; background: none;
             color: var(--dim); }
   .filter:hover { color: var(--paper); }
   .filter[aria-pressed="true"] { color: var(--paper); border-bottom-color: var(--red); }
 
-  .tools { display: flex; gap: 10px; align-items: center; flex-wrap: wrap;
-           margin-top: 10px; font-size: 12.5px; color: var(--dim); }
-  .tools label { display: flex; gap: 6px; align-items: center; }
+  .tools { display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
+           margin-top: 9px; font-size: 12px; color: var(--dim); }
   .tools select, .tools input[type="search"] {
-    font: inherit; font-size: 12.5px; color: var(--paper); background: var(--sunken);
-    border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; }
-  .tools input[type="search"] { flex: 1 1 150px; min-width: 110px; }
+    font: inherit; font-size: 12px; color: var(--paper); background: var(--sunken);
+    border: 1px solid var(--line); border-radius: 5px; padding: 3px 7px; }
+  .tools label { display: flex; gap: 5px; align-items: center; }
+  .tools input[type="search"] { flex: 1 1 140px; min-width: 100px; }
   .tools input[type="checkbox"] { accent-color: var(--red); }
 
-  .group { font-size: 12px; letter-spacing: .1em; text-transform: uppercase;
-           color: var(--dim); font-weight: 700; margin: 30px 0 0;
-           padding-bottom: 7px; border-bottom: 1px solid var(--line); }
+  .group { grid-column: 1 / -1; font-size: 11px; letter-spacing: .12em;
+           text-transform: uppercase; color: var(--dim); font-weight: 700;
+           margin: 14px 0 0; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
 
-  /* ── one post ───────────────────────────────────────────────────────── */
-  .card { padding-block: 26px; border-top: 1px solid var(--line); }
-  #deck > .card:first-child, .group + .card { border-top: 0; }
-  .card:focus-visible, .card.cursor { outline: 2px solid var(--paper); outline-offset: 6px; }
-  .card[data-state="approved"] { opacity: .4; }
-  .card[data-state="rejected"] { opacity: .28; }
-
-  /* A clean card is plain. These are not clean, so they are boxed. */
-  .card.flagged { background: var(--raised); border-radius: 10px;
-                  border: 1px solid var(--line); padding: 20px; margin-block: 14px; }
-  .card.over      { border-left: 3px solid var(--red); }
-  .card.name-check{ border-left: 3px solid var(--gold); }
-  .card.voice-hold{ border-left: 3px solid var(--red);
+  /* ── one card ───────────────────────────────────────────────────────── */
+  .card { background: var(--raised); border: 1px solid var(--line);
+          border-left: 3px solid transparent; border-radius: 9px; padding: 13px 14px;
+          display: flex; flex-direction: column; min-width: 0; }
+  .card:focus-visible, .card.cursor { outline: 2px solid var(--paper); outline-offset: 3px; }
+  .card[data-state="approved"] { opacity: .38; }
+  .card[data-state="rejected"] { opacity: .26; }
+  .card.over      { border-left-color: var(--red); }
+  .card.name-check{ border-left-color: var(--gold); }
+  .card.voice-hold{ border-left-color: var(--red);
                     background: color-mix(in srgb, var(--red) 9%, var(--raised)); }
 
-  .meta { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap;
-          font-size: 12px; color: var(--dim); margin-bottom: 12px; }
-  .meta .n { font-variant-numeric: tabular-nums; font-weight: 700; letter-spacing: .05em; }
-  .meta .who { color: var(--paper); font-weight: 650; font-size: 13px; }
-  .meta .sep { opacity: .45; }
+  .meta { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap;
+          font-size: 11px; color: var(--dim); margin-bottom: 9px; }
+  .meta .n { font-variant-numeric: tabular-nums; font-weight: 700; }
+  .meta .who { color: var(--paper); font-weight: 650; font-size: 12px; }
+  .meta .sep { opacity: .4; }
   .meta .len { margin-left: auto; font-variant-numeric: tabular-nums; }
   .meta .len.bad { color: var(--red); font-weight: 650; }
-  .meta .stop  { color: var(--red);  font-weight: 700; letter-spacing: .05em; }
-  .meta .check { color: var(--gold); font-weight: 700; letter-spacing: .05em; }
+  .meta .stop  { color: var(--red);  font-weight: 700; }
+  .meta .check { color: var(--gold); font-weight: 700; }
   .meta .edited { color: var(--green); font-weight: 650; }
 
   /* The draft, exactly as it will be posted. */
-  .draft { white-space: pre-wrap; font-size: 17px; line-height: 1.5;
-           letter-spacing: -.003em; overflow-wrap: anywhere; }
+  .draft { white-space: pre-wrap; font-size: var(--draft); line-height: 1.45;
+           overflow-wrap: anywhere; }
   /* Where X's limit falls, and everything after it. Naming a number left
      George counting backwards from the end to find the place; this is the
      place. It is not a delete-this instruction — the run reaches the credit
      line, which has to stay — it is how much has to come out of the card. */
   .draft mark { background: color-mix(in srgb, var(--red) 26%, transparent);
                 color: inherit; border-bottom: 1px solid var(--red); border-radius: 2px; }
-  textarea.edit { width: 100%; font: inherit; font-size: 17px; line-height: 1.5;
+  textarea.edit { width: 100%; font: inherit; font-size: var(--draft); line-height: 1.45;
                   color: var(--paper); background: var(--sunken);
-                  border: 1px solid var(--green); border-radius: 8px;
-                  padding: 12px; resize: vertical; }
+                  border: 1px solid var(--green); border-radius: 7px;
+                  padding: 9px; resize: vertical; }
 
   /* ── the two selects ────────────────────────────────────────────────── */
-  /* Shown at the size a face is actually judged at. They were 108px, which is
-     too small to check any of the rules the cropper is held to — closed mouth,
-     sharp, the right person. */
-  .shots { display: flex; gap: 10px; margin-top: 16px; }
+  .shots { display: flex; gap: 7px; margin-top: 11px; }
   .shots figure { margin: 0; flex: 1 1 0; min-width: 0; }
   /* contain, not cover.
      The images are ALREADY cropped to exactly 5:7 by hermes_images/crop.py,
@@ -421,49 +421,61 @@ TEMPLATE = r"""<!doctype html>
      subjects looked off-centre in the deck but correct on disk.
      `contain` shows the cropper's output exactly as saved. */
   .shots img { width: 100%; aspect-ratio: 5/7; object-fit: contain; display: block;
-               border-radius: 8px; background: var(--sunken);
+               border-radius: 6px; background: var(--sunken);
                border: 1px solid var(--line); cursor: zoom-in; }
-  .shots figcaption { font-size: 11.5px; color: var(--dim); margin-top: 6px;
+  .shots figcaption { font-size: 10.5px; color: var(--dim); margin-top: 4px;
                       overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .shots .none { flex: 1 1 0; aspect-ratio: 5/7; border-radius: 8px; display: grid;
-                 place-items: center; font-size: 12px; text-align: center;
-                 border: 1px dashed var(--line); color: var(--dim); }
-  .photo-notes { margin: 7px 0 0; font-size: 11.5px; color: var(--dim); }
+  .shots .none { flex: 1 1 0; aspect-ratio: 5/7; border-radius: 6px; display: grid;
+                 place-items: center; font-size: 11px; border: 1px dashed var(--line);
+                 color: var(--dim); }
+  /* "Images: small" keeps both frames — the second photograph is part of the
+     post — but at a size for spotting the wrong person, not for judging one.
+     "off" is for reading quotes only; click a card's VOD or zoom to check. */
+  :root[data-shot="small"] .shots figure { flex: 0 0 76px; }
+  :root[data-shot="off"] .shots, :root[data-shot="off"] .photo-notes { display: none; }
+  .photo-notes { margin: 6px 0 0; font-size: 10.5px; color: var(--dim); }
+  :root[data-notes="off"] .photo-notes,
+  :root[data-notes="off"] .checks,
+  :root[data-notes="off"] .fixed { display: none; }
 
   /* ── notes, by what they actually are ───────────────────────────────── */
-  .flagline { margin: 16px 0 0; padding-left: 11px; font-size: 13px;
+  .flagline { margin: 11px 0 0; padding-left: 9px; font-size: 12px;
               color: var(--red); border-left: 2px solid var(--red); }
-  .checks { margin: 14px 0 0; padding: 0; list-style: none;
-            display: flex; gap: 6px; flex-wrap: wrap; }
-  .checks button { font: inherit; font-size: 11.5px; cursor: pointer;
+  .checks { margin: 10px 0 0; padding: 0; list-style: none;
+            display: flex; gap: 5px; flex-wrap: wrap; }
+  .checks button { font: inherit; font-size: 10.5px; cursor: pointer;
                    border: 1px solid color-mix(in srgb, var(--gold) 45%, transparent);
                    color: var(--gold); background: none;
-                   border-radius: 999px; padding: 2px 9px; text-align: left; }
+                   border-radius: 999px; padding: 1px 8px; text-align: left; }
   .checks button:hover { border-color: var(--gold); }
-  .checks .rest { display: block; width: 100%; font-size: 12px; color: var(--dim);
-                  margin-top: 5px; }
-  .fixed { margin-top: 12px; font-size: 11.5px; color: var(--dim); }
+  .checks .rest { display: block; width: 100%; font-size: 11px; color: var(--dim);
+                  margin-top: 4px; }
+  .checks .rest[hidden] { display: none; }
+  .fixed { margin-top: 9px; font-size: 10.5px; color: var(--dim); }
   .fixed summary { cursor: pointer; }
-  .fixed div { margin-top: 4px; padding-left: 12px; }
+  .fixed div { margin-top: 3px; padding-left: 10px; }
 
   /* ── actions ────────────────────────────────────────────────────────── */
-  .row { display: flex; gap: 10px; align-items: center; margin-top: 18px; flex-wrap: wrap; }
-  button.act { font: inherit; font-size: 13.5px; padding: 7px 0; cursor: pointer;
+  .row { display: flex; gap: 9px; align-items: center; margin-top: auto;
+         padding-top: 13px; flex-wrap: wrap; }
+  button.act { font: inherit; font-size: 12.5px; padding: 5px 0; cursor: pointer;
                border: 0; background: none; color: var(--dim); }
   button.act:hover { color: var(--paper); }
   /* Paper on ink. One primary action, the one done seventy times a morning. */
   button.go { background: var(--paper); color: var(--ink); font-weight: 650;
-              padding: 8px 16px; border-radius: 6px; }
+              padding: 6px 13px; border-radius: 5px; }
   button.go:hover { background: color-mix(in srgb, var(--paper) 88%, var(--red)); }
   button.no:hover { color: var(--red); }
   button.act[disabled] { cursor: default; opacity: .35; }
   button.act[disabled]:hover { color: var(--dim); }
-  .said { font-size: 12.5px; color: var(--green); }
+  .said { font-size: 11.5px; color: var(--green); flex-basis: 100%; }
+  .said:empty { display: none; }
   .said.bad { color: var(--red); }
-  a.vod { font-size: 12.5px; color: var(--dim); }
+  a.vod { font-size: 11.5px; color: var(--dim); margin-left: auto;
+          font-variant-numeric: tabular-nums; }
   a.vod:hover { color: var(--paper); }
 
-  .empty { padding: 48px 0; color: var(--dim); }
+  .empty { grid-column: 1 / -1; padding: 48px 0; color: var(--dim); }
 
   /* ── zoom ───────────────────────────────────────────────────────────── */
   .zoom { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center;
@@ -474,24 +486,20 @@ TEMPLATE = r"""<!doctype html>
   .zoom p { margin: 0; color: var(--paper); font-size: 13px; text-align: center; }
 
   /* ── the no-script fallback ─────────────────────────────────────────── */
-  #deck > .card[data-review-card] { background: var(--raised); border: 1px solid var(--line);
-                                    border-radius: 10px; padding: 18px; margin-block: 12px; }
+  #deck > .card[data-review-card] { display: block; }
   #deck > .card[data-review-card] .meta { display: block; }
-  #deck > .card[data-review-card] .shots-note { font-size: 11.5px; margin-bottom: 10px;
+  #deck > .card[data-review-card] .shots-note { font-size: 11px; margin-bottom: 9px;
                                                 color: var(--dim); }
-  #deck > .card[data-review-card] .text { white-space: pre-wrap; line-height: 1.5; }
-  #deck > .card[data-review-card] .note { font-size: 12.5px; color: var(--gold); margin-top: 8px; }
+  #deck > .card[data-review-card] .text { white-space: pre-wrap; }
+  #deck > .card[data-review-card] .note { font-size: 12px; color: var(--gold); margin-top: 7px; }
   .voice-hold-tag { color: var(--red); font-weight: 700; }
   .name-check-tag { color: var(--gold); font-weight: 700; }
 
-  .fallback { width: 100%; margin-top: 8px; font: 12px ui-monospace, monospace;
-              padding: 8px 10px; border-radius: 7px; resize: vertical;
+  .fallback { width: 100%; margin-top: 7px; font: 11.5px ui-monospace, monospace;
+              padding: 7px 9px; border-radius: 6px; resize: vertical;
               border: 1px solid var(--line); background: var(--sunken); color: var(--paper); }
 
-  @media (max-width: 560px) {
-    .keys { display: none; }
-    .draft, textarea.edit { font-size: 16px; }
-  }
+  @media (max-width: 560px) { .keys { display: none; } }
 </style>
 
 <div class="bar">
@@ -510,18 +518,34 @@ TEMPLATE = r"""<!doctype html>
       <button class="filter" id="f-over" aria-pressed="false">over 280</button>
     </div>
     <div class="tools">
-      <label>Sort
-        <select id="sort">
-          <option value="deck">deck order</option>
-          <option value="streamer">streamer</option>
-          <option value="longest">longest first</option>
-          <option value="shortest">shortest first</option>
-          <option value="score">desk score</option>
-          <option value="flags">most to check</option>
-        </select>
-      </label>
-      <label><input type="checkbox" id="grouped"> group by streamer</label>
-      <input type="search" id="find" placeholder="find a word, a player, a team">
+      <select id="sort" aria-label="Sort">
+        <option value="deck">deck order</option>
+        <option value="streamer">streamer</option>
+        <option value="longest">longest</option>
+        <option value="shortest">shortest</option>
+        <option value="score">desk score</option>
+        <option value="flags">most to check</option>
+      </select>
+      <select id="cols" aria-label="Columns">
+        <option value="auto">fit columns</option>
+        <option value="1">1 column</option>
+        <option value="2">2 columns</option>
+        <option value="3">3 columns</option>
+        <option value="4">4 columns</option>
+      </select>
+      <select id="size" aria-label="Text size">
+        <option value="13">small text</option>
+        <option value="14.5" selected>normal text</option>
+        <option value="17">large text</option>
+      </select>
+      <select id="shot" aria-label="Photographs">
+        <option value="big">photos big</option>
+        <option value="small" selected>photos small</option>
+        <option value="off">no photos</option>
+      </select>
+      <label><input type="checkbox" id="grouped"> group</label>
+      <label><input type="checkbox" id="notes" checked> notes</label>
+      <input type="search" id="find" placeholder="search">
     </div>
   </div>
 </div>
@@ -531,7 +555,7 @@ TEMPLATE = r"""<!doctype html>
 const CARDS = __CARDS__;
 const state = {};                       // id -> 'approved' | 'rejected'
 const edits = {};                       // id -> text George has cut by hand
-let filter = 'all', sortBy = 'deck', grouped = false, query = '';
+let filter = 'all', sortBy = 'deck', grouped = false, query = '', showNotes = true;
 let cursor = 0;
 
 /* X's own counting rules, written in by the renderer from tweet_compose, so
@@ -572,6 +596,45 @@ function esc(s) {
     m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[m]));
 }
 
+/* The deck is rebuilt every morning, so the reader's layout has to outlive
+   it. Storage is per-browser and can be absent or throw outright in a private
+   window, so every touch is guarded and the page is correct without it. */
+const PREFS = 'vqd-deck-prefs';
+function savePrefs() {
+  try {
+    localStorage.setItem(PREFS, JSON.stringify({
+      sortBy, grouped, showNotes,
+      cols: document.getElementById('cols').value,
+      size: document.getElementById('size').value,
+      shot: document.getElementById('shot').value,
+    }));
+  } catch (e) { /* no storage: the controls still work for this sitting */ }
+}
+function loadPrefs() {
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem(PREFS) || 'null'); } catch (e) { saved = null; }
+  if (!saved) return;
+  const set = (id, value) => { if (value != null) document.getElementById(id).value = value; };
+  set('cols', saved.cols); set('size', saved.size); set('shot', saved.shot);
+  if (saved.sortBy) { sortBy = saved.sortBy; document.getElementById('sort').value = sortBy; }
+  grouped = !!saved.grouped;   document.getElementById('grouped').checked = grouped;
+  showNotes = saved.showNotes !== false;
+  document.getElementById('notes').checked = showNotes;
+}
+
+function applyDisplay() {
+  const root = document.documentElement;
+  const cols = document.getElementById('cols').value;
+  // "fit" lets the browser decide from the window; a fixed count divides it.
+  root.style.setProperty('--col', cols === 'auto' ? '380px'
+                                 : `calc((100% - ${(cols - 1) * 14}px) / ${cols})`);
+  root.style.setProperty('--deck', cols === '1' ? '680px' : '1560px');
+  root.style.setProperty('--draft', document.getElementById('size').value + 'px');
+  root.dataset.shot = document.getElementById('shot').value;
+  root.dataset.notes = showNotes ? 'on' : 'off';
+  savePrefs();
+}
+
 /* The bridge. Inline widgets get window.hermes; if it is absent the buttons
    must SAY so rather than doing nothing, which is how the first deck shipped
    with dead buttons nobody could diagnose from the page. */
@@ -596,7 +659,7 @@ function composeOnX(card, host) {
   const said = host.querySelector('.said');
 
   if (card.voiceHold) {
-    said.textContent = 'VOICE HOLD — verify the speaker before copying';
+    said.textContent = 'Verify the speaker first';
     said.className = 'said bad';
     return;
   }
@@ -607,9 +670,8 @@ function composeOnX(card, host) {
 
   if (navigator.clipboard && window.isSecureContext) {
     navigator.clipboard.writeText(text).then(() => {
-      ok(overOf(card)
-        ? '⚠ copied, but still ' + overOf(card) + ' over — X will refuse it'
-        : '✓ text copied · images saving — paste into X and drag them in');
+      ok(overOf(card) ? 'Copied, still ' + overOf(card) + ' over — X will refuse it'
+                      : 'Copied, images saving');
     }).catch(() => offerManualCopy(card, host));
   } else {
     offerManualCopy(card, host);
@@ -630,7 +692,7 @@ function offerManualCopy(card, host) {
   box.className = 'fallback'; box.rows = 6; box.value = textOf(card);
   host.querySelector('.row').after(box);
   box.focus(); box.select();
-  said.textContent = '⚠ clipboard blocked — text selected below, press ⌘C';
+  said.textContent = 'Clipboard blocked — text selected below, press ⌘C';
   said.className = 'said bad';
 }
 
@@ -638,7 +700,7 @@ function saveImages(card, host, quiet) {
   const said = host.querySelector('.said');
   if (!card.files || !card.files.length) {
     if (!quiet) {
-      said.textContent = '⚠ this deck was built without image downloads';
+      said.textContent = 'This deck was built without image downloads';
       said.className = 'said bad';
     }
     return;
@@ -657,7 +719,7 @@ function saveImages(card, host, quiet) {
     }, i * 400);
   });
   if (!quiet) {
-    said.textContent = '✓ saving ' + card.files.length + ' image(s) to Downloads';
+    said.textContent = 'Saving ' + card.files.length + ' image(s)';
     said.className = 'said';
   }
 }
@@ -677,11 +739,11 @@ function decide(card, verdict, host) {
 
   const said = host.querySelector('.said');
   if (result === 'sent') {
-    said.textContent = verdict === 'approved' ? '✓ sent — composing on X' : '✓ rejected';
+    said.textContent = verdict === 'approved' ? 'Sent' : 'Rejected';
     said.className = 'said';
   } else {
     // No bridge: never pretend it worked. Offer the text to run by hand.
-    said.textContent = '⚠ no chat bridge on this page — copy this to me:';
+    said.textContent = 'No chat bridge here — copy this to me:';
     said.className = 'said bad';
     const box = document.createElement('textarea');
     box.className = 'fallback'; box.rows = 2; box.value = prompt;
@@ -698,7 +760,7 @@ function paintTally() {
   const left = CARDS.length - yes - no;
   document.getElementById('tally').innerHTML =
     `<b>${left}</b> left of ${CARDS.length}`
-    + (over ? ` · <span class="bad"><b>${over}</b> over ${LIMIT}</span>` : '')
+    + (over ? ` · <span class="bad"><b>${over}</b> over</span>` : '')
     + (yes ? ` · <b>${yes}</b> copied` : '')
     + (no ? ` · <b>${no}</b> rejected` : '');
 }
@@ -754,12 +816,12 @@ function metaHtml(card) {
     `<span class="n">${String(card.n).padStart(2, '0')}</span>`,
     `<span class="who">${esc(card.speaker || '—')}</span>`,
     card.shelf ? `<span class="sep">·</span><span>${esc(card.shelf)}</span>` : '',
-    card.about ? `<span class="sep">·</span><span>about ${esc(card.about)}</span>` : '',
+    card.about ? `<span class="sep">·</span><span>${esc(card.about)}</span>` : '',
     card.voiceHold ? `<span class="sep">·</span><span class="stop">VOICE HOLD</span>` : '',
-    card.nameUnverified ? `<span class="sep">·</span><span class="check">NAME CHECK</span>` : '',
+    card.nameUnverified ? `<span class="sep">·</span><span class="check">NAME</span>` : '',
     edited ? `<span class="sep">·</span><span class="edited">edited</span>` : '',
     `<span class="len${over ? ' bad' : ''}">${charsOf(card)}/${LIMIT}`
-      + `${over ? ` · ${over} past the limit` : ''}</span>`,
+      + `${over ? ` +${over}` : ''}</span>`,
   ].join('');
 }
 
@@ -780,8 +842,7 @@ function notesHtml(card) {
   // Already corrected by the desk. A record, not a question.
   const fixed = of('fixed');
   if (fixed.length) {
-    html += `<details class="fixed"><summary>${fixed.length} correction`
-          + `${fixed.length > 1 ? 's' : ''} already applied</summary>`
+    html += `<details class="fixed"><summary>${fixed.length} fixed</summary>`
           + fixed.map(n => `<div>${esc(n.full)}</div>`).join('') + `</details>`;
   }
   return html;
@@ -793,7 +854,6 @@ function cardEl(card) {
   el.tabIndex = -1;
   el.dataset.id = card.id;
   const over = overOf(card);
-  if (card.voiceHold || card.nameUnverified || over > 0) el.classList.add('flagged');
   if (card.voiceHold) el.classList.add('voice-hold');
   if (card.nameUnverified) el.classList.add('name-check');
   if (over > 0) el.classList.add('over');
@@ -801,12 +861,12 @@ function cardEl(card) {
 
   const shots = [0, 1].map(i => card.thumbs[i]
     ? `<figure><img src="${card.thumbs[i]}" alt="${esc(card.subjects[i] || '')}" data-i="${i}">`
-      + `<figcaption>${esc(card.subjects[i] || 'subject not recorded')}</figcaption></figure>`
+      + `<figcaption>${esc(card.subjects[i] || 'no subject')}</figcaption></figure>`
     : `<div class="none">no image</div>`).join('');
   const photoNotes = card.notes.filter(n => n.kind === 'photo');
 
   const t = card.at;
-  const stamp = `${Math.floor(t/3600)}h${String(Math.floor(t%3600/60)).padStart(2,'0')}m`;
+  const stamp = `${Math.floor(t/3600)}:${String(Math.floor(t%3600/60)).padStart(2,'0')}`;
   const link = card.vod + (card.vod.includes('youtube') ? '&t=' : '?t=') + t + 's';
 
   el.innerHTML = `
@@ -816,11 +876,11 @@ function cardEl(card) {
     ${photoNotes.length ? `<p class="photo-notes">${photoNotes.map(n => esc(n.full)).join(' · ')}</p>` : ''}
     ${notesHtml(card)}
     <div class="row">
-      <button class="act go" ${card.voiceHold ? 'disabled' : ''}>Copy + save images</button>
+      <button class="act go" ${card.voiceHold ? 'disabled' : ''}>Copy</button>
       <button class="act ed">Edit</button>
-      <button class="act img">Images only</button>
+      <button class="act img">Images</button>
       <button class="act no">Reject</button>
-      <a class="vod" href="${esc(link)}" target="_blank" rel="noopener">VOD @ ${stamp}</a>
+      <a class="vod" href="${esc(link)}" target="_blank" rel="noopener">${stamp}</a>
       <span class="said"></span>
     </div>`;
 
@@ -832,8 +892,7 @@ function cardEl(card) {
     img.onclick = () => openZoom(img.src, card.subjects[Number(img.dataset.i)] || '');
   });
   el.querySelectorAll('.checks button').forEach(b => {
-    b.onclick = () => { const r = b.nextElementSibling;
-                        if (r) r.hidden = !r.hidden; };
+    b.onclick = () => { const r = b.nextElementSibling; if (r) r.hidden = !r.hidden; };
   });
   return el;
 }
@@ -849,19 +908,18 @@ function startEdit(card, host) {
   const box = document.createElement('textarea');
   box.className = 'edit';
   box.value = textOf(card);
-  box.rows = Math.max(4, box.value.split('\n').length + 1);
+  box.rows = Math.max(5, box.value.split('\n').length + 1);
   draft.replaceWith(box);
   const len = host.querySelector('.len');
   const paint = () => {
     const n = weighted(box.value), over = Math.max(0, n - LIMIT);
-    len.textContent = `${n}/${LIMIT}${over ? ` · ${over} past the limit` : ''}`;
+    len.textContent = `${n}/${LIMIT}${over ? ` +${over}` : ''}`;
     len.className = 'len' + (over ? ' bad' : '');
   };
   box.oninput = paint;
   const commit = () => {
     if (box.value === card.text) delete edits[card.id]; else edits[card.id] = box.value;
-    const fresh = cardEl(card);
-    host.replaceWith(fresh);
+    host.replaceWith(cardEl(card));
     paintTally();
   };
   box.onblur = commit;
@@ -876,7 +934,7 @@ function startEdit(card, host) {
 function openZoom(src, caption) {
   const box = document.createElement('div');
   box.className = 'zoom';
-  box.innerHTML = `<img src="${src}" alt="${esc(caption)}"><p>${esc(caption || 'no subject recorded')}</p>`;
+  box.innerHTML = `<img src="${src}" alt="${esc(caption)}"><p>${esc(caption || 'no subject')}</p>`;
   const shut = () => { box.remove(); document.removeEventListener('keydown', onKey); };
   const onKey = (e) => { if (e.key === 'Escape') shut(); };
   box.onclick = shut;
@@ -892,7 +950,7 @@ function render() {
   if (!shown.length) {
     const empty = document.createElement('p');
     empty.className = 'empty';
-    empty.textContent = query ? `Nothing matches “${query}”.` : 'No cards match this filter.';
+    empty.textContent = query ? `Nothing matches “${query}”` : 'Nothing here';
     deck.appendChild(empty);
     paintTally();
     return;
@@ -905,7 +963,7 @@ function render() {
       const n = shown.filter(c => c.streamer === seen).length;
       const head = document.createElement('h2');
       head.className = 'group';
-      head.textContent = `${seen || 'unknown stream'} · ${n} card${n > 1 ? 's' : ''}`;
+      head.textContent = `${seen || 'unknown stream'} · ${n}`;
       deck.appendChild(head);
     }
     deck.appendChild(cardEl(card));
@@ -926,7 +984,7 @@ function moveTo(i) {
   all.forEach(c => c.classList.remove('cursor'));
   const el = all[cursor];
   el.classList.add('cursor');
-  el.scrollIntoView({ block: 'center',
+  el.scrollIntoView({ block: 'nearest',
                       behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches
                         ? 'auto' : 'smooth' });
 }
@@ -958,11 +1016,17 @@ document.addEventListener('keydown', e => {
 });
 
 document.getElementById('sort').onchange = (e) => {
-  sortBy = e.target.value; cursor = 0; render();
+  sortBy = e.target.value; cursor = 0; savePrefs(); render();
 };
 document.getElementById('grouped').onchange = (e) => {
-  grouped = e.target.checked; cursor = 0; render();
+  grouped = e.target.checked; cursor = 0; savePrefs(); render();
 };
+document.getElementById('notes').onchange = (e) => {
+  showNotes = e.target.checked; applyDisplay();
+};
+['cols', 'size', 'shot'].forEach(id => {
+  document.getElementById(id).onchange = applyDisplay;
+});
 let findTimer = 0;
 document.getElementById('find').oninput = (e) => {
   clearTimeout(findTimer);
@@ -970,6 +1034,8 @@ document.getElementById('find').oninput = (e) => {
   findTimer = setTimeout(() => { query = value; cursor = 0; render(); }, 140);
 };
 
+loadPrefs();
+applyDisplay();
 render();
 </script>
 """

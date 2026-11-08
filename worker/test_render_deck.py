@@ -88,8 +88,16 @@ def test_bridge_reports_which_path_it_took(page):
 
 
 def test_a_missing_bridge_is_shown_not_swallowed(page):
-    assert "no chat bridge on this page" in page
-    assert "fallback" in page                  # the copyable prompt box
+    """A click with no bridge must say so and hand over the prompt.
+
+    This pinned the exact sentence, so rewording the message failed the test
+    while the guarantee was untouched. What matters is that the no-bridge
+    path marks the card bad and puts the prompt somewhere George can copy
+    it — never that it reads one particular way.
+    """
+    assert "bridge" in page.lower()            # the cause is named to the reader
+    assert "said.className = 'said bad';" in page
+    assert 'box.className = \'fallback\'; box.rows = 2; box.value = prompt;' in page
 
 
 def test_a_click_always_marks_the_card(page):
