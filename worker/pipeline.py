@@ -80,6 +80,7 @@ from transcribe import (  # noqa: E402
     TranscriptionError,
     language_for_streamer,
     model_for_streamer,
+    build_vocab,
     transcribe_chunk,
     transcript_language_warning,
 )
@@ -198,7 +199,7 @@ def run_warnings(result: PipelineResult, words: list[Word]) -> list[str]:
 
 
 def transcribe_chunks(
-    chunks: list[Chunk], cfg: Config, streamer: str = ""
+    chunks: list[Chunk], cfg: Config, streamer: str = "", title: str = ""
 ) -> tuple[list[Word], list[dict], int]:
     """Transcribe every chunk. Returns (merged words, segments, failures).
 
@@ -209,6 +210,12 @@ def transcribe_chunks(
     sat on a multiprocessing deadlock for nine hours with nothing in the log to
     say so; a slow chunk is now visible in the run output.
     """
+    # One prompt for the whole recording, built from who is speaking and what
+    # the title says it is about. Whisper reads 223 tokens and the roster holds
+    # 321 handles, so a fixed list can never be the right list — see
+    # transcribe.build_vocab for the measurement.
+    vocab = build_vocab(streamer, title)
+
     per_chunk: list[tuple[float, list[Word]]] = []
     segments: list[dict] = []
     failures = 0
@@ -234,6 +241,7 @@ def transcribe_chunks(
                 # languages — it half-translates and then degenerates into
                 # "camp camp camp". Non-English streamers get multilingual
                 # weights instead.
+                vocab=vocab,
                 local_model=model_for_streamer(
                     streamer, cfg.local_whisper_model),
                 # And the LANGUAGE is pinned, not auto-detected. Whisper picks
@@ -781,7 +789,7 @@ def process_vod(
 
         if progress_cb:
             progress_cb("transcribing")
-        words, segments, chunk_failures = transcribe_chunks(chunks, cfg, streamer)
+        words, segments, chunk_failures = transcribe_chunks(chunks, cfg, streamer, title)
         log.info("merged %d word tokens (%d chunk failures)", len(words), chunk_failures)
 
         if progress_cb:
@@ -943,7 +951,7 @@ def transcribe_only(
                 Chunk(c.index, c.path, round(c.offset_seconds + base_offset, 3), c.duration_seconds)
                 for c in chunks
             ]
-        words, segments, failures = transcribe_chunks(chunks, cfg, streamer)
+        words, segments, failures = transcribe_chunks(chunks, cfg, streamer, stream_title)
 
     payload = {
         "vodUrl": url,

@@ -16,6 +16,7 @@ import os
 import re
 import time
 from difflib import SequenceMatcher
+from functools import lru_cache
 from pathlib import Path
 
 from matching import Word, normalize_token
@@ -52,13 +53,14 @@ log = logging.getLogger("vqd.transcribe")
 # The budget is the real defect and it is George's call, not this file's: 300 of
 # the 320 handles never reach the decoder, Karon, lukxo and Sacy among them,
 # which is why cards 8, 43 and 67 of that deck mis-spelt a person.
-_VOCAB_TAIL = (
-    "Valorant, VCT, Champions, Masters, Game Changers, "
-    "Jett, Raze, Omen, Viper, Sova, Cypher, Killjoy, Chamber, Iso, Clove, Hush, "
-    "KAY/O, Gekko, "
-    "Lotus, Sunset, Bind, Haven, Icebox, Ascent, Split, Abyss, Corrode, "
-    "Deadlock, Breach, Fade, Neon, Skye, Phoenix, Reyna, Yoru, Harbor, Vyse"
-)
+# Measured 9 November: this list cost 110 of the 223 tokens — half the prompt —
+# to spell words a speech model already knows, while 309 of 321 player handles
+# never reached the decoder at all. Only three of these were ever observed
+# coming back wrong (KAY/O as "Kayle", Gekko as "Gecko", Corrode as "Corotta"),
+# and an agent name is a closed list of 28 that the editorial layer can repair
+# afterwards. A player handle is not, and respelling one automatically has
+# failed four separate measured times in this repo.
+_VOCAB_TAIL = "Valorant, VCT, KAY/O, Gekko, Corrode"
 
 # Said aloud on their own streams every broadcast, and most carry no current
 # team, so the roster pass below would never reach them.
@@ -192,6 +194,171 @@ def _fit(parts: list[str], budget: int) -> list[str]:
     return kept
 
 
+@lru_cache(maxsize=1)
+def _roster_index() -> tuple[dict[str, str], dict[str, list[str]], dict[str, str]]:
+    """(handle/alias -> handle, team code -> handles, team word -> code).
+
+    The third map exists because a title says "Fnatic" and the roster keys the
+    team "FNC". Without it the one clip whose title names the team — which is
+    most of them on an interview channel — matched nothing.
+    """
+    import json
+    root = Path(__file__).resolve().parent.parent
+    try:
+        data = json.loads(
+            (root / "config" / "editorial" / "roster.json").read_text())
+    except (OSError, ValueError):
+        return {}, {}, {}
+    by_name: dict[str, str] = {}
+    by_team: dict[str, list[str]] = {}
+    team_words: dict[str, str] = {}
+    for code, team in (data.get("teams") or {}).items():
+        team_words[code.lower()] = code
+        name = ((team or {}).get("name") or "").strip()
+        if len(name) >= 3:
+            team_words[name.lower()] = code
+            # "Team Vitality" is said as "Vitality", "Paper Rex" as "PRX" or
+            # in full; the distinctive word is enough to pin the roster.
+            for word in _WORDISH.findall(name):
+                if len(word) >= 4 and word.lower() not in {"team", "esports",
+                                                           "gaming", "club"}:
+                    team_words.setdefault(word.lower(), code)
+        for alias in (team or {}).get("aliases") or []:
+            if isinstance(alias, str) and len(alias) >= 3:
+                team_words.setdefault(alias.lower(), code)
+    for person in data.get("players") or []:
+        handle = (person.get("handle") or "").strip()
+        if len(handle) < 2:
+            continue
+        by_name[handle.lower()] = handle
+        for alias in person.get("aliases") or []:
+            if isinstance(alias, str) and len(alias) >= 2:
+                by_name.setdefault(alias.lower(), handle)
+        team = (person.get("team") or "").strip()
+        if team:
+            by_team.setdefault(team, []).append(handle)
+    return by_name, by_team, team_words
+
+
+_WORDISH = re.compile(r"[^\W_]+", re.UNICODE)
+
+# How many days of the desk's own output to mine for names. Three is where the
+# measurement levelled off: one day covered 3 of the 19 handles the 9 November
+# deck mis-spelt, two covered 5, three covered 8, and the set was still only 47
+# names — 141 tokens, which fits the prompt.
+_RECENT_DAYS = int(os.environ.get("VQD_VOCAB_RECENT_DAYS", "3"))
+
+
+@lru_cache(maxsize=1)
+def recent_subjects() -> list[str]:
+    """Players the desk has been talking about lately, most recent first.
+
+    The best predictor of the names in tonight's audio is the names in last
+    night's cards. A roster move is discussed for days: on 9 November the desk
+    mis-spelt Chronicle, TenZ, aspas, zekken, johnqt, neT, OXY and FNS, and all
+    eight had been named in its OWN cards over the previous three days.
+
+    This is not circular — these batches are written before tonight's recording
+    exists — and it is free, because the files are already mirrored into the
+    container by nightly.STATE_FILES.
+    """
+    import json
+    home = Path(os.environ.get("HOME", str(Path.home())))
+    folder = home / "vqd-data" / "batches"
+    try:
+        files = sorted(folder.glob("*-full.json"),
+                       key=lambda p: p.stat().st_mtime, reverse=True)
+    except OSError:
+        return []
+    by_name, _, _ = _roster_index()
+    # "signed", "basic", "nobody" and "something" are all real handles AND
+    # ordinary English, so mining prose for them primes the decoder to hear a
+    # player every time a sentence uses the word. _handles_that_are_words is
+    # the gate the rest of the desk already uses for exactly this.
+    try:
+        from editorial import _handles_that_are_words
+        words = _handles_that_are_words()
+    except Exception:  # pragma: no cover - the filter is an optimisation
+        words = frozenset()
+    out: list[str] = []
+    seen: set[str] = set(words)
+    for path in files[:_RECENT_DAYS]:
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        quotes = data.get("quotes") if isinstance(data, dict) else data
+        for quote in quotes or []:
+            if not isinstance(quote, dict):
+                continue
+            blob = " ".join(str(quote.get(k) or "") for k in
+                            ("leadIn", "tweetDraft", "aboutTeam", "streamTitle"))
+            for token in _WORDISH.findall(blob):
+                handle = by_name.get(token.lower())
+                if handle and handle.lower() not in seen:
+                    seen.add(handle.lower())
+                    out.append(handle)
+    return out
+
+
+def vocab_for(streamer: str = "", title: str = "") -> list[str]:
+    """The players most likely to be SAID in this particular recording.
+
+    223 tokens is the whole prompt Whisper reads, and the roster offers 321
+    handles — so no global list can ever be the right list. Measured on the
+    9 November deck: of the 19 handles the desk mis-spelt badly enough to need
+    a Liquipedia check, the shipped prompt carried 2, and spending every
+    available token on players instead of agent names carried 4. The ceiling is
+    not the allocation, it is the idea of a fixed list.
+
+    What is actually knowable before transcribing: who is talking, who they
+    play with, and — for a clip — who the title says the piece is about. That
+    is a few dozen names, and they are the few dozen the recording will use.
+
+    Order is the budget, because _fit takes a prefix: the speaker first, then
+    anyone the title names, then the speaker's current teammates, then the
+    global ranking as filler.
+    """
+    by_name, by_team, team_words = _roster_index()
+    out: list[str] = []
+    seen: set[str] = set()
+
+    def add(handle: str) -> None:
+        key = handle.lower()
+        if key not in seen:
+            seen.add(key)
+            out.append(handle)
+
+    me = by_name.get((streamer or "").strip().lower())
+    if me:
+        add(me)
+
+    # The title of a clip names its subject almost by definition: "Boaster
+    # Opens Up About His Fnatic Career" is the whole reason that card said
+    # "Kron" instead of Chronicle — the one name the decoder most needed was
+    # sitting in the filename.
+    for token in _WORDISH.findall(title or ""):
+        hit = by_name.get(token.lower())
+        if hit:
+            add(hit)
+
+    # The speaker's own team, and any team the title names by code, by full
+    # name or by its distinctive word.
+    wanted: list[str] = []
+    for team, handles in by_team.items():
+        if me and me in handles:
+            wanted.append(team)
+    for token in _WORDISH.findall(title or ""):
+        code = team_words.get(token.lower())
+        if code and code not in wanted:
+            wanted.append(code)
+    for team in wanted:
+        for mate in by_team.get(team, []):
+            add(mate)
+
+    return out
+
+
 def _build_vocab() -> str:
     """A prompt that FITS, so that all of it is read.
 
@@ -207,19 +374,58 @@ def _build_vocab() -> str:
     for the same reason the word-handles were never included: the decoder
     spells "pistol" and "retake" correctly without being told.
     """
+    return build_vocab()
+
+
+def build_vocab(streamer: str = "", title: str = "") -> str:
+    """The prompt for ONE recording, not for the game.
+
+    The names that matter are put first and the global ranking fills whatever
+    is left, so the budget is spent on the people this recording is about
+    rather than on the twenty most famous players in VALORANT.
+
+    `_VOCAB_TAIL` keeps only the three terms measured as actually mangled —
+    KAY/O came back "Kayle", Gekko "Gecko", Corrode "Corotta". The other
+    thirty-four agent and map names cost 110 of the 223 tokens, which is half
+    the prompt spent telling a speech model how to spell "Haven", while 309 of
+    321 player handles never reached it at all. An agent name is also a closed
+    list of 28 that the editorial layer can repair after the fact; a player
+    handle is not, and this module's own history records automatic respelling
+    failing four separate times.
+    """
     try:
-        _, players = _roster_vocab_terms()
+        _, ranked = _roster_vocab_terms()
     except Exception as exc:  # a broken roster must not stop transcription
         log.warning("vocab: falling back to the static list (%s)", exc)
         return ", ".join(_fit([_VOCAB_STREAMERS, _VOCAB_TAIL],
                                _VOCAB_TOKEN_BUDGET - _VOCAB_MARGIN))
 
+    # Order IS the budget, because _fit takes a prefix. Nearest signal first:
+    # who is speaking, who the title names, who the desk has been discussing,
+    # then the global ranking as filler.
+    here = vocab_for(streamer, title)
+    seen = {h.lower() for h in here}
+    recent = [h for h in recent_subjects() if h.lower() not in seen]
+    seen |= {h.lower() for h in recent}
+    players = here + recent + [h for h in ranked if h.lower() not in seen]
+
+    # The streamer block is already in the prompt; repeating a name there buys
+    # nothing and costs a token each time.
+    already = {w.strip().lower() for w in _VOCAB_STREAMERS.split(",")}
+    players = [h for h in players if h.lower() not in already]
+
     fixed = f"{_VOCAB_STREAMERS}, {_VOCAB_TAIL}"
     room = _VOCAB_TOKEN_BUDGET - _VOCAB_MARGIN - _token_count(fixed) - 2
     kept = _fit(players, max(0, room))
     vocab = ", ".join([_VOCAB_STREAMERS] + kept + [_VOCAB_TAIL])
-    log.info("vocab: %d of %d players, %d tokens of %d",
-             len(kept), len(players), _token_count(vocab), _VOCAB_TOKEN_BUDGET)
+    ctx = {h.lower() for h in here}
+    rec = {h.lower() for h in recent}
+    log.info("vocab: %d of %d players (%d this recording, %d recent subjects), "
+             "%d tokens of %d",
+             len(kept), len(players),
+             sum(1 for h in kept if h.lower() in ctx),
+             sum(1 for h in kept if h.lower() in rec),
+             _token_count(vocab), _VOCAB_TOKEN_BUDGET)
     return vocab
 
 
@@ -475,7 +681,7 @@ def transcribe_chunk_openai(
     model: str,
     max_retries: int = 3,
     billed_duration_seconds: float | None = None,
-) -> tuple[str, list[Word]]:
+    vocab: str = "") -> tuple[str, list[Word]]:
     """Transcribe one chunk via OpenAI, returning (text, absolute words).
 
     Word timestamps are a hard product requirement, and only models supporting
@@ -501,7 +707,7 @@ def transcribe_chunk_openai(
                     file=fh,
                     response_format="verbose_json",
                     timestamp_granularities=["word", "segment"],
-                    prompt=VALORANT_VOCAB,
+                    prompt=vocab or VALORANT_VOCAB,
                 )
             words = _words_from_openai(result, offset_seconds)
             text = getattr(result, "text", "") or ""
@@ -685,7 +891,7 @@ def transcribe_chunk_mlx(
     offset_seconds: float,
     model_size: str = "distil-large-v3",
     language: str | None = None,
-) -> tuple[str, list[Word]]:
+    vocab: str = "") -> tuple[str, list[Word]]:
     """Transcribe one chunk on Apple Silicon's GPU via MLX.
 
     Measured on an M1 Pro against faster-whisper on the same audio and model:
@@ -705,7 +911,7 @@ def transcribe_chunk_mlx(
         str(path),
         path_or_hf_repo=repo,
         word_timestamps=True,
-        initial_prompt=VALORANT_VOCAB,
+        initial_prompt=vocab or VALORANT_VOCAB,
         **({"language": language} if language else {}),
     )
 
@@ -738,7 +944,7 @@ def transcribe_chunk_local(
     offset_seconds: float,
     model_size: str = "small",
     language: str | None = None,
-) -> tuple[str, list[Word]]:
+    vocab: str = "") -> tuple[str, list[Word]]:
     """Transcribe one chunk locally with faster-whisper (word timestamps on)."""
     try:
         from faster_whisper import WhisperModel
@@ -758,7 +964,7 @@ def transcribe_chunk_local(
         str(path),
         word_timestamps=True,
         vad_filter=True,
-        initial_prompt=VALORANT_VOCAB,
+        initial_prompt=vocab or VALORANT_VOCAB,
         **({"language": language} if language else {}),
     )
 
@@ -789,12 +995,19 @@ def transcribe_chunk(
     local_model: str = "small",
     duration_seconds: float | None = None,
     language: str | None = None,
+    vocab: str = "",
 ) -> tuple[str, list[Word]]:
-    """Dispatch to the configured backend."""
+    """Dispatch to the configured backend.
+
+    `vocab` is the prompt for THIS recording (see build_vocab). Empty falls
+    back to the module-level list, so a caller that does not know who is
+    speaking behaves exactly as before.
+    """
+    vocab = vocab or VALORANT_VOCAB
     if backend == "mlx":
-        return transcribe_chunk_mlx(path, offset_seconds, local_model, language)
+        return transcribe_chunk_mlx(path, offset_seconds, local_model, language, vocab)
     if backend == "local":
-        return transcribe_chunk_local(path, offset_seconds, local_model, language)
+        return transcribe_chunk_local(path, offset_seconds, local_model, language, vocab)
     if backend == "openai":
         if not api_key:
             raise TranscriptionError("OPENAI_API_KEY is required for the openai backend")
