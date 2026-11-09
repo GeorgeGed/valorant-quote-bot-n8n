@@ -697,3 +697,96 @@ def test_the_flag_does_not_promote_photo_or_check_notes():
     bands = {n["kind"]: n["band"] for n in out}
     assert bands["flag"] == "stop"
     assert bands["photo"] == "info"
+
+
+# ----------------------------------------------------- youtube source length
+
+def test_youtube_duration_comes_from_the_inbox_the_mac_fills(tmp_path, monkeypatch):
+    """youtube_inbox.py already writes the length beside the audio.
+
+    So the deck does not need to fetch anything to know whether a link can
+    land — it reads a number the desk recorded when it downloaded the clip.
+    """
+    import render_deck
+    inbox = tmp_path / "youtube" / "ValoCook"
+    inbox.mkdir(parents=True)
+    (inbox / "z0VAuqkWgW8.json").write_text(json.dumps(
+        {"id": "z0VAuqkWgW8", "seconds": 595, "title": "Boaster Opens Up"}))
+    monkeypatch.setenv("VQD_YOUTUBE_INBOX", str(tmp_path / "youtube"))
+    render_deck._youtube_durations.cache_clear()
+    try:
+        assert render_deck._youtube_durations() == {"z0VAuqkWgW8": 595}
+    finally:
+        render_deck._youtube_durations.cache_clear()
+
+
+def test_a_link_inside_its_video_is_not_flagged(tmp_path, monkeypatch):
+    """The real Boaster card: 8:20 into a 9:55 video. It lands.
+
+    I reported this one broken on 9 November because a browser read a pre-roll
+    AD's duration as the video's and returned 20 seconds. The metadata on disk
+    said 595 the whole time. Measuring in a browser was the mistake; this test
+    is the cheaper check.
+    """
+    import render_deck
+    inbox = tmp_path / "youtube" / "ValoCook"
+    inbox.mkdir(parents=True)
+    (inbox / "z0VAuqkWgW8.json").write_text(json.dumps({"id": "z0VAuqkWgW8", "seconds": 595}))
+    monkeypatch.setenv("VQD_YOUTUBE_INBOX", str(tmp_path / "youtube"))
+    render_deck._youtube_durations.cache_clear()
+    try:
+        card = {"vodUrl": "https://www.youtube.com/watch?v=z0VAuqkWgW8",
+                "startSeconds": 500}
+        assert render_deck.youtube_overrun(card) is None
+    finally:
+        render_deck._youtube_durations.cache_clear()
+
+
+def test_an_offset_past_the_end_is_reported(tmp_path, monkeypatch):
+    """A stored id that is a Short rather than the full piece.
+
+    The audio the quote was cut from ran ten minutes; the id saved beside it
+    points at a 20-second clip. Nothing about the URL looks wrong, and before
+    this the deck offered it as a confident link.
+    """
+    import render_deck
+    inbox = tmp_path / "youtube" / "ValoCook"
+    inbox.mkdir(parents=True)
+    (inbox / "shortvid123.json").write_text(json.dumps({"id": "shortvid123", "seconds": 20}))
+    monkeypatch.setenv("VQD_YOUTUBE_INBOX", str(tmp_path / "youtube"))
+    render_deck._youtube_durations.cache_clear()
+    try:
+        card = {"vodUrl": "https://www.youtube.com/watch?v=shortvid123",
+                "startSeconds": 500}
+        assert render_deck.youtube_overrun(card) == (500, 20)
+    finally:
+        render_deck._youtube_durations.cache_clear()
+
+
+def test_an_unknown_length_keeps_the_link(monkeypatch):
+    """No inbox mounted means no opinion, the same as an undatable Twitch VOD.
+
+    Hiding a working link is worse than showing one that turns out to be
+    wrong, because the editor loses the card either way but only the first
+    failure is invisible.
+    """
+    import render_deck
+    monkeypatch.delenv("VQD_YOUTUBE_INBOX", raising=False)
+    render_deck._youtube_durations.cache_clear()
+    try:
+        card = {"vodUrl": "https://www.youtube.com/watch?v=whatever123",
+                "startSeconds": 99999}
+        assert render_deck.youtube_overrun(card) is None
+        assert render_deck.youtube_overrun(
+            {"vodUrl": "https://www.twitch.tv/videos/123", "startSeconds": 5}) is None
+    finally:
+        render_deck._youtube_durations.cache_clear()
+
+
+def test_the_deck_renders_a_wrong_source_state(page):
+    """A YouTube link past the end gets its own state, not a dead-VOD label.
+
+    "VOD expired" would be a lie: the video is fine, the stored id is wrong.
+    """
+    assert "WRONG SOURCE" in page
+    assert "card.vodSeconds" in page

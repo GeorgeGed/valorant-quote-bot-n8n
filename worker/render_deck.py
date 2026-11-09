@@ -306,6 +306,64 @@ def _vod_published() -> dict[str, int]:
     return out
 
 
+# Twitch links are checked by age: a partner's VOD is gone after 60 days.
+# YouTube links were checked by nothing at all, so a card whose offset is past
+# the end of its own source looked exactly like one that lands. The duration is
+# already on disk — youtube_inbox.py writes "seconds" into the metadata JSON
+# beside the audio it uploads, and the cloud job mounts that bucket at
+# VQD_YOUTUBE_INBOX — so this is reading a number the desk already has rather
+# than fetching anything.
+_YT_ID = re.compile(r"(?:v=|youtu\.be/|/shorts/)([A-Za-z0-9_-]{6,})")
+
+
+def youtube_id(url: str) -> str:
+    m = _YT_ID.search(url or "")
+    return m.group(1) if m else ""
+
+
+@lru_cache(maxsize=1)
+def _youtube_durations() -> dict[str, int]:
+    """Video id -> length in seconds, from the inbox the Mac fills.
+
+    Empty when the inbox is not mounted, which is the honest answer: a missing
+    inbox means the deck does not know the length, and not knowing must read
+    the same as the Twitch case — keep the link, say nothing.
+    """
+    inbox = os.environ.get("VQD_YOUTUBE_INBOX")
+    if not inbox:
+        return {}
+    out: dict[str, int] = {}
+    try:
+        for meta in Path(inbox).glob("*/*.json"):
+            try:
+                row = json.loads(meta.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            vid, secs = row.get("id"), row.get("seconds")
+            if vid and isinstance(secs, (int, float)) and secs > 0:
+                out[str(vid)] = int(secs)
+    except OSError:
+        return {}
+    return out
+
+
+def youtube_overrun(card: dict) -> tuple[int, int] | None:
+    """(offset, duration) when a YouTube link cannot land, else None.
+
+    None covers both "not YouTube" and "length unknown". Only a measured
+    overrun is reported, because claiming a good link is broken costs the
+    editor the card.
+    """
+    url = card.get("vodUrl") or ""
+    if "youtube" not in url and "youtu.be" not in url:
+        return None
+    dur = _youtube_durations().get(youtube_id(url))
+    if not dur:
+        return None
+    at = int(card.get("startSeconds") or 0)
+    return (at, dur) if at >= dur else None
+
+
 def vod_age_days(card: dict, now: float | None = None) -> float | None:
     """How old the source VOD is, or None when the desk does not know.
 
@@ -388,6 +446,11 @@ def build(cards: list[dict], thumb_width: int = THUMB_WIDTH,
             "about": card.get("aboutTeam", ""),
             "vod": card.get("vodUrl", ""),
             "at": int(card.get("startSeconds") or 0),
+            # Length of the YouTube source when the desk knows it, so the deck
+            # can tell a link that lands from one that points past the end of
+            # its own video. 0 means "not known", never "zero seconds".
+            "vodSeconds": (_youtube_durations().get(
+                youtube_id(card.get("vodUrl") or "")) or 0),
             "voiceHold": bool(card.get("voiceUnverified")),
             "nameUnverified": bool(card.get("nameUnverified")),
             # _warnings carries the attribution verdict. It was being set on
@@ -1134,6 +1197,14 @@ function cardEl(card) {
   const vodGone = card.vod.includes('twitch.tv') && ageDays != null && ageDays > 60;
   const vodSoon = card.vod.includes('twitch.tv') && ageDays != null
                   && ageDays > 50 && ageDays <= 60;
+  // The same question for the other host. A Twitch VOD dies of old age; a
+  // YouTube link dies by pointing past the end of its own video, which happens
+  // when the stored id is a Short or a trailer rather than the piece the audio
+  // came from. vodSeconds is 0 when the desk does not know the length, and not
+  // knowing must keep the link — the Twitch branch above makes the same choice.
+  const ytLen = card.vodSeconds || 0;
+  const vodPastEnd = ytLen > 0 && t >= ytLen;
+  const clock = (s) => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
 
   el.innerHTML = `
     <div class="meta">${metaHtml(card)}</div>
@@ -1148,6 +1219,8 @@ function cardEl(card) {
       <button class="act no">Reject</button>
       ${vodGone
         ? `<span class="vod gone" title="Twitch keeps a partner's VODs for 60 days; this one is ${Math.round(ageDays)} days old">VOD expired · ${stamp}</span>`
+        : vodPastEnd
+        ? `<span class="vod gone" title="The quote starts at ${stamp} but this video is only ${clock(ytLen)} long, so the stored source is not the one the audio came from">WRONG SOURCE · ${stamp} of ${clock(ytLen)}</span>`
         : `<a class="vod" href="${esc(link)}" target="_blank" rel="noopener" title="Hear it said">VOD ${stamp}${vodSoon ? ` · expires in ${Math.round(60 - ageDays)}d` : ''}</a>`}
       <span class="said"></span>
     </div>`;
