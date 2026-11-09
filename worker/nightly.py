@@ -173,6 +173,23 @@ def publish(deck: Path, *, built_at: datetime) -> dict:
     blob.cache_control = "no-store"
     blob.upload_from_filename(str(deck), content_type="text/html; charset=utf-8")
 
+    # The same cards as data, beside the page. A board can read this without
+    # downloading a 118 MB HTML file and scraping it, which is what counting
+    # them has meant until now (lw.rendered_deck_counts parses the markup).
+    # Best effort: a missing JSON must never stop the deck being published.
+    cards_url = ""
+    cards_json = deck.with_suffix(".json")
+    if cards_json.is_file():
+        try:
+            json_name = f"{DECK_PREFIX}/{day}.json"
+            json_blob = bucket.blob(json_name)
+            json_blob.cache_control = "no-store"
+            json_blob.upload_from_filename(
+                str(cards_json), content_type="application/json; charset=utf-8")
+            cards_url = f"https://storage.googleapis.com/{BUCKET}/{json_name}"
+        except Exception as exc:  # noqa: BLE001 - the deck is what matters
+            log.warning("cards json not published: %s", exc)
+
     cards, rendered, _ = lw.rendered_deck_counts(deck)
     manifest = {
         "date": day,
@@ -184,6 +201,7 @@ def publish(deck: Path, *, built_at: datetime) -> dict:
         .isoformat(timespec="seconds"),
         "fingerprint": lw.deck_fingerprint(deck),
         "bytes": deck.stat().st_size,
+        "cards_url": cards_url,
     }
     latest = bucket.blob("latest.json")
     latest.cache_control = "no-store"

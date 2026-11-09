@@ -387,8 +387,34 @@ def vod_age_days(card: dict, now: float | None = None) -> float | None:
     return float(age) if age is not None else None
 
 
+def card_payload(cards: list[dict], thumb_width: int = THUMB_WIDTH,
+                 with_downloads: bool = False) -> list[dict]:
+    """The deck's cards as data. Exactly what build() renders, nothing else.
+
+    This list has always existed — build() constructs it and json.dumps's it
+    straight into the page — and has always been thrown away. The consequence
+    is visible in live_watch.rendered_deck_counts, which regex-scrapes
+    data-review-card="1" back out of the finished HTML because the pipeline has
+    no data file of its own to count.
+
+    It must be taken HERE and not from <tag>-full.json: the renderer applies
+    --only-complete, --max-age-days and the held-cards reorder that the
+    enriched batch knows nothing about, so the batch is an upper bound rather
+    than a record of what shipped. That gap already opened a blank deck once,
+    on 3 September, when a count of 2 came from a file the renderer had dropped
+    both cards from.
+    """
+    return _payload(cards, thumb_width, with_downloads)
+
+
 def build(cards: list[dict], thumb_width: int = THUMB_WIDTH,
           with_downloads: bool = False) -> str:
+    payload = _payload(cards, thumb_width, with_downloads)
+    return _render(payload)
+
+
+def _payload(cards: list[dict], thumb_width: int = THUMB_WIDTH,
+             with_downloads: bool = False) -> list[dict]:
     payload = []
     for index, card in enumerate(cards, 1):
         images = card.get("images", [])
@@ -481,6 +507,10 @@ def build(cards: list[dict], thumb_width: int = THUMB_WIDTH,
     # string. Quotes are speech and can contain anything, so the sequence is
     # escaped at the JSON level, where it stays valid JSON and decodes back to
     # the original text.
+    return payload
+
+
+def _render(payload: list[dict]) -> str:
     blob = json.dumps(payload, ensure_ascii=False)
     blob = blob.replace("</", "<\\/").replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
     html = (TEMPLATE.replace("__CARDS__", blob)
@@ -1491,6 +1521,11 @@ def main() -> int:
                              "button can save them for upload to X")
     parser.add_argument("--only-complete", action="store_true",
                         help="only cards that have both images")
+    parser.add_argument("--emit-json", default="",
+                        help="also write the deck's cards as JSON. This is the "
+                             "only durable, post-audit, post-filter record of "
+                             "what the desk published — the HTML has been the "
+                             "sole artefact until now.")
     parser.add_argument("--max-age-days", type=float, default=0,
                         help="drop cards whose credit line is older than this "
                              "(0 = no limit). A deck of last week's takes "
@@ -1517,12 +1552,25 @@ def main() -> int:
         cards = [c for c in cards if not c.get("voiceUnverified")] + held
         print(f"  {len(held)} card(s) held for an unverified speaker, moved to the end")
 
-    atomic_write_text(
-        Path(args.out),
-        build(cards, args.thumb_width, with_downloads=args.with_images),
-    )
+    payload = card_payload(cards, args.thumb_width,
+                           with_downloads=args.with_images)
+    atomic_write_text(Path(args.out), _render(payload))
     size = Path(args.out).stat().st_size / 1_000_000
     print(f"wrote {args.out}: {len(cards)} cards, {size:.1f} MB")
+
+    if args.emit_json:
+        # Images stay OUT of the JSON. A card carries a 320px thumbnail and a
+        # full 5:7 crop as base64, which is 99.7% of the deck's bytes — the
+        # 9 November page is 118 MB for 143 cards. A board wants the words and
+        # a URL, not the pixels; publishing the crops as files is the next step
+        # and this field names them when it lands.
+        light = [{k: v for k, v in card.items() if k not in ("thumbs", "files")}
+                 for card in payload]
+        atomic_write_text(Path(args.emit_json),
+                          json.dumps({"cards": light, "count": len(light)},
+                                     ensure_ascii=False, indent=1))
+        kb = Path(args.emit_json).stat().st_size / 1000
+        print(f"wrote {args.emit_json}: {len(light)} cards, {kb:.0f} KB")
     return 0
 
 

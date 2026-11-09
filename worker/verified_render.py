@@ -93,6 +93,7 @@ def render_verified(
     render_args: list[str] | None = None,
     *,
     transcript_paths: list[Path] | tuple[Path, ...] = (),
+    json_destination: Path | None = None,
 ) -> bool:
     """Render only the immutable bytes accepted by a complete final audit."""
     audited = _audited_payload(
@@ -153,6 +154,7 @@ def render_verified(
             private_dir = Path(temporary)
             snapshot = private_dir / "audited.json"
             staged = private_dir / "deck.html"
+            staged_json = private_dir / "cards.json"
             snapshot.write_bytes(payload)
             proc = subprocess.run(
                 [
@@ -161,6 +163,7 @@ def render_verified(
                     str(snapshot),
                     "--out",
                     str(staged),
+                    *(["--emit-json", str(staged_json)] if json_destination else []),
                     *[str(arg) for arg in (render_args or [])],
                 ],
                 capture_output=True,
@@ -180,6 +183,13 @@ def render_verified(
             if rendered_card_count(staged) <= 0:
                 print("render produced no publishable cards", file=sys.stderr)
                 return False
+            # Copy the JSON out BEFORE the temp dir closes, and only once
+            # the deck itself is known good — a card list without a deck is a
+            # record of something that was never published.
+            if json_destination and staged_json.is_file():
+                json_destination = Path(json_destination)
+                json_destination.parent.mkdir(parents=True, exist_ok=True)
+                os.replace(staged_json, json_destination)
             os.replace(staged, destination)
     except (OSError, subprocess.SubprocessError) as exc:
         print(f"verified render failed: {exc}", file=sys.stderr)
@@ -193,6 +203,8 @@ def main() -> int:
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--transcript", action="append", default=[])
     parser.add_argument("--transcripts-glob", action="append", default=[])
+    parser.add_argument("--emit-json", type=Path, default=None,
+                        help="also write the published cards as JSON")
     args, render_args = parser.parse_known_args()
     if args.transcript:
         transcripts = sorted({Path(item) for item in args.transcript})
@@ -207,6 +219,7 @@ def main() -> int:
         args.out,
         render_args,
         transcript_paths=transcripts,
+        json_destination=args.emit_json,
     ) else 1
 
 

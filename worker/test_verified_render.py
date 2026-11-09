@@ -102,7 +102,7 @@ def test_explicit_source_transcripts_take_precedence_over_glob_fallback(
     fallback.write_text("{}", encoding="utf-8")
     seen = []
 
-    def render(source_path, destination_path, render_args=None, transcript_paths=()):
+    def render(source_path, destination_path, render_args=None, transcript_paths=(), **kwargs):
         seen.extend(transcript_paths)
         return True
 

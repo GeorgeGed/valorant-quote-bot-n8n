@@ -790,3 +790,68 @@ def test_the_deck_renders_a_wrong_source_state(page):
     """
     assert "WRONG SOURCE" in page
     assert "card.vodSeconds" in page
+
+
+# ------------------------------------------------------ the cards as data
+
+def test_the_deck_can_emit_its_cards_as_json(tmp_path):
+    """The payload has always existed and has always been thrown away.
+
+    build() constructs exactly this list and json.dumps's it straight into the
+    page. Until now the rendered HTML was the only record of what the desk
+    published, which is why live_watch.rendered_deck_counts regex-scrapes
+    data-review-card="1" back out of the finished page to count its own cards.
+    """
+    from render_deck import card_payload
+    cards = [_card(tweetDraft="first quote", verbatimQuote="first"),
+             _card(tweetDraft="second quote", verbatimQuote="second")]
+    payload = card_payload(cards)
+    assert [c["n"] for c in payload] == [1, 2]
+    assert payload[0]["text"] == "first quote"
+    assert payload[1]["text"] == "second quote"
+    # card_id hashes vodUrl|startSeconds|verbatimQuote, so the id is the quote's
+    # identity rather than its position — a board can index on it across days.
+    # Measured on the 9 November deck: 140 cards, 140 distinct ids.
+    assert payload[0]["id"] != payload[1]["id"]
+
+
+def test_the_json_carries_no_image_bytes(tmp_path):
+    """99.7% of a deck's bytes are base64 photos — 118 MB for 143 cards.
+
+    A board wants the words and a URL. Shipping the pixels in the data file
+    would make it as unusable as the page it replaces.
+    """
+    import json as _json
+    import subprocess, sys as _sys
+    from pathlib import Path as _P
+    batch = tmp_path / "b.json"
+    batch.write_text(_json.dumps({"quotes": [
+        {"tweetDraft": "a quote", "_streamer": "someone", "vodUrl": "",
+         "startSeconds": 0, "images": [], "verify": [], "_warnings": []}]}))
+    out_html, out_json = tmp_path / "d.html", tmp_path / "d.json"
+    proc = subprocess.run(
+        [_sys.executable, str(_P(__file__).parent / "render_deck.py"), str(batch),
+         "--out", str(out_html), "--emit-json", str(out_json)],
+        capture_output=True, text=True)
+    assert proc.returncode == 0, proc.stderr
+    data = _json.loads(out_json.read_text())
+    assert data["count"] == 1
+    assert "thumbs" not in data["cards"][0] and "files" not in data["cards"][0]
+    # and the page still renders normally
+    assert out_html.is_file() and out_html.stat().st_size > 0
+
+
+def test_the_json_is_taken_after_the_filters_not_before(tmp_path):
+    """It must describe what SHIPPED, not the enriched upper bound.
+
+    render_deck applies --only-complete, --max-age-days and the held-cards
+    reorder, none of which the enriched batch knows about. On 3 September a
+    count taken from the batch said 2 while the renderer had dropped both, and
+    the "never open an empty deck" guard opened a blank page.
+    """
+    import inspect
+    from render_deck import main
+    src = inspect.getsource(main)
+    emit = src.index("args.emit_json")
+    assert src.index("drop_stale") < emit, "emit must follow the stale filter"
+    assert src.index("voiceUnverified") < emit, "emit must follow the reorder"

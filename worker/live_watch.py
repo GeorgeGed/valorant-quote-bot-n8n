@@ -1542,6 +1542,10 @@ def build_deck(
           "--transcripts", *voice_transcripts, *batches], enriched),
         ([sys.executable, source_root / "verified_render.py", enriched, "--out", deck,
           *[item for batch in batches for item in ("--transcript", batch)],
+          # The cards as data, beside the page. Until this existed the rendered
+          # HTML was the only record of what the desk published, which is why
+          # rendered_deck_counts below parses the finished page to count it.
+          "--emit-json", str(Path(deck).with_suffix(".json")),
           # 320: see nightly_run.py — 200 is upscaled at the deck's display size.
           "--only-complete", "--thumb-width", "320", "--with-images",
           "--max-age-days", str(DECK_MAX_AGE_HOURS / 24)], deck),
