@@ -32,6 +32,7 @@ import sys as _sys
 _sys.path.insert(0, str(Path(__file__).resolve().parent))
 from agents import AGENT_NAMES  # noqa: E402
 from agents import misheard_thing  # noqa: E402
+from spoken_forms import repair_spoken_forms  # noqa: E402
 from substance import (  # noqa: E402
     VALORANT_TERMS,
     makes_a_checkable_record_claim,
@@ -1721,6 +1722,22 @@ def names_in_name_slots(text: str) -> set[str]:
 
 
 @lru_cache(maxsize=1)
+def _never_a_word() -> frozenset[str]:
+    """Handles the host dictionary calls English and this corpus does not.
+
+    Listing a handle in `handles` raises the floor; listing it here lowers the
+    ceiling. Both are needed because the gate is the file UNION the dictionary,
+    so a handle only one host's word list carries can only be settled here.
+    """
+    vendored = Path(__file__).with_name("word_handles.json")
+    try:
+        data = json.loads(vendored.read_text(encoding="utf-8"))
+    except (ValueError, OSError):
+        return frozenset()
+    return frozenset(h.lower() for h in data.get("not_words", []) if h)
+
+
+@lru_cache(maxsize=1)
 def _handles_that_are_words() -> frozenset[str]:
     """Roster handles that collide with ordinary English.
 
@@ -1762,6 +1779,10 @@ def _handles_that_are_words() -> frozenset[str]:
         handle = entry.get("handle", "")
         if len(handle) >= 3 and handle.lower() in english:
             found.add(handle.lower())
+
+    # Subtract the explicit ungate list. See word_handles.json's `not_words`:
+    # a handle the dictionary calls a word but this corpus never does.
+    found -= _never_a_word()
 
     # The system dictionary carries base forms only: "feel" is in it, "feels"
     # is not. A player is handled "Feels", so an ordinary sentence — "every map
@@ -3252,6 +3273,20 @@ def compose_card(
     # shut because `who` resolves to nobody among the rostered players and the
     # grammar gate rejects it anyway.
     lead_teams: set[str] = set()
+
+    # Short names a listener resolves from context and no alias can.
+    #
+    # Runs BEFORE any flag is placed, because the flag follows the name: a
+    # card reading "Oxy brought Cain keiko ... And then John, right?" had no
+    # flag on Cain or John for the same reason it had the wrong spelling —
+    # neither resolved to anybody. "Cain" resolves to a different real player
+    # and "john" is 36-of-37 somebody else's friend, so both are licensed by
+    # the card naming the player's own team or a current teammate, and the
+    # evidence goes on the card. See spoken_forms for the measurements.
+    body, spoken_body_notes = repair_spoken_forms(body, lead)
+    verify.extend(spoken_body_notes)
+    lead, spoken_lead_notes = repair_spoken_forms(lead, body)
+    verify.extend(spoken_lead_notes)
 
     # Flag teams named inside the quote, as the approved cards do:
     #   "Does anyone actually think VARREL 🇯🇵 is a bad team?"

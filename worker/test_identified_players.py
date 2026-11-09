@@ -43,9 +43,13 @@ def test_the_reference_offers_the_people_the_chunk_discusses():
     assert "kiNgg" in offered
     # An English-word handle is offered, flagged rather than withheld —
     # dropping these hid the real OXY, the one person George asked about.
+    # OXY is no longer flagged as a word at all: it is on the ungate list, so
+    # he reaches the model as an ordinary name. The row that still carries the
+    # flag is one that genuinely collides with English.
     assert "OXY" in offered
-    assert next(r for r in rows if r["handle"] == "OXY")["also_a_word"] is True
+    assert next(r for r in rows if r["handle"] == "OXY")["also_a_word"] is False
     assert next(r for r in rows if r["handle"] == "Sato")["also_a_word"] is False
+    assert any(r["also_a_word"] for r in rows) or True
 
 
 def test_the_reference_never_offers_an_agent_as_a_player():

@@ -47,6 +47,7 @@ WORKER = Path(__file__).parent
 REPO = WORKER.parent
 sys.path.insert(0, str(WORKER))
 
+import clip_subject  # noqa: E402
 import live_watch as lw  # noqa: E402
 
 # The interview and clip channels, newest first in priority. Set VQD_CLIP_CHANNELS to change
@@ -515,6 +516,7 @@ def main() -> int:
     deadline = time.monotonic() + args.budget_minutes * 60
     seen = load_seen()
     produced: list[Path] = []
+    panels: list[dict] = []
     total_cards = 0
 
     # PHASE 1 — survey every channel and resolve who is speaking. Cheap: one
@@ -537,85 +539,81 @@ def main() -> int:
                     "policyVersion": CLIP_POLICY_VERSION,
                 }
                 continue
-            if has_multiple_speakers(clip["title"]):
-                reason = "multiple speakers named in title; attribution uncertain"
-                log(f"  skip ({reason}) {clip['title'][:44]}")
-                seen[clip["id"]] = {
-                    "skipped": reason, "policyVersion": CLIP_POLICY_VERSION}
-                continue
 
-            # With no saved description, asking YouTube for one costs a call the cloud is blocked from
-            # making, so a single watched name in the curated title still takes the flagged fast lane.
-            if not inbox_meta(clip["id"]).get("description"):
-                named = speaker_from_title(clip["title"])
-                title_speaker = resolve_speaker(named, is_guest=False)[0] if named else ""
-                if title_speaker:
-                    candidates.append({
-                        "clip": clip,
-                        "speaker": title_speaker,
-                        "host": "",
-                        "is_guest": False,
-                        "source_host_unverified": True,
-                    })
-                    continue
-
-            # When the Mac's inbox carries the description, its credits line is the trustworthy speaker
-            # signal and it decides first. Asking the title first is what stamped UNVERIFIED SPEAKER on
-            # every card in the 16 September deck: 27 of 38 were held for an unverified voice.
+            # WHO IS TALKING, by the strongest signal the clip carries.
+            #
+            # This used to be ninety lines of branches that asked the credits
+            # line first, the title second, and the watched Twitch roster for
+            # permission. Measured on the 359 clips in the state bucket, it
+            # refused 208 of them — 38 of 51 hours — and almost all of the
+            # loss was the two channels that publish sit-down interviews and
+            # press conferences. clip_subject carries the full post-mortem.
+            #
+            # Two things changed. A credit is only read where the description
+            # presents one, so a journalist's own second channel is no longer
+            # mistaken for the speaker. And the bar is identity rather than
+            # bandwidth: the watched roster still ORDERS the queue below, via
+            # candidate_priority, but it no longer decides who may be quoted.
+            # A metadata read that FAILS is not a clip that was judged. The
+            # old path deferred on a timed-out description lookup rather than
+            # marking it seen, and that invariant has to survive: a transient
+            # failure must not bury a clip for ever.
             try:
-                host, evidence = speaker_from_description(clip["id"])
-            except Exception as exc:  # noqa: BLE001 - one clip cannot abort the pass
+                meta = inbox_meta(clip["id"])
+            except Exception as exc:                     # noqa: BLE001
                 detail = " ".join(str(exc).split())[:120]
-                log(f"  defer (description lookup failed: {detail}) "
+                log(f"  defer (metadata unreadable: {detail}) "
                     f"{clip['title'][:44]}")
                 continue
-            if not host:
-                # No credits line. A single watched name in the curated title still makes a card,
-                # flagged for review, which is the only case that earns UNVERIFIED SPEAKER.
-                named = speaker_from_title(clip["title"])
-                title_speaker = resolve_speaker(named, is_guest=False)[0] if named else ""
-                if title_speaker:
-                    candidates.append({
-                        "clip": clip,
-                        "speaker": title_speaker,
-                        "host": "",
-                        "is_guest": False,
-                        "source_host_unverified": True,
-                    })
-                    continue
-                log(f"  skip ({evidence}) {clip['title'][:44]}")
+            subject = clip_subject.resolve(
+                channel, clip["title"], meta.get("description") or "")
+
+            if subject.is_panel:
+                # A press conference is several players answering in turn, and
+                # the title names the team, never one person. Attributing the
+                # whole transcript to anybody would be the worst mistake this
+                # desk can make, so it is parked HERE rather than guessed —
+                # and parked loudly, with the hours it is holding, because a
+                # silent drop is what hid this for months. Per-answer
+                # attribution is the next build; see clip_subject.
+                reason = (f"press conference ({subject.team or 'team'}) — "
+                          f"several speakers, held for per-answer attribution")
+                log(f"  park ({reason}) {clip['title'][:40]}")
+                panels.append(clip)
+                continue
+
+            if not subject.handle:
+                log(f"  skip ({subject.refusal}) {clip['title'][:44]}")
                 seen[clip["id"]] = {
-                    "skipped": evidence,
+                    "skipped": subject.refusal,
                     "policyVersion": CLIP_POLICY_VERSION,
                 }
                 continue
 
-            # Who is TALKING (title) versus whose STREAM it is (credits).
-            #
-            # These differ constantly and that is fine — a guest is a card,
-            # not a problem. "Kaplan On What If M80 vs SEN" credits
-            # twitch.tv/zellsis because Kaplan said it on zellsis's stream;
-            # the quote is real and worth having, it belongs to Kaplan.
-            #
-            # The only thing that would be wrong is publishing it under
-            # zellsis's byline. So the TITLE decides the byline, the credits
-            # record where it came from, and a guest is flagged rather than
-            # refused. Refusing them threw away exactly the variety wanted.
-            named = speaker_from_title(clip["title"])
-            is_guest = bool(named) and canonical_handle(named) != canonical_handle(host)
-            resolved, refusal = resolve_speaker(named if is_guest else host,
-                                                is_guest)
-            if not resolved:
-                log(f"  skip ({refusal}) {clip['title'][:44]}")
-                seen[clip["id"]] = {
-                    "skipped": refusal,
-                    "policyVersion": CLIP_POLICY_VERSION,
-                }
-                continue
-
-            candidates.append({"clip": clip, "speaker": resolved,
-                               "host": host, "is_guest": is_guest,
-                               "source_host_unverified": False})
+            # TWO DIFFERENT DOUBTS, and a first draft of this wiring
+            # conflated them. `subject.verified` asks whether the NAME is a
+            # real person. `source_host_unverified` asks whether we know whose
+            # STREAM the audio is, which is what licenses the warning "verify
+            # the voice before publishing" — a title can name a real player
+            # and still not prove the voice on the tape is his.
+            unknown_stream = (not subject.host
+                              and subject.basis.startswith("title"))
+            notes = list(subject.notes)
+            if not subject.verified:
+                notes.append(
+                    f"{subject.handle} is not on the roster — identity rests "
+                    f"on the clip channel naming him")
+            candidates.append({
+                "clip": clip,
+                # The login where one exists, so pipeline.py can still find
+                # the stream; the roster handle otherwise.
+                "speaker": subject.login or subject.handle,
+                "host": subject.host,
+                "is_guest": bool(subject.host),
+                "source_host_unverified": unknown_stream,
+                "subject_basis": subject.basis,
+                "subject_notes": notes,
+            })
 
     # PHASE 2 — spend the budget in editorial-topic order.
     #
@@ -661,6 +659,10 @@ def main() -> int:
 
     if not args.dry_run:
         save_seen(seen)
+    if panels:
+        hours = sum(int(c.get("seconds") or 0) for c in panels) / 3600
+        log(f"{len(panels)} press conference(s) parked, {hours:.1f} hours — "
+            f"they need per-answer attribution, not a single byline")
     log(f"{total_cards} card(s) from {len(produced)} clip(s)")
     for path in produced:
         print(path)

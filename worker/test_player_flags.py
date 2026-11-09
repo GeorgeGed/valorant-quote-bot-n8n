@@ -243,8 +243,17 @@ def test_the_word_handle_floor_is_vendored_not_read_from_the_host():
     assert not missing, f"vendored floor not applied: {missing[:5]}"
     # The handles the two dictionaries disagreed about must be in the floor,
     # or production and development diverge again the moment one is rebuilt.
-    for handle in ("oxy", "ethan", "chronicle", "meteor", "spike", "neon"):
+    for handle in ("ethan", "chronicle", "meteor", "spike", "neon"):
         assert handle in words
+    # "oxy" was the sixth, and is now in `not_words` instead: the ungate list,
+    # which is subtracted AFTER the dictionary pass. It is here as the same
+    # measurement from the other side — dropping a handle from `handles` only
+    # lowers the floor, so a handle one host's word list carries can only be
+    # settled by this list. Measured: all 17 occurrences of the word across
+    # the clip transcripts are C9's OXY, and gating it cost him his name and
+    # his flag on every card he appeared on.
+    assert "oxy" not in words
+    assert "oxy" in ed._never_a_word()
 
 
 def test_a_flag_is_audit_neutral_at_every_reachable_position():

@@ -303,9 +303,16 @@ def test_container_installs_ytdlp_javascript_support():
     assert "yt-dlp[default]" in requirements
 
 
-def test_one_description_failure_does_not_abort_or_mark_seen(tmp_path, monkeypatch):
+def test_one_metadata_failure_does_not_abort_or_mark_seen(tmp_path, monkeypatch):
+    """A transient read failure must defer a clip, never bury it.
+
+    The seam moved when speaker resolution went to clip_subject: the
+    description is no longer fetched per clip from YouTube, it is read from the
+    Mac's inbox. The invariant is the same one and matters for the same reason
+    — a clip marked seen is never reconsidered — so it is now asserted against
+    the read that can actually fail.
+    """
     import json
-    import subprocess
 
     clips = [
         {"id": "badmeta", "seconds": 120,
@@ -317,15 +324,14 @@ def test_one_description_failure_does_not_abort_or_mark_seen(tmp_path, monkeypat
     ]
     processed = []
 
-    def description(video_id):
+    def meta(video_id):
         if video_id == "badmeta":
-            raise subprocess.TimeoutExpired(["yt-dlp"], 90)
-        return "gofns", "twitch.tv/gofns"
+            raise OSError("inbox unreadable")
+        return {"description": "Credits: https://www.twitch.tv/gofns"}
 
     monkeypatch.setattr(cc, "SEEN_PATH", tmp_path / "seen.json")
     monkeypatch.setattr(cc, "recent_clips", lambda *a, **k: clips)
-    monkeypatch.setattr(cc, "speaker_from_description", description)
-    monkeypatch.setattr(cc, "resolve_speaker", lambda name, is_guest: (name, ""))
+    monkeypatch.setattr(cc, "inbox_meta", meta)
     monkeypatch.setattr(
         cc,
         "process_clip",
@@ -338,7 +344,6 @@ def test_one_description_failure_does_not_abort_or_mark_seen(tmp_path, monkeypat
     seen = json.loads((tmp_path / "seen.json").read_text())
     assert "badmeta" not in seen
     assert "goodmeta" in seen
-
 
 def test_failed_clip_processing_is_left_unseen_for_retry(tmp_path, monkeypatch):
     import json

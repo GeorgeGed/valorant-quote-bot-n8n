@@ -1,0 +1,550 @@
+#!/usr/bin/env python3
+"""Who is talking in a curated clip, and what the desk is going by.
+
+THE DEFECT THIS WAS WRITTEN FOR. Measured 9 November against the 359 clips in
+the state bucket: 51.2 hours of YouTube audio fetched, 12.8 hours transcribed.
+38.3 hours — three quarters of everything the Mac downloaded — were refused
+before a transcriber ever saw them, and the refusals were not spread evenly:
+
+    channel           clips  hours  processed  skipped   skipped hours
+    PedroRomero1        151   34.5         13      138            32.0
+    alotalksesports      33    5.1          3       30             4.6
+    ValoCook             62    6.2         56        5             0.5
+    AloneVal             83    4.4         68       15             0.5
+    newsval              30    1.0         11       19             0.7
+
+The two channels that publish sit-down interviews and post-match press
+conferences lost 90% of their material. The three that re-cut Twitch clips
+lost almost none. Nothing about quote SELECTION explains that — per word
+transcribed, clips produce 1.81 cards per thousand words against a Twitch
+VOD's 0.35. The selection stage was never the problem. Admission was.
+
+Two causes, both in how the speaker was resolved:
+
+1. THE UPLOADER WAS READ AS THE SPEAKER. `speaker_from_description` scanned
+   the whole description for the first twitch.tv or youtube.com/@ link. Pedro
+   Romero's descriptions end with a block of his own links, including
+   "CS Channel: https://www.youtube.com/@PedroRomero-CS". The self-reference
+   list held the five channel names, so "pedroromero1" was excluded and
+   "pedroromero-cs" was not. 121 clips — every press conference of the season,
+   Champions Shanghai, VCT Americas, Game Changers — were attributed to a
+   journalist's Counter-Strike channel and then refused because that channel
+   does not stream VALORANT on Twitch.
+
+   So a credit is now only read where the description PRESENTS one: next to a
+   credits, source or original-creator marker. That is what the three clip
+   channels write ("Credits: https://www.twitch.tv/gofns", "credits:
+   twitch.tv/Peterbot") and what the interview channels never write. Measured:
+   111 of 359 descriptions carry a marked credit, 0 of them on PedroRomero1.
+
+2. THE WATCHED TWITCH ROSTER WAS USED AS AN ADMISSION GATE. `watched_logins`
+   answers "whose Twitch streams does the desk poll" — a bandwidth decision
+   about eighteen channels. Applied to a YouTube interview it threw away every
+   named professional who is not one of those eighteen: zekken, Sideshow,
+   ohnePixel, stax, jawgemo, Avez, alexis, artzin, melya, JoshRT, dodonut.
+   The code already knew this was wrong and had fixed it for guests only —
+   "they were being thrown away because they are not themselves watched
+   streamers" — while the host path kept the gate. On an interview channel
+   every speaker is a guest; the channel is the host.
+
+WHAT REPLACES IT. The bar is identity, not bandwidth: the speaker must resolve
+to a real person on the roster, which is the same bar a guest already passed.
+The watched roster stays where it belongs, as a PRIORITY signal for spending a
+bounded budget, which is what `clip_channels.candidate_priority` already uses
+it for.
+
+WHAT IS NOT RELAXED. Nothing about attribution. Each rule below records the
+exact text it read, and a subject that does not resolve to a roster person is
+returned unverified so the caller can flag the card rather than publish a
+byline on a guess. The desk's own words on this: putting words in someone's
+mouth is the worst failure it has.
+"""
+
+from __future__ import annotations
+
+import re
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent))
+
+
+# ---------------------------------------------------------------- credits ----
+# A credit is only a credit where the description says so. Bare domains are
+# allowed because newsval writes "credits:  twitch.tv/Peterbot" with no scheme,
+# and requiring https:// found 1 of its 30 descriptions instead of 24.
+_CREDIT_MARKED = re.compile(
+    r"(?:credits?|source|original\s+creator|clip(?:ped)?\s+from|vod)"
+    r"\s*[:\-]?[^\n]{0,90}?"
+    r"(?:https?://)?(?:www\.)?"
+    r"(?:twitch\.tv/|youtube\.com/@|kick\.com/)"
+    r"([A-Za-z0-9_\-]+)",
+    re.I,
+)
+# A credit pointing at a platform this desk cannot read is a different answer
+# from no credit at all, and saying so stopped a Portuguese Sacy clip being
+# reported as a parse failure.
+_CREDIT_UNREADABLE = re.compile(
+    r"(?:credits?|source|original\s+creator)\s*[:\-]?\s*"
+    r"((?:https?://)?(?:www\.)?(?:kick\.com|sooplive\.com|bilibili|douyu|huya)"
+    r"[^\s]*|@[A-Za-z0-9_\-]+)",
+    re.I,
+)
+
+# ------------------------------------------------------------- interviews ----
+# alotalksesports and PedroRomero1 open with the subject stated in full:
+#
+#     I interviewed G2 Esports player Nathan "leaf" Orf after the team's 2-1
+#     I spoke with NRG's Adam "mada" Pampuch shortly after facing LOUD
+#
+# Team, real name and handle in one sentence, with the handle in quotes, which
+# is the standard way esports writes a name. All three are checkable against
+# the roster, so this is the strongest speaker signal in the whole dataset —
+# stronger than a credits line, which only says whose stream it came off.
+# Measured: present in 33 of 33 alotalksesports descriptions and 16 on
+# PedroRomero1.
+_INTERVIEW = re.compile(
+    r"\bI\s+(?:"
+    r"interviewed|spoke\s+(?:with|to)|sat\s+down\s+with|"
+    r"talked\s+(?:with|to)|caught\s+up\s+with|"
+    # "I had a chance to talk to Georgio \"keiko\" Sanassy of NRG" is the
+    # commonest opener on PedroRomero1 and the first pattern missed it, so a
+    # sentence carrying the real name, the handle and the team all three fell
+    # through to the title.
+    r"had\s+(?:a\s+(?:chance|chat|word|moment)\s+)?to\s+(?:talk|speak)\s+(?:with|to)|"
+    r"had\s+a\s+(?:chat|word)\s+with|"
+    r"got\s+to\s+(?:talk|speak)\s+(?:with|to)"
+    r")\s+([^\n.]{3,160})",
+    re.I,
+)
+# The quoted handle inside that sentence. Straight and curly quotes both.
+_QUOTED_HANDLE = re.compile(r"[\"“‘']([\w\.\-]{2,20})[\"”’']")
+
+# ----------------------------------------------------------------- titles ----
+# Press conferences name a TEAM, never one person, and several players answer
+# in turn. They are identified here and attributed elsewhere; guessing one
+# speaker for a whole panel is the error this desk refuses to make.
+_PRESSER = re.compile(
+    r"\b(?:post-?match|pre-?event|pre-?match|media\s+day|press)\s*"
+    r"(?:press\s*)?conference\b|\bpress\s*conference\b",
+    re.I,
+)
+
+# "SRG alexis: \"Everyone was so locked in\"", "MIBR zekken: \"We were a bit
+# hesitant\"", "GE xavi8k: \"This was such a good learning experience\"".
+# A colon is not a speaking verb, which is why the old title regex — which
+# required one — could not read any of them.
+_TITLE_COLON = re.compile(
+    r"^\s*(?:🚨\s*)?(?P<head>[^:\n]{2,60}?)\s*:\s*[\"“‘]", re.U)
+
+# "\"I was thinking my career was over\" - rezq reflects on her season"
+_TITLE_TRAILING = re.compile(
+    r"[\"”’]\s*[-–—]\s*(?P<head>[@\w\.\-]{2,30})"
+    r"(?:\s+[a-z]|\s*$)")
+
+# The speaking verbs, kept from clip_channels and extended with the ones the
+# interview channels actually use.
+_VERB = (r"(?:on\b|talks?\b|talking\b|explains?\b|shares?\b|reveals?\b|"
+         r"thinks?\b|says?\b|speaks?\b|praises?\b|admits?\b|gets?\b|"
+         r"gives?\b|becomes?\b|breaks?\b|reacts?\b|calls?\b|names?\b|"
+         r"picks?\b|wants?\b|regrets?\b|discuss\w*\b|reflects?\b|"
+         r"describes?\b|addresses\b|responds?\b|ranks?\b|predicts?\b|"
+         r"advice\b|plans?\b|before\b|opens?\s+up\b|"
+         r"goes\s+in-?depth\b|takes?\s+(?:a\s+)?look\b|loses?\s+it\b|"
+         # Verbs of SPEAKING only. A verb of doing — "TENZ IS OFFICIALLY BACK",
+         # "So canezerra has joined Sentinels..." — is a channel narrating news
+         # ABOUT someone, and reading the subject as the speaker there would
+         # publish the uploader's words under a player's byline. Those stay
+         # refused, which is why this list grows one speaking verb at a time.
+         r"mentions?\b|claims?\b|confirms?\b|denies\b|jokes?\b|"
+         r"clarifies\b|hints?\b|teases?\b|defends?\b|warns?\b|"
+         r"doubles?\s+down\b|weighs?\s+in\b|questions?\b|"
+         r"predictions?\b|message\b|thoughts\b)")
+# The name is the token immediately before the verb, not whatever word happens
+# to sit there. A lazy ".{1,100}?" head read "ohnePixel Gives His Honest
+# Opinion on the NEW Champions Bundle" as a speaker called "Opinion", because
+# "on" is one of the verbs and the head swallowed everything up to it. So the
+# head is one optional team, any number of role words, and exactly one name.
+_TITLE_VERB = re.compile(
+    r"^\s*(?:🚨\s*)?(?P<head>(?:[\w\.\-]+\s+){0,3}?"
+    r"[@\w\.\-]{2,24})\s+" + _VERB, re.I)
+
+# A compilation names more than one voice and cannot be attributed to one.
+_MULTI = re.compile(r"(?:&|\band\b)\s+streamers?\b", re.I)
+
+# Role words that sit in front of a name and are not the name.
+_ROLE = re.compile(
+    r"^(?:coach|head\s+coach|assistant\s+coach|igl|analyst|caster|"
+    r"manager|pro|player|former|ex|retired|streamer)$", re.I)
+
+
+@dataclass
+class Subject:
+    """Who the desk believes is talking, and the text it read to decide."""
+
+    handle: str = ""
+    # The PLATFORM login, when the clip names one, kept separate from the
+    # roster handle. pipeline.py looks a stream up by twitchLogin, so handing
+    # it "FNS" where it expects "gofns" loses the stream's metadata; the card's
+    # byline is repaired to the roster spelling later, by repair_byline_name.
+    login: str = ""
+    basis: str = ""
+    evidence: str = ""
+    team: str = ""
+    host: str = ""
+    verified: bool = False
+    is_panel: bool = False
+    refusal: str = ""
+    notes: list[str] = field(default_factory=list)
+
+    def __bool__(self) -> bool:
+        return bool(self.handle) or self.is_panel
+
+
+def uploader_handles(channel: str, channels: list[str] | None = None) -> set[str]:
+    """Every handle that means "the person who uploaded this".
+
+    The configured channel names, plus the variants a creator who runs more
+    than one channel uses. Pedro Romero's VALORANT channel is @PedroRomero1
+    and his Counter-Strike channel is @PedroRomero-CS; only the first was
+    excluded, and the second was read as the speaker in 121 press conferences.
+
+    The stem comparison is deliberately narrow: punctuation is dropped and a
+    platform or ordinal suffix is dropped, nothing else. "pedroromero-cs" and
+    "pedroromero1" both reduce to "pedroromero". It will not merge two people
+    whose names merely resemble each other, because it never crosses a word.
+    """
+    from clip_channels import CHANNELS
+
+    names = list(channels if channels is not None else CHANNELS)
+    if channel:
+        names.append(channel)
+    out: set[str] = set()
+    for name in names:
+        lowered = (name or "").strip().lower()
+        if not lowered:
+            continue
+        out.add(lowered)
+        out.add(_stem(lowered))
+    out.discard("")
+    return out
+
+
+_SUFFIX = re.compile(r"(?:-?(?:cs|cs2|csgo|vlr|val|valorant|lol|tv|clips?|"
+                     r"shorts?|second|2nd|main|official|yt|esports)|\d+)$")
+
+
+def _stem(handle: str) -> str:
+    """A handle reduced to its name, for comparing one creator's channels."""
+    bare = re.sub(r"[^a-z0-9]+", "", (handle or "").lower())
+    previous = None
+    while previous != bare:
+        previous = bare
+        bare = _SUFFIX.sub("", bare)
+    return bare
+
+
+def _is_uploader(handle: str, channel: str,
+                 channels: list[str] | None = None) -> bool:
+    own = uploader_handles(channel, channels)
+    lowered = (handle or "").strip().lower()
+    return bool(lowered) and (lowered in own or _stem(lowered) in own)
+
+
+def credited_source(description: str, channel: str,
+                    channels: list[str] | None = None) -> tuple[str, str]:
+    """(login, evidence) from a MARKED credit, or ('', reason).
+
+    Only a link the description presents as a credit counts. Scanning the
+    whole description for any channel URL is what read a journalist's own
+    Counter-Strike channel as the speaker of a team press conference.
+    """
+    text = description or ""
+    for match in _CREDIT_MARKED.finditer(text):
+        login = match.group(1).lower()
+        if _is_uploader(login, channel, channels):
+            continue
+        return login, " ".join(match.group(0).split())[:120]
+    unreadable = _CREDIT_UNREADABLE.search(text)
+    if unreadable:
+        return "", (f"credited to {unreadable.group(1)[:40]} — "
+                    f"not a source we read")
+    return "", "no credit marker naming a source channel"
+
+
+def interview_subject(description: str) -> tuple[str, str, str, str]:
+    """(handle, team, real_name, evidence) from an "I interviewed ..." line.
+
+    The handle is the quoted nickname, which is how esports writes a name:
+    Nathan "leaf" Orf. Team and real name come back too so the caller can
+    cross-check all three against the roster instead of trusting one.
+    """
+    match = _INTERVIEW.search(description or "")
+    if not match:
+        return "", "", "", ""
+    clause = " ".join(match.group(1).split())
+    quoted = _QUOTED_HANDLE.search(clause)
+    if not quoted:
+        return "", "", "", ""
+    handle = quoted.group(1)
+    before = clause[: quoted.start()]
+    team = _leading_team(before)
+    real = re.sub(r"\s+", " ", before[len(team):] if team else before)
+    real = re.sub(r"^(?:'s|’s)\s*", "", real.strip())
+    real = re.sub(r"\b(?:player|coach|igl|analyst|caster|star|pro)\b", "",
+                  real, flags=re.I).strip(" ,'’-")
+    after = clause[quoted.end():].strip()
+    surname = re.match(r"([A-Z][A-Za-z\-']+)", after)
+    if surname:
+        real = f"{real} {surname.group(1)}".strip()
+    return handle, team, real, clause[:140]
+
+
+def _leading_team(text: str) -> str:
+    """The longest team form at the start of `text`, or ''.
+
+    Driven by the roster's own team table rather than a list of codes in a
+    regex, so a new org is readable the day it is added and another game's
+    pack brings its own teams with it.
+    """
+    try:
+        from editorial import team_forms
+        forms = team_forms()
+    except Exception:                                    # noqa: BLE001
+        return ""
+    words = (text or "").replace("'s", " ").replace("’s", " ").split()
+    for size in range(min(4, len(words)), 0, -1):
+        candidate = " ".join(words[:size])
+        if candidate.lower().strip(",:'-") in forms:
+            return candidate
+    return ""
+
+
+def title_candidates(title: str) -> list[tuple[str, str, str]]:
+    """Every name the title could be saying is talking, best first.
+
+    Returns candidates rather than one answer, and the ROSTER arbitrates:
+    `resolve` takes the first candidate that is a real person. That is not a
+    fuzzy match — each candidate is a literal token from the title and the
+    roster either holds it or does not — and it is what makes a single rule
+    read all four shapes the clip channels write.
+
+    Guessing instead of corroborating is what a first draft of this did. It
+    took the last token before the colon, which is correct for "SRG alexis:"
+    and wrong for every longer head:
+
+        KRU PoniX shares her expectations for GCC: "..."   -> "GCC"
+        NS Ivy on facing KC: "..."                          -> "KC"
+        100T bang after facing G2: "..."                    -> "G2"
+        M8 Ex6TenZ on making GCC grand finals: "..."        -> "finals"
+
+    All four name the speaker as the first token after the team. Taking the
+    first token alone then breaks "SRG alexis", because SRG is not in the
+    team table. So both ends are offered and the roster decides, and a title
+    where neither end is a person — "Plat Chat Shares Their Thoughts",
+    "I go in-depth on the BONK cheating controversy" — yields nothing, which
+    is the right answer for a podcast panel and for the uploader talking.
+    """
+    text = title or ""
+    if _MULTI.search(text):
+        return []
+    out: list[tuple[str, str, str]] = []
+    seen: set[str] = set()
+
+    def offer(name: str, team: str, basis: str) -> None:
+        name = (name or "").strip(" -\u2013\u2014,:'\u2019\"\u201c\u201d")
+        if not name or _ROLE.match(name):
+            return
+        if not re.fullmatch(r"@?[\w\.\-]{2,24}", name):
+            return
+        key = name.lower().lstrip("@")
+        if key in seen:
+            return
+        seen.add(key)
+        out.append((name, team, basis))
+
+    verb = _TITLE_VERB.match(text)
+    if verb:
+        head = verb.group("head").strip()
+        if not re.search(r"(?:&|\band\b)", head, re.I):
+            team = _leading_team(head)
+            rest = (head[len(team):] if team else head).split()
+            rest = [w for w in rest if not _ROLE.match(w)]
+            if rest:
+                offer(rest[-1], team, "title-verb")
+
+    trailing = _TITLE_TRAILING.search(text)
+    if trailing:
+        offer(trailing.group("head"), "", "title-trailing")
+
+    colon = _TITLE_COLON.search(text)
+    if colon:
+        head = colon.group("head").strip()
+        if not re.search(r"(?:&|\band\b)", head, re.I):
+            team = _leading_team(head)
+            words = [w for w in (head[len(team):] if team else head).split()
+                     if not _ROLE.match(w)]
+            if words:
+                offer(words[0], team, "title-colon")
+                if len(words) > 1:
+                    offer(words[-1], team, "title-colon")
+    return out
+
+
+def title_subject(title: str) -> tuple[str, str, str]:
+    """The single best title candidate, for callers that want one answer."""
+    candidates = title_candidates(title)
+    return candidates[0] if candidates else ("", "", "")
+
+
+def is_press_conference(title: str) -> bool:
+    """A panel, not a person. Attributed per answer, never as a whole."""
+    return bool(_PRESSER.search(title or ""))
+
+
+def resolve(channel: str, title: str, description: str = "",
+            channels: list[str] | None = None) -> Subject:
+    """Who is talking in this clip, by the strongest signal available.
+
+    Order is reliability, measured, not convenience:
+
+      1. an "I interviewed <TEAM> <Real Name> \"<handle>\"" sentence, which
+         states team, real name and handle together and can be checked three
+         ways;
+      2. a MARKED credit link, which says whose stream the audio came off;
+      3. the title, which names the subject on every clip channel.
+
+    A press conference short-circuits all three: the title names a team and
+    several people answer, so it is returned as a panel for the caller to
+    attribute answer by answer.
+    """
+    if _MULTI.search(title or ""):
+        return Subject(refusal="multiple speakers named in title; "
+                               "attribution uncertain")
+
+    if is_press_conference(title):
+        team = _leading_team(title or "")
+        return Subject(basis="press-conference", team=team, is_panel=True,
+                       evidence=" ".join((title or "").split())[:140])
+
+    handle, team, real, evidence = interview_subject(description)
+    if handle:
+        return _verify(Subject(handle=handle, team=team, basis="interview-line",
+                               evidence=evidence), real)
+
+    login, credit_evidence = credited_source(description, channel, channels)
+    named, title_team, title_basis = _best_title_subject(title)
+    if login:
+        # The credits say whose STREAM it is; the title says who is TALKING.
+        # When they differ the speaker is a guest, and the byline belongs to
+        # the guest with the host recorded as provenance.
+        if named and _canonical(named) != _canonical(login):
+            return _verify(Subject(handle=named, team=title_team,
+                                   basis=f"{title_basis}+credited-host",
+                                   evidence=f"{evidence or credit_evidence}",
+                                   host=login))
+        return _verify(Subject(handle=login, login=login,
+                               basis="credited-source",
+                               evidence=credit_evidence))
+
+    if named:
+        subject = _verify(Subject(handle=named, team=title_team,
+                                  basis=title_basis,
+                                  evidence=" ".join((title or "").split())[:140]))
+        subject.notes.append(
+            "speaker taken from the clip title; no credit marker in the "
+            "description names a source stream")
+        return subject
+
+    # Say which of the two signals was missing, both when both were. "no
+    # credit marker" alone read as a parse failure on a title that simply
+    # names nobody — a podcast panel, or the channel narrating its own news.
+    missing = ("nothing in the title names one identified speaker, and "
+               f"{credit_evidence or 'no credit marker names a source stream'}")
+    return Subject(refusal=missing)
+
+
+def _best_title_subject(title: str) -> tuple[str, str, str]:
+    """The title candidate the roster recognises, else an explicit @handle.
+
+    A token the roster does not hold is only accepted when the title marks it
+    as a handle with a leading "@" — "@mleQT explains how she went from pro
+    play to the broadcast desk" is plainly a name even though broadcast talent
+    is not on a player roster. Anything else is dropped rather than flagged,
+    because an unrecognised word pulled out of a long phrase is far more
+    likely to be a word than a person.
+    """
+    from editorial import find_person
+
+    candidates = title_candidates(title)
+    for name, team, basis in candidates:
+        bare = name.lstrip("@")
+        if find_person(_canonical(bare)) or find_person(bare):
+            return bare, team, basis
+    for name, team, basis in candidates:
+        if name.startswith("@"):
+            return name.lstrip("@"), team, basis
+    return "", "", ""
+
+
+def _canonical(name: str) -> str:
+    try:
+        from clip_channels import canonical_handle
+        return canonical_handle(name)
+    except Exception:                                    # noqa: BLE001
+        return (name or "").strip().lower()
+
+
+def _watched_login_for(handle: str) -> str:
+    """The Twitch login this desk polls for a person, or ''.
+
+    Only to keep pipeline.py's stream lookup working. It is NOT a gate: a
+    person with no watched login is quoted exactly the same way, which is the
+    whole point of the change this module exists for.
+    """
+    try:
+        import live_watch as lw
+        for login in lw.watched_logins():
+            if _canonical(login) == _canonical(handle):
+                return login
+    except Exception:                                    # noqa: BLE001
+        pass
+    return ""
+
+
+def _verify(subject: Subject, real_name: str = "") -> Subject:
+    """Resolve the handle against the roster and record what disagreed.
+
+    Identity is the bar, not the watched Twitch roster. A name that resolves
+    is verified; one that does not is KEPT and flagged, because the clip
+    channel plainly knows who it recorded and the editor can check — the same
+    judgement the guest path already made.
+    """
+    from editorial import find_person
+
+    person = find_person(_canonical(subject.handle)) or find_person(subject.handle)
+    if person is None:
+        subject.notes.append(
+            f"{subject.handle} does not resolve to anyone on the roster — "
+            f"verify the speaker before publishing a byline")
+        return subject
+
+    subject.handle = person.handle
+    subject.verified = True
+    if not subject.login:
+        subject.login = _watched_login_for(person.handle)
+    if person.team and subject.team:
+        try:
+            from editorial import team_forms
+            stated = team_forms().get(subject.team.lower().strip(",:'-"))
+            actual = team_forms().get((person.team or "").lower())
+            if stated and actual and stated != actual:
+                subject.notes.append(
+                    f"the clip says {stated} and the roster says {actual} "
+                    f"for {person.handle} — check which is current")
+        except Exception:                                # noqa: BLE001
+            pass
+    if not subject.team and person.team:
+        subject.team = person.team
+    return subject

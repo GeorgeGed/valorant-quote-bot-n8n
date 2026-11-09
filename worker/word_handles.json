@@ -2,8 +2,9 @@
   "_meta": {
     "why": "Hand-verified roster handles that are also ordinary English, frozen into the repo. _handles_that_are_words() reads /usr/share/dict/words from the HOST: this Mac carries web2 (234,291 entries) and the production image carries wamerican (104,334), so the two disagreed about 166 handles including OXY. Behaviour that depends on which machine ran it cannot be measured or reviewed. This file is the floor both now share.",
     "built_from": "union of the host dictionary and config/roster.json, restricted to verified people",
-    "count": 124,
-    "note": "Add a handle here when a new signing's name is an English word. Removing one ungates it. 'yay' was added on 2 November when the editor put yayster under monitoring: it is an ordinary interjection that is in NEITHER host dictionary, so the automatic path could never have gated it on any machine, and apply_casing was turning \"and i was like yay\" into \"And i was like Yay\" while named_player_handles sent the player Yay to Liquipedia for a card that named nobody."
+    "count": 123,
+    "note": "Add a handle here when a new signing's name is an English word. Removing one ungates it. 'yay' was added on 2 November when the editor put yayster under monitoring: it is an ordinary interjection that is in NEITHER host dictionary, so the automatic path could never have gated it on any machine, and apply_casing was turning \"and i was like yay\" into \"And i was like Yay\" while named_player_handles sent the player Yay to Liquipedia for a card that named nobody. 'oxy' was REMOVED on 9 November. It was gating C9's OXY as an ordinary English word, so his name was never cased and never flagged — George read a Sideshow card that said \"Oxy brought Cain keiko\" with no flag on any of the three. Measured first: 'oxy' appears 17 times across the 151 clip transcripts on disk and all 17 are the player, none are English. The dictionary disagreement this file exists to settle is real, but on this corpus the word never occurs, so the gate only ever cost the player his name.",
+    "not_words": "The mirror of `handles`, and the reason this file exists at all. Removing a handle from `handles` only lifts the FLOOR: the gate is this file UNION the host dictionary, so dropping 'oxy' changed nothing on a Mac carrying web2 (which has it) while changing behaviour in the production image carrying wamerican (which may not) — the exact machine-dependent split this file was written to end. Anything listed here is subtracted after the dictionary pass, so both hosts agree. 'oxy' is here because it was measured: the word occurs 17 times across the 151 clip transcripts on disk and all 17 are C9's OXY. The gate was costing a real player his name and his flag on every card."
   },
   "handles": [
     "abo",
@@ -85,7 +86,6 @@
     "norman",
     "nothing",
     "ominous",
-    "oxy",
     "pal",
     "palla",
     "panda",
@@ -130,5 +130,8 @@
     "yay",
     "york",
     "zeus"
+  ],
+  "not_words": [
+    "oxy"
   ]
 }

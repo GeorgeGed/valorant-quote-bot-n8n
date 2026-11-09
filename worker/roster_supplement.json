@@ -4,8 +4,10 @@
   "why": "config/roster.json is built from active competitive rosters, so retired players and full-time streamers are absent. Cards for them shipped with no flag at all. These entries are researched individually and cited, never inferred from a team's nationality — the rule exists because a vlr.gg CSS bug once made an entire roster read as American.",
   "layering": "Merged UNDER config/roster.json: if the source asset gains one of these people, the source wins.",
   "added": "2026-08-30",
-  "updated": "2026-09-18",
-  "last_supplemented": "2026-09-27"
+  "updated": "2026-11-09",
+  "last_supplemented": "2026-11-09",
+  "transcriber_spellings": "Leetspeak handles are the desk's worst transcription case: ZE1SH, N4RRATE and minibo0 cannot be produced by a speech model at all, so a press conference naming the coach five different ways (zeish, zeich, zeech, zaysh, zeiss across three files) resolved to nobody and the card shipped with no name and no flag. Aliases here are hand-checked one at a time against the full name index, never fuzzy-matched: 'cain' was REFUSED for exactly that reason.",
+  "repair_spellings": "An alias makes a name RESOLVE — flags, photos, identification. It does not make the name READ correctly: apply_casing restores handle spellings only, so adding 'luxio' as an alias of lukxo removed the spelling-conflict warning without printing the right name, which is worse than either. Rows flagged repair_spellings have their aliases rewritten to the handle in the card text, with a note. Only set it where the form was counted in the corpus and found to be a name every time: all 48 occurrences of these spellings across 146,661 words are people."
  },
  "teams": {
   "KC": {
@@ -530,6 +532,130 @@
    ],
    "source": "The handle, flag, real name and team all come from the competitive roster asset (vlr_id 3885) and are not restated here — this entry exists for one thing the asset cannot know, the Twitch login the desk watches. setup_roster.ROSTER carries him as @valynfps; editor, 2 November: \"valynfps is valyn, add them\". Without it his cards byline the channel and carry no flag, the way yayster's 25 did.",
    "role": "player / streamer"
+  },
+  {
+   "handle": "ZE1SH",
+   "aliases": [
+    "zeish",
+    "zeich",
+    "zeech",
+    "zaysh",
+    "zeiss"
+   ],
+   "source": "spellings observed in the desk's own Whisper transcripts on 9 November; each was checked against the full 3,793-name index and resolves to nobody else",
+   "note": "alias-only entry: the shared roster owns every other field",
+   "repair_spellings": true
+  },
+  {
+   "handle": "Avez",
+   "aliases": [
+    "abes",
+    "avas"
+   ],
+   "source": "spellings observed in the desk's own Whisper transcripts on 9 November; each was checked against the full 3,793-name index and resolves to nobody else",
+   "note": "alias-only entry: the shared roster owns every other field",
+   "repair_spellings": true
+  },
+  {
+   "handle": "N4RRATE",
+   "aliases": [
+    "narate"
+   ],
+   "source": "spellings observed in the desk's own Whisper transcripts on 9 November; each was checked against the full 3,793-name index and resolves to nobody else",
+   "note": "alias-only entry: the shared roster owns every other field",
+   "repair_spellings": true
+  },
+  {
+   "handle": "SUYGETSU",
+   "aliases": [
+    "sugetsu"
+   ],
+   "source": "spellings observed in the desk's own Whisper transcripts on 9 November; each was checked against the full 3,793-name index and resolves to nobody else",
+   "note": "alias-only entry: the shared roster owns every other field",
+   "repair_spellings": true
+  },
+  {
+   "handle": "lukxo",
+   "aliases": [
+    "luxo",
+    "luxio",
+    "luk xo"
+   ],
+   "source": "spellings observed in the desk's own Whisper transcripts on 9 November; each was checked against the full 3,793-name index and resolves to nobody else",
+   "note": "'Luk xo' with a space is written by a human, not a transcriber: it appears in a PedroRomero1 clip TITLE. Both halves of the name travel.",
+   "repair_spellings": true
+  },
+  {
+   "handle": "Cryocells",
+   "aliases": [
+    "cryo"
+   ],
+   "source": "spellings observed in the desk's own Whisper transcripts on 9 November; each was checked against the full 3,793-name index and resolves to nobody else",
+   "note": "alias-only entry: the shared roster owns every other field",
+   "repair_spellings": true
+  },
+  {
+   "handle": "MiniBoo",
+   "aliases": [
+    "minibo0"
+   ],
+   "source": "spellings observed in the desk's own Whisper transcripts on 9 November; each was checked against the full 3,793-name index and resolves to nobody else",
+   "note": "alias-only entry: the shared roster owns every other field",
+   "repair_spellings": true
+  },
+  {
+   "handle": "zekken",
+   "aliases": [
+    "zekin"
+   ],
+   "source": "spellings observed in the desk's own Whisper transcripts on 9 November; each was checked against the full 3,793-name index and resolves to nobody else",
+   "note": "alias-only entry: the shared roster owns every other field",
+   "repair_spellings": true
+  },
+  {
+   "handle": "johnqt",
+   "aliases": [
+    "johnqd",
+    "john q d"
+   ],
+   "source": "spellings observed in the desk's own Whisper transcripts on 9 November; each was checked against the full 3,793-name index and resolves to nobody else",
+   "note": "alias-only entry: the shared roster owns every other field",
+   "repair_spellings": true
+  },
+  {
+   "handle": "canezerra",
+   "real_name": "Alex Banyasz",
+   "nationality": "US",
+   "flag": "🇺🇸",
+   "team": "SEN",
+   "role": "player",
+   "flag_verified": true,
+   "source": "vlr.gg/player/36560 — Alex Banyasz, United States, Sentinels (joined November 2026), previously ENVY; nationality agrees with player_flags.json's liquipedia Category:American Players entry",
+   "aliases": [
+    "kayn zera",
+    "kayn zerra",
+    "cane zerra",
+    "cain zerra",
+    "canezera",
+    "kanezerra"
+   ],
+   "note": "Whisper writes the name as two words — 'Kayn Zera' appears 4 times in the clip transcripts and 'canezerra' never. The bare form 'cain' is deliberately NOT an alias: it already resolves to a different real person, Cain 🇨🇦, so aliasing it would put one player's words under another's name.",
+   "repair_spellings": true
+  },
+  {
+   "handle": "zikz",
+   "real_name": "Anthony Gray",
+   "nationality": "US",
+   "flag": "🇺🇸",
+   "team": "100T",
+   "role": "head coach",
+   "flag_verified": true,
+   "source": "vlr.gg/player/26482 — Anthony Gray, United States; 100 Thieves, previously Evil Geniuses and NRG",
+   "aliases": [
+    "zikzlol",
+    "zix"
+   ],
+   "note": "Six AloneVal clips of him talking were refused for not being on the roster: PRX's elimination, international spot distribution, VCT CN, toxic 100T fans, coaching the FNS stream team."
   }
  ]
 }

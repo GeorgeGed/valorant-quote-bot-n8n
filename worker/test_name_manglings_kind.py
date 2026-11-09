@@ -72,10 +72,21 @@ def test_a_person_spelled_two_ways_draws_a_note(roster):
         "on Karon's baiting for Gen.G",
         "we can also agree that Caron is one of the best baiters",
         roster) == [("Caron", "Karon")]
+    # Luxio is no longer a CONFLICT, because it is no longer unknown: it is a
+    # hand-checked alias of lukxo, so spoken_forms rewrites it to the roster
+    # spelling and the reader gets the right name instead of a warning about
+    # the wrong one. The rail itself still fires on a spelling nobody has
+    # verified, which is what it is for.
+    from spoken_forms import repair_spoken_forms
+
     assert person_spelling_conflicts(
         "on lukxo's lurking impact",
         "I don't think Luxio's being aggressive enough on the lurks.",
-        roster) == [("Luxio", "lukxo")]
+        roster) == []
+    repaired, notes = repair_spoken_forms(
+        "I don't think Luxio's being aggressive enough on the lurks.")
+    assert "lukxo's" in repaired and "Luxio" not in repaired
+    assert any("Luxio -> lukxo" in note for note in notes)
 
 
 def test_a_possessive_lead_in_or_quote_still_matches(roster):
