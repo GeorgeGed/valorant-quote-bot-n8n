@@ -346,8 +346,22 @@ def build(cards: list[dict], thumb_width: int = THUMB_WIDTH,
             # NOT "cutAt": a card already carries that, as the ISO timestamp a
             # clip was cut at, which card_age_days reads to age clip cards.
             "overFrom": cut_index(text),
-            "speaker": ((card.get("_streamer", "") + " stream")
-                        if voice_hold else card.get("_streamer", "")),
+            # THE NAME, always, and never a sentence about the name.
+            #
+            # This used to append " stream" when the voice was unverified, so
+            # the field read "sideshow stream" — a hedge meaning "this came off
+            # his stream, we are not claiming he said it". The intention was
+            # right and the mechanism was wrong: it put the hedge inside the
+            # identity, so the same person arrived under two names. Grouping,
+            # sorting, searching and counting all split him in two, and a deck
+            # of 140 cards reported 17 streamers where there were 11.
+            #
+            # The hedge is not lost, because it was never the only one. A held
+            # card already carries `voiceHold`, which draws a VOICE HOLD tag
+            # beside this very name in both the fallback markup and the live
+            # card, adds the .voice-hold class, and disables its Copy button.
+            # Three signals that cannot be mistaken for part of a handle.
+            "speaker": card.get("_streamer", ""),
             "shelf": card.get("shelfLife", ""),
             "about": card.get("aboutTeam", ""),
             "vod": card.get("vodUrl", ""),
@@ -360,10 +374,6 @@ def build(cards: list[dict], thumb_width: int = THUMB_WIDTH,
             # the deck and went out under his byline. A warning nobody sees is
             # not a warning.
             "notes": classify_notes(card),
-            # For grouping and sorting. `speaker` is withheld on a held card,
-            # so it cannot be the grouping key; the SOURCE stream is not a
-            # claim about who spoke and is safe to group by.
-            "streamer": card.get("_streamer", ""),
             "score": float(card.get("_score") or 0.0),
             # Two different questions, and the deck shows both. `score` is the
             # desk's own soundness rank; `fit` is how much the card resembles
@@ -969,7 +979,7 @@ function paintTally() {
 /* ── which cards, in what order ──────────────────────────────────────── */
 function matchesQuery(card) {
   if (!query) return true;
-  const hay = [textOf(card), card.speaker, card.about, card.streamer,
+  const hay = [textOf(card), card.speaker, card.about,
                ...card.notes.map(n => n.full)].join(' ').toLowerCase();
   return hay.includes(query);
 }
@@ -987,7 +997,7 @@ function visible(card) {
 // was a fact about a photo. See note_band.
 const toCheck = c => c.notes.filter(n => n.band === 'stop' || n.band === 'decide').length;
 const SORTS = {
-  streamer: (a, b) => a.streamer.localeCompare(b.streamer) || a.n - b.n,
+  streamer: (a, b) => a.speaker.localeCompare(b.speaker) || a.n - b.n,
   fit:      (a, b) => b.fit - a.fit || a.n - b.n,
   score:    (a, b) => b.score - a.score || a.n - b.n,
   flags:    (a, b) => toCheck(b) - toCheck(a) || a.n - b.n,
@@ -1178,9 +1188,9 @@ function render() {
 
   let seen = null;
   shown.forEach(card => {
-    if (grouped && card.streamer !== seen) {
-      seen = card.streamer;
-      const n = shown.filter(c => c.streamer === seen).length;
+    if (grouped && card.speaker !== seen) {
+      seen = card.speaker;
+      const n = shown.filter(c => c.speaker === seen).length;
       const head = document.createElement('h2');
       head.className = 'group';
       head.textContent = `${seen || 'unknown stream'} · ${n}`;

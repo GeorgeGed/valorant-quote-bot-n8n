@@ -554,3 +554,74 @@ def test_every_note_carries_a_band_and_a_short_form():
         assert note["band"] in ("stop", "decide", "info"), note
         assert note["short"], note
         assert len(note["short"]) <= 70, note
+
+
+# ── the speaker field is a name, not a sentence about a name ───────────────
+
+def _payload_for(cards):
+    import json as _json
+    html = render_deck.build(cards, with_downloads=False)
+    i = html.index("const CARDS = ")
+    j = html.index("[", i)
+    depth, k, instr, esc = 0, j, False, False
+    while k < len(html):
+        ch = html[k]
+        if instr:
+            if esc: esc = False
+            elif ch == "\\": esc = True
+            elif ch == '"': instr = False
+        else:
+            if ch == '"': instr = True
+            elif ch == "[": depth += 1
+            elif ch == "]":
+                depth -= 1
+                if depth == 0: break
+        k += 1
+    return _json.loads(html[j:k + 1].replace("<\\/", "</"), strict=False)
+
+
+def _card(**kw):
+    base = {"tweetDraft": "🎙️ sideshow 🇬🇧 on the roster:\n\n\"Something.\"",
+            "leadIn": "the roster", "_streamer": "sideshow", "images": [],
+            "shelfLife": "days", "vodUrl": "https://www.twitch.tv/videos/1",
+            "startSeconds": 10, "verify": [], "_warnings": []}
+    base.update(kw)
+    return base
+
+
+def test_one_person_is_one_name_however_the_voice_was_judged():
+    """George, 9 November: "fix the speaker name bug so sideshow stream
+    doesn't split".
+
+    The field used to carry " stream" when the voice was unverified — a hedge
+    meaning "this came off his stream, we are not claiming he said it". Right
+    intention, wrong mechanism: the hedge went inside the identity, so one
+    person arrived under two names and a deck of 140 cards reported 17
+    streamers where there were 11.
+    """
+    cards = _payload_for([_card(), _card(voiceUnverified=True)])
+    assert [c["speaker"] for c in cards] == ["sideshow", "sideshow"]
+    assert len({c["speaker"] for c in cards}) == 1
+
+
+def test_withholding_the_byline_is_what_protects_the_held_card():
+    """Four signals carried that hedge and only one corrupted the name.
+
+    The card TEXT has its byline replaced outright, which is the real
+    safeguard; the flag draws a VOICE HOLD tag beside the name and disables
+    the card's Copy button. Removing the string suffix costs none of that.
+    """
+    held, = _payload_for([_card(voiceUnverified=True)])
+    assert held["voiceHold"] is True
+    assert "UNVERIFIED SPEAKER" in held["text"]
+    assert "🎙️ sideshow" not in held["text"]
+    # The lead-in survives, so the card can still be judged.
+    assert "on the roster" in held["text"]
+
+
+def test_the_deck_has_one_field_for_who_is_speaking():
+    """`streamer` existed only because `speaker` was unreliable. Two fields
+    for one fact is how the dashboard came to group on the wrong one."""
+    card, = _payload_for([_card()])
+    assert "streamer" not in card
+    assert card["speaker"] == "sideshow"
