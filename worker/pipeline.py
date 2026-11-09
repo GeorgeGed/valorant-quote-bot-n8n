@@ -129,6 +129,21 @@ class PipelineResult:
 LAST_REJECTED_SAMPLES: list = []
 
 
+def clip_gates_relaxed(stream_title: str | None) -> bool:
+    """Three filters written for Twitch chatter, loosened for YouTube clips only.
+
+    Measured across 131 clips of two minutes or more: 32% of what the model
+    proposed survived, and ranked_chatter, no_substance and run_on made 81% of
+    the rejections. They were discarding lines like "There's no way T1 is
+    beating either of these teams". A clip channel has already cut the talking
+    out of a stream, so there is no lobby chat left to filter.
+
+    Off unless VQD_CLIP_GATES=relaxed.
+    """
+    return (os.environ.get("VQD_CLIP_GATES") in ("relaxed", "dense")
+            and (stream_title or "").startswith("CURATED CLIP TOPIC:"))
+
+
 def _note(rejections: dict[str, int], reason: str, quote: str = "",
           lead_in: str = "", samples: list | None = None) -> None:
     rejections[reason] = rejections.get(reason, 0) + 1
@@ -420,6 +435,10 @@ def extract_candidates(
             low_value_ranked, ranked_why = is_low_value_ranked_play(
                 match.verbatim_quote
             )
+            relaxed: list[str] = []
+            if low_value_ranked and clip_gates_relaxed(stream_title):
+                relaxed.append("ranked_chatter")
+                low_value_ranked = False
             if low_value_ranked:
                 _note(
                     rejections,
@@ -446,6 +465,9 @@ def extract_candidates(
             thin, thin_why = lacks_substance(match.verbatim_quote,
                                              proposal["lead_in"],
                                              streamer=streamer)
+            if thin and clip_gates_relaxed(stream_title) and thin_why.startswith("makes no checkable claim"):
+                relaxed.append("no_claim")
+                thin = False
             if thin:
                 _note(rejections, f"no_substance:{thin_why.split('(')[0].strip()}", match.verbatim_quote,
                       proposal.get("lead_in", ""), rejected_samples)
@@ -466,6 +488,9 @@ def extract_candidates(
                 word_times=[(w.start, w.end) for w in match.words],
                 evidence=beats,
             )
+            if run_on and clip_gates_relaxed(stream_title) and run_on_why.startswith("no sentence break"):
+                relaxed.append("run_on")
+                run_on = False
             if run_on:
                 # Key on the stable label, not the prose: a word count in the
                 # key would give every dropped quote a bucket of its own and
@@ -597,6 +622,7 @@ def extract_candidates(
                     "startSeconds": match.start_seconds,
                     "endSeconds": match.end_seconds,
                     "verbatimQuote": card.quote,
+                    "gateRelaxed": relaxed,
                     "tweetDraft": card.text,
                     "leadIn": card.lead_in,
                     "closer": card.closer,

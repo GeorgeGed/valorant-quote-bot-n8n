@@ -8,6 +8,7 @@ returned here is treated as untrusted until it survives verification.
 from __future__ import annotations
 
 import json
+import os
 import logging
 import re
 import time
@@ -635,6 +636,16 @@ def build_prompt(
             "a source that does not hold it manufactures quotes; that is why "
             "this paragraph now pushes the other way."
         )
+        if os.environ.get("VQD_CLIP_GATES") == "dense":
+            parts.append(
+                "THIS CLIP IS MOSTLY ANSWERS\n"
+                "A channel has already cut the idle parts out of this recording. "
+                "Go through it answer by answer. Every separate answer that stands "
+                "on its own and says something a fan would repeat is its own "
+                "candidate, so a clip of several minutes usually holds several. "
+                "Copy each word for word from the transcript. If an answer is not "
+                "there, leave it out: never compose, tidy or merge one."
+            )
     # WHO IS BEING TALKED ABOUT.
     #
     # George, 20 October 2026: "we need to make sure the ai knows when the
