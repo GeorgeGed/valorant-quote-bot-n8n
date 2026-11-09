@@ -4,8 +4,8 @@
   "why": "config/roster.json is built from active competitive rosters, so retired players and full-time streamers are absent. Cards for them shipped with no flag at all. These entries are researched individually and cited, never inferred from a team's nationality — the rule exists because a vlr.gg CSS bug once made an entire roster read as American.",
   "layering": "Merged UNDER config/roster.json: if the source asset gains one of these people, the source wins.",
   "added": "2026-08-30",
-  "updated": "2026-11-08",
-  "last_supplemented": "2026-11-08"
+  "updated": "2026-09-18",
+  "last_supplemented": "2026-09-27"
  },
  "teams": {
   "KC": {
@@ -530,32 +530,6 @@
    ],
    "source": "The handle, flag, real name and team all come from the competitive roster asset (vlr_id 3885) and are not restated here — this entry exists for one thing the asset cannot know, the Twitch login the desk watches. setup_roster.ROSTER carries him as @valynfps; editor, 2 November: \"valynfps is valyn, add them\". Without it his cards byline the channel and carry no flag, the way yayster's 25 did.",
    "role": "player / streamer"
-  },
-  {
-   "handle": "keiko",
-   "name": "Georgio Sanassy",
-   "flag": "🇬🇧",
-   "flag_verified": true,
-   "team": null,
-   "aliases": [
-    "Keiko",
-    "KEIKO"
-   ],
-   "source": "Two sources agreeing, per this file's own rule. Liquipedia/valorant/keiko: name Georgio Sanassy, country United Kingdom, born 2003-09-12, status Active. vlr.gg/player/11494: same real name, country code gb, no current team, last match 2026-10-11. The mis-hearings are deliberately NOT aliases: FNS's card of 5 September said 'Kiko' and an alias would teach the desk that 'Kiko' is correct, when it is a transcript to fix.",
-   "role": "player"
-  },
-  {
-   "handle": "lukxo",
-   "name": "Lucca Travaioli",
-   "flag": "🇧🇷",
-   "flag_verified": true,
-   "team": "LOUD",
-   "aliases": [
-    "Lukxo",
-    "LUKXO"
-   ],
-   "source": "Liquipedia/valorant/lukxo: name Lucca Travaioli, country Brazil, born 2007-03-07, status Active. vlr.gg/player/28716: same real name, country code br, current team LOUD, last match 2026-10-18. Editor, 8 November: 'lukxo ... the actual Brazilian player'. 'Lucho' on card 14 is a mis-hearing and is not listed as an alias.",
-   "role": "player"
   }
  ]
 }

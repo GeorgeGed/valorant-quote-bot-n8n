@@ -159,8 +159,14 @@ def test_a_possessive_opener_is_checked():
 
 
 def test_keiko_and_lukxo_are_known_to_the_desk():
-    """Both were absent from the roster, so no rail could do anything but
-    shrug at them. Added 8 November, each cited to two sources that agree.
+    """They always were, and I added them to the supplement before checking.
+
+    config/editorial/roster.json already carried both, with the right real
+    names, nationalities, flags and vlr ids. I had looked only in
+    worker/roster_supplement.json — which exists for people the main roster
+    does NOT carry — and concluded the desk had never heard of them. It had.
+    The card said "Kiko" because the transcriber mis-heard it, not because
+    the desk could not spell it.
     """
     for correct in ("Keiko", "Lukxo"):
         assert editorial.unknown_capitalised_names(
