@@ -40,7 +40,7 @@ import tempfile
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 WORKER = Path(__file__).parent
@@ -116,7 +116,19 @@ class Job:
     # johnqt's 4h50m VOD had more than half of it never transcribed, and
     # returned zero cards. Watchparties run 4-6h and the analysis is spread
     # throughout, so the cap now covers a full stream.
-    section_duration: int = 23400  # 6.5 hours
+    # 6.5h was set because 2h "quietly became the ceiling for real runs". It
+    # has happened again, and this time it is measurable: across the 9 November
+    # deck no card in ANY VOD starts later than 6.4h in, because nothing past
+    # 6.5h is ever fetched. florescent streamed 19h and the desk read 4.4h of
+    # it; yayster 18.8h and 3.6h; subroza 13.4h and 6.4h. 117h of VOD came in
+    # and at most 60h could be looked at.
+    #
+    # Cost is not what is holding it there: transcription runs about $16 a day
+    # against a $250 DAILY_BUDGET_USD, so the cap is spending 8% of the budget
+    # it was given. An env var now, so the ceiling is a decision someone makes
+    # rather than a number that ages into one.
+    section_duration: int = field(
+        default_factory=lambda: int(os.environ.get("VQD_SECTION_SECONDS", "23400")))
 
     @property
     def url(self) -> str:

@@ -160,3 +160,29 @@ def test_a_broken_database_does_not_kill_the_run(tmp_path, monkeypatch):
     monkeypatch.setattr(live_watch, "DB", tmp_path / "nope" / "missing.db")
     record_vod("1", "tenz", "complete")  # must not raise
     assert already_processed("1") is False
+
+
+def test_the_transcription_span_is_a_setting_not_a_constant():
+    """6.5h was the ceiling on every VOD the desk read, and it was invisible.
+
+    Measured on the 9 November deck: no card in any of the 14 Twitch VODs
+    starts later than 6.4h in, because nothing past 6.5h is ever fetched.
+    florescent streamed 19h and 4.4h was read; yayster 18.8h and 3.6h. 117h of
+    VOD arrived and at most 60h could be looked at.
+
+    The same thing had already happened at 2h — run_batch's own comment records
+    it — so the lesson is that a hard-coded span ages into a ceiling nobody
+    chose. It reads from VQD_SECTION_SECONDS now, keeping 6.5h as the default
+    so behaviour is unchanged until someone decides otherwise.
+    """
+    import importlib, os
+    import run_batch
+    assert run_batch.Job("x", "1").section_duration == 23400
+    os.environ["VQD_SECTION_SECONDS"] = "43200"
+    try:
+        importlib.reload(run_batch)
+        assert run_batch.Job("x", "1").section_duration == 43200
+    finally:
+        del os.environ["VQD_SECTION_SECONDS"]
+        importlib.reload(run_batch)
+    assert run_batch.Job("x", "1").section_duration == 23400
