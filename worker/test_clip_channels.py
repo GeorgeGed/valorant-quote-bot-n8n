@@ -772,3 +772,23 @@ def test_the_clip_budget_is_tunable_on_its_own(monkeypatch):
     env["MAX_PROPOSALS_PER_CHUNK"] = os.environ.get("VQD_CLIP_MAX_PROPOSALS", "30")
     assert env["MAX_PROPOSALS_PER_CHUNK"] == "50"
     assert os.environ["MAX_PROPOSALS_PER_CHUNK"] == "15"
+
+
+def test_second_pass_adds_only_quotes_on_new_audio():
+    import clip_channels as cc
+    first = [{"startSeconds": 10, "endSeconds": 20}]
+    second = [{"startSeconds": 15, "endSeconds": 25},   # shares audio with the first
+              {"startSeconds": 30, "endSeconds": 40}]
+    merged = cc.merge_second_pass(first, second)
+    assert [q["startSeconds"] for q in merged] == [10, 30]
+    assert merged[1]["secondPass"] is True
+
+
+def test_a_failed_second_pass_keeps_the_first(monkeypatch, tmp_path):
+    import clip_channels as cc
+    first = [{"startSeconds": 1, "endSeconds": 2}]
+    def boom(*a, **k):
+        raise cc.subprocess.TimeoutExpired("x", 1)
+    monkeypatch.setattr(cc.subprocess, "run", boom)
+    got = cc.second_pass(first, "u", "l", "t", tmp_path / "n-clip-a.json", {}, 60)
+    assert got == first
