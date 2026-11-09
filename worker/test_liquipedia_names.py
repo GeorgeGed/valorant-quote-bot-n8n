@@ -928,7 +928,7 @@ def test_enrichment_command_checks_names_before_writing_output(tmp_path, monkeyp
     monkeypatch.setattr(enrich_cards, "requests", Requests, raising=False)
     monkeypatch.setattr(enrich_cards, "load_or_refresh", fake_load)
     monkeypatch.setattr(enrich_cards, "LiquipediaNameVerifier", Verifier)
-    monkeypatch.setattr(enrich_cards, "credit_line", lambda *_args: "")
+    monkeypatch.setattr(enrich_cards, "credit_line", lambda *_args, **_kw: "")
     monkeypatch.setattr(
         sys,
         "argv",

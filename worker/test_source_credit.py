@@ -106,3 +106,14 @@ def test_recomposing_does_not_stack_two_credits():
     assert "[" not in stripped.split('"A quote."')[-1]
     # And it is idempotent — stripping twice does not eat the quote.
     assert strip_existing_credit(stripped) == stripped
+
+
+def test_an_interview_clip_is_credited_to_the_show_not_a_stream():
+    """ALO Talks interviews went out as "[Nbs Stream, Sep 14]".
+
+    The uploader cache holds "alo | Esports Content Creator", which matches no
+    key in INTERVIEW_SHOWS. The channel the clip was fetched from does.
+    """
+    from source_credit import source_label
+    assert source_label("Nbs", "alotalksesports") == "Nbs, ALO Talks interview"
+    assert source_label("FNS", "aloneval") == "FNS Stream"

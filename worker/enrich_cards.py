@@ -975,7 +975,12 @@ def main() -> int:
         if person and person.lower() != speaker.lower():
             card["aboutPerson"] = person
 
-        credit = credit_line(speaker, card.get("vodUrl", ""))
+        # A clip knows which channel it came from, so ask that rather than the
+        # uploader cache, whose "alo | Esports Content Creator" matches nothing.
+        # Without this an ALO Talks interview was credited "[Nbs Stream, Sep 14]",
+        # a stream that never happened.
+        credit = credit_line(speaker, card.get("vodUrl", ""),
+                             uploader=card.get("clipChannel", ""))
         card["streamCredit"] = credit
         if credit and not card.get("tweetDraft", "").rstrip().endswith(credit):
             # Idempotent. Re-enriching an already-enriched batch — which is how

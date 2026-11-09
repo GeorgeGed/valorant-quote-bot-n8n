@@ -106,8 +106,7 @@ def test_word_handles_never_enter_from_mined_prose():
     """"signed", "basic" and "nobody" are real handles AND ordinary English.
 
     Mining lead-ins for roster names matched them on the ordinary usage, which
-    primes the decoder to hear a player every time a sentence uses the word —
-    the exact failure that turned "next" into the player Nex on card 6.
+    would prime the decoder to hear a player every time a sentence uses the word.
     """
     import editorial as ed
     import transcribe as T

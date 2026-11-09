@@ -194,7 +194,7 @@ def test_watch_party_without_matching_transcript_is_held(
         ["enrich_cards.py", str(batch), "--out", str(out), "--no-images",
          "--transcripts", str(tmp_path / "missing-n-*.json")],
     )
-    monkeypatch.setattr(enrich_cards, "credit_line", lambda *_args: "")
+    monkeypatch.setattr(enrich_cards, "credit_line", lambda *_args, **_kw: "")
 
     assert enrich_cards.main() == 0
     result = json.loads(out.read_text())["quotes"][0]
@@ -228,7 +228,7 @@ def test_watch_party_with_empty_timestamp_window_is_held(
         ["enrich_cards.py", str(batch), "--out", str(out), "--no-images",
          "--transcripts", str(transcript)],
     )
-    monkeypatch.setattr(enrich_cards, "credit_line", lambda *_args: "")
+    monkeypatch.setattr(enrich_cards, "credit_line", lambda *_args, **_kw: "")
 
     assert enrich_cards.main() == 0
     result = json.loads(out.read_text())["quotes"][0]
