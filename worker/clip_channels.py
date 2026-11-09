@@ -63,7 +63,16 @@ WORK_DIR = Path(os.environ.get("VQD_WORK_DIR", "/tmp"))
 # pass marked 25 clips permanently seen because their descriptions lacked a
 # credits line; once a safer title-based source fallback exists, those clips
 # must receive exactly one new evaluation rather than stay buried forever.
-CLIP_POLICY_VERSION = 2
+#
+# 3: clip_subject replaced the old resolver. The ledger in the bucket held 207
+# skips, every one stamped 2, and 86 of them were the exact refusals the new
+# resolver answers — "sideshow is not on the watched roster" ten times over, a
+# caster the desk knows, rejected for not being a streamer it watches. Shipping
+# the resolver without this bump would have left all of them buried and the fix
+# would have looked like it did nothing. Re-admission is bounded by
+# VQD_CLIP_MAX_AGE_DAYS, so only clips still inside the window are re-judged,
+# and a clip the new code also refuses is simply re-stamped at 3.
+CLIP_POLICY_VERSION = 3
 
 # Where clip state lives, so the same clip is never processed twice.
 SEEN_PATH = Path.home() / "vqd-data" / "clips_seen.json"
