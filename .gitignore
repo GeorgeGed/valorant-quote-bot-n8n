@@ -61,3 +61,8 @@ tmp/
 # Approval state and image cache — local, per-operator, never shared
 worker/approved_cards.json
 worker/hermes_images/__pycache__/
+
+# A 56MB rendered deck, written by render_deck for local inspection. Untracked
+# and uncovered until now, so a `git add -A` would have committed it and every
+# `gcloud builds submit` uploaded it.
+.deck-preview/

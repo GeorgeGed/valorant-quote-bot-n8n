@@ -1738,6 +1738,26 @@ def _never_a_word() -> frozenset[str]:
 
 
 @lru_cache(maxsize=1)
+def _roster_player_handles() -> tuple[str, ...]:
+    """Every lowercased handle the roster actually spells, malformed rows dropped.
+
+    A hand-edited roster can carry a null row or an integer handle, and this
+    gate used to raise on the first one it met. That exception travelled: it
+    emptied collect_batches._identity_catalog, which fails closed, so one bad
+    line in roster.json made the desk know NOBODY — every player and team form
+    gone, with nothing logged. A row that cannot be read is skipped instead.
+    """
+    out = []
+    for entry in load_roster().get("players", []) or []:
+        if not isinstance(entry, dict):
+            continue
+        handle = entry.get("handle", "")
+        if isinstance(handle, str) and handle.strip():
+            out.append(handle.strip().lower())
+    return tuple(out)
+
+
+@lru_cache(maxsize=1)
 def _handles_that_are_words() -> frozenset[str]:
     """Roster handles that collide with ordinary English.
 
@@ -1775,10 +1795,9 @@ def _handles_that_are_words() -> frozenset[str]:
         # behaviour degrades to the old hand-list rather than to nothing.
         return frozenset(found)
 
-    for entry in load_roster().get("players", []):
-        handle = entry.get("handle", "")
-        if len(handle) >= 3 and handle.lower() in english:
-            found.add(handle.lower())
+    for handle in _roster_player_handles():
+        if len(handle) >= 3 and handle in english:
+            found.add(handle)
 
     # Subtract the explicit ungate list. See word_handles.json's `not_words`:
     # a handle the dictionary calls a word but this corpus never does.
@@ -1791,8 +1810,7 @@ def _handles_that_are_words() -> frozenset[str]:
     #
     # So a handle also counts as an English word when stripping a regular
     # inflection leaves one.
-    for entry in load_roster().get("players", []):
-        handle = entry.get("handle", "").lower()
+    for handle in _roster_player_handles():
         if len(handle) < 4 or handle in found:
             continue
         stems = set()
