@@ -25,6 +25,7 @@ import io
 import json
 import os
 import re
+from re import error
 import sys
 import tempfile
 from functools import lru_cache
@@ -129,6 +130,96 @@ _NOT_A_PROBLEM = re.compile(r"character\(s\) OVER the \d+ limit", re.I)
 _ASIDE = re.compile(r"^\s*(🔥\s*NEWS|NEWS)\b", re.I)
 
 
+# A note's SHORT LABEL. George, reading the deck: "'NAME THE SUBJECT — lead-in
+# says a player/a team and names nobody; the name is usually in the question
+# being answered (this also costs the card its second photo)' — stuff like this
+# is pointless". The note is not pointless; its length is. On his 9 November
+# deck the same seventeen cards carried that same sixty-word paragraph, and
+# three more families repeated across another ninety. So each recurring note
+# gets three words and keeps its full text one click away.
+_LABELS: list[tuple[re.Pattern, str]] = [
+    (re.compile(r"\bACCUSATION\b", re.I),                       "accusation — verify"),
+    (re.compile(r"\bslur\b", re.I),                             "slur in the quote"),
+    (re.compile(r"co-stream|nothing in the audio proves|voice unverified"
+                r"|UNVERIFIED SPEAKER", re.I),                   "voice unverified"),
+    (re.compile(r"guest appearance", re.I),                      "guest on another stream"),
+    (re.compile(r"STITCHED FROM (\d+) TAKES", re.I),             "stitched from {0} takes"),
+    (re.compile(r"asks a question and then answers it", re.I),   "Q&A — check who asked"),
+    (re.compile(r"crosses a speaker turn", re.I),                "crosses a speaker turn"),
+    (re.compile(r"'([^']+)' is not in roster\.json", re.I),      "unknown name: {0}"),
+    (re.compile(r"the speaker said '([^']+)' and the model read", re.I),
+                                                                 "misread name: {0}"),
+    (re.compile(r"does not resolve to anyone on the roster", re.I), "name off the roster"),
+    # These three look like one family and are not. The first is a generic
+    # nudge George called pointless; the other two name the exact thing the
+    # reader will not understand, and that is the most common real problem in
+    # a deck — 92 of 140 cards on 9 November. So the specific ones keep their
+    # specifics and the generic one does not get to drown them.
+    (re.compile(r"NEEDS SETUP TO POST:\s*(.{3,58})", re.I),       "needs setup: {0}"),
+    (re.compile(r"SUBJECT ONLY IN THE LEAD-IN:\s*'?([^']{1,18})'?", re.I),
+                                                                 "'{0}' never named"),
+    (re.compile(r"NAME THE SUBJECT", re.I),                      "subject unnamed"),
+    (re.compile(r"no checkable claim and no stated view", re.I), "no claim, no view"),
+    (re.compile(r"no capitals of its own", re.I),                "no capitals in transcript"),
+    (re.compile(r"CONTEXT RESTORED: \+(\d+) word", re.I),        "context restored (+{0} words)"),
+    (re.compile(r"(\d+) is a GROUP shot", re.I),                 "group photo"),
+    (re.compile(r"second image is ([^,]+),", re.I),              "2nd photo: {0}"),
+    (re.compile(r"no photo of ([^\s]+) found", re.I),            "no photo: {0}"),
+    (re.compile(r"no usable photo of (.+?) as a squad", re.I),   "no team photo: {0}"),
+    (re.compile(r"(\d+) unused speaker shoot", re.I),            "photos about to repeat"),
+    (re.compile(r"(\d+) photo\(s\) refused for being somebody else", re.I),
+                                                                 "{0} photos refused"),
+    (re.compile(r"(\d+) photo\(s\) of (?:\S+) from the desk's own verified set", re.I),
+                                                                 "{0} verified photos used"),
+    (re.compile(r"from a (\w+) clip — the stream date is unknown", re.I),
+                                                                 "clip: date is the upload"),
+    (re.compile(r"character\(s\) OVER", re.I),                   "over 280"),
+]
+
+# Which band a note belongs in, which is the only thing that should decide
+# whether a card reads as ready. Three questions, in the desk's own risk order:
+#   stop    could put words in the wrong mouth, or is legally exposed
+#   decide  the editor has to make a call before it posts
+#   info    a fact about the card. Not a decision, and it was making 133 of 140
+#           cards look unresolved when only 80 of them were.
+_STOP = re.compile(r"\bACCUSATION\b|\bslur\b|co-stream|voice unverified"
+                   r"|UNVERIFIED SPEAKER|nothing in the audio proves"
+                   r"|guest appearance", re.I)
+_DECIDE = re.compile(r"STITCHED FROM|asks a question and then answers"
+                     r"|crosses a speaker turn|is not in roster\.json"
+                     r"|and the model read it as|does not resolve to anyone"
+                     r"|SUBJECT ONLY IN THE LEAD-IN"
+                     r"|NEEDS SETUP TO POST|no capitals of its own", re.I)
+
+
+def note_label(text: str) -> str:
+    """Three words for a note the deck shows a hundred times, or ''."""
+    for pattern, template in _LABELS:
+        match = pattern.search(text or "")
+        if not match:
+            continue
+        if "{0}" in template:
+            try:
+                return template.format(match.group(1))
+            except (IndexError, error):
+                return template.replace(" ({0} words)", "").replace("{0}", "").strip()
+        return template
+    return ""
+
+
+def note_band(text: str, kind: str) -> str:
+    text = text or ""
+    if _NOT_A_PROBLEM.search(text):
+        return "info"
+    if _ASIDE.match(text) or _ALREADY_FIXED.match(text):
+        return "info"
+    if _STOP.search(text):
+        return "stop"
+    if _DECIDE.search(text):
+        return "decide"
+    return "info"
+
+
 def classify_notes(card: dict) -> list[dict]:
     """Every note the card carries, each labelled with what it actually is.
 
@@ -145,7 +236,9 @@ def classify_notes(card: dict) -> list[dict]:
       fixed  a correction already made. A record, not a question.
 
     `label` is the part before the em dash, which is what the deck shows; the
-    full text is one click away.
+    full text is one click away. `short` is a three-word version for the
+    families that repeat across a whole deck, and `band` is the only field
+    that should decide whether a card counts as ready to post.
     """
     out: list[dict] = []
     for kind, notes in (("check", card.get("verify")),
@@ -165,7 +258,9 @@ def classify_notes(card: dict) -> list[dict]:
                 settled = kind
             head, _, rest = text.partition(" — ")
             out.append({"kind": settled, "label": head.strip(),
-                        "rest": rest.strip(), "full": text})
+                        "rest": rest.strip(), "full": text,
+                        "short": note_label(text) or head.strip()[:40],
+                        "band": note_band(text, settled)})
     return out
 
 
@@ -882,12 +977,15 @@ function matchesQuery(card) {
 function visible(card) {
   if (!matchesQuery(card)) return false;
   if (filter === 'todo') return !state[card.id];
-  if (filter === 'warn') return card.notes.some(n => n.kind !== 'fixed')
+  if (filter === 'warn') return card.notes.some(n => n.band === 'stop' || n.band === 'decide')
                               || card.voiceHold || card.nameUnverified;
   return true;
 }
 
-const toCheck = c => c.notes.filter(n => n.kind === 'check' || n.kind === 'flag').length;
+// What BLOCKS a card, not what it carries. Counting every note made 133 of
+// 140 cards on the 9 November deck look unresolved when most of what they held
+// was a fact about a photo. See note_band.
+const toCheck = c => c.notes.filter(n => n.band === 'stop' || n.band === 'decide').length;
 const SORTS = {
   streamer: (a, b) => a.streamer.localeCompare(b.streamer) || a.n - b.n,
   fit:      (a, b) => b.fit - a.fit || a.n - b.n,
@@ -933,14 +1031,19 @@ function notesHtml(card) {
   let html = '';
   // Unsettled, and the desk could not decide. Loudest, never collapsed.
   for (const n of of('flag')) html += `<p class="flagline">${esc(n.full)}</p>`;
+  // An ACCUSATION note arrives as an ordinary 'check' and was rendering at the
+  // same weight as "group photo". Legal exposure gets its own line.
+  for (const n of card.notes.filter(n => n.band === 'stop' && n.kind !== 'flag'))
+    html += `<p class="flagline">${esc(n.full)}</p>`;
   // Questions for a human. The label is the part before the em dash; the rest
   // is one click away, because the full sentences were a wall.
-  const checks = of('check');
+  const checks = of('check').filter(n => n.band !== 'stop');
   if (checks.length) {
     const aboutWords = (n) => /roster\.json|transcription|spell|NAME THE SUBJECT|mis-?heard/i.test(n.full);
     html += `<ul class="checks">` + checks.map((n, i) =>
-      `<li class="${aboutWords(n) ? 'word' : ''}"><button type="button" data-rest="${i}">${esc(n.label)}</button>`
-      + (n.rest ? `<span class="rest" hidden>${esc(n.rest)}</span>` : '')
+      `<li class="${aboutWords(n) ? 'word' : ''}" data-band="${n.band}">`
+      + `<button type="button" data-rest="${i}">${esc(n.short)}</button>`
+      + (n.full !== n.short ? `<span class="rest" hidden>${esc(n.full)}</span>` : '')
       + `</li>`).join('') + `</ul>`;
   }
   // Already corrected by the desk. A record, not a question.

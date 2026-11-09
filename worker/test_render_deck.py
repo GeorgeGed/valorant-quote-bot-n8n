@@ -479,3 +479,78 @@ def test_a_news_match_is_an_aside_not_a_flag():
                            "voice unverified — two speakers in the clip"])
     kinds = {n["kind"] for n in render_deck.classify_notes(card)}
     assert "aside" in kinds and "flag" in kinds
+
+
+# ── note bands and short labels ────────────────────────────────────────────
+#
+# George, 9 November, on a note repeated down seventeen cards: "'NAME THE
+# SUBJECT — lead-in says a player/a team and names nobody; the name is usually
+# in the question being answered (this also costs the card its second photo)'
+# — stuff like this is pointless." The note is not pointless; its length is.
+# And counting every note as unresolved made 133 of 140 cards look blocked when
+# 23 of them had nothing to decide at all.
+
+def test_a_legal_risk_is_not_the_same_weight_as_a_group_photo():
+    """ACCUSATION arrived as an ordinary 'check' and rendered like a caption."""
+    assert render_deck.note_band(
+        "ACCUSATION — unproven claim of wrongdoing; verify or drop", "check") == "stop"
+    assert render_deck.note_band(
+        "54829922041 is a GROUP shot — check the right person is centred",
+        "photo") == "info"
+    assert render_deck.note_band(
+        "co-stream: nothing in the audio proves this is the streamer", "check") == "stop"
+
+
+def test_the_setup_notes_keep_the_thing_that_is_missing():
+    """Three notes that look like one family and are not.
+
+    NAME THE SUBJECT is a generic nudge. The other two name the exact thing the
+    reader will not understand, and that is the most common real problem in a
+    deck — 92 of 140 cards on 9 November.
+    """
+    assert render_deck.note_label(
+        "NEEDS SETUP TO POST: Who Jordan is, and which five players he means"
+    ).startswith("needs setup: Who Jordan is")
+    assert render_deck.note_band(
+        "NEEDS SETUP TO POST: Who Jordan is", "check") == "decide"
+    assert render_deck.note_label(
+        "SUBJECT ONLY IN THE LEAD-IN: 'they' refers to something the quote never names"
+    ) == "'they' never named"
+    assert render_deck.note_label("NAME THE SUBJECT — lead-in says 'a player'") == "subject unnamed"
+    assert render_deck.note_band("NAME THE SUBJECT — lead-in says 'a player'", "check") == "info"
+
+
+def test_a_recurring_note_gets_three_words():
+    cases = {
+        "STITCHED FROM 3 TAKES 42s apart — one stretch of speech": "stitched from 3 takes",
+        "'Jimmy' is not in roster.json — confirm it is a real name": "unknown name: Jimmy",
+        "this quote asks a question and then answers it — on a stream": "Q&A — check who asked",
+        "second image is d00mbr0s, the subject of the quote": "2nd photo: d00mbr0s",
+        "no photo of Subroza found on any account": "no photo: Subroza",
+        "3 unused speaker shoot(s) left": "photos about to repeat",
+    }
+    for full, short in cases.items():
+        assert render_deck.note_label(full) == short, full
+
+
+def test_the_over_280_note_never_reaches_a_card():
+    """Standing instruction: over 280 characters is not a problem.
+
+    It was 68 of 441 notes on the 9 November deck — a seventh of everything the
+    deck had to say, about the one thing he had said he does not care about.
+    """
+    card = {"verify": ["24 character(s) OVER the 280 limit (304 as X counts them)"],
+            "_warnings": [], "imageWarnings": []}
+    assert render_deck.classify_notes(card) == []
+
+
+def test_every_note_carries_a_band_and_a_short_form():
+    card = {"verify": ["no checkable claim and no stated view — check it is worth a card"],
+            "_warnings": ["name repaired: valorant -> VALORANT"],
+            "imageWarnings": ["second image is TenZ, the subject of the quote"]}
+    notes = render_deck.classify_notes(card)
+    assert len(notes) == 3
+    for note in notes:
+        assert note["band"] in ("stop", "decide", "info"), note
+        assert note["short"], note
+        assert len(note["short"]) <= 70, note

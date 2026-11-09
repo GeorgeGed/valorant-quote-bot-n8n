@@ -28,8 +28,11 @@ from pathlib import Path
 
 BUCKET = os.environ.get("VQD_STATE_BUCKET", "polymarketval-quote-state")
 PREFIX = "youtube"
+# The launchd agent sets no environment, so this default IS the Mac's fetch list.
+# PedroRomero1 left it on 9 November 2026; without that the Mac would keep paying
+# for ~34 hours a season of audio the cloud no longer reads.
 CHANNELS = [c.strip() for c in os.environ.get(
-    "VQD_CLIP_CHANNELS", "AloneVal,ValoCook,newsval,PedroRomero1,alotalksesports").split(",") if c.strip()]
+    "VQD_CLIP_CHANNELS", "AloneVal,ValoCook,newsval,alotalksesports").split(",") if c.strip()]
 PER_CHANNEL = int(os.environ.get("VQD_INBOX_PER_CHANNEL", "15"))
 MIN_SECONDS = 45
 MAX_SECONDS = int(os.environ.get("VQD_MAX_CLIP_SECONDS", "5400"))

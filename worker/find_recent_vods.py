@@ -32,7 +32,6 @@ DB = Path(__file__).parent.parent / "data" / "desk.db"
 # so these are mapped to their real source here.
 YOUTUBE_CHANNELS = {
     "alotalksesports": "https://www.youtube.com/@alotalksesports/videos",
-    "pedroromero1": "https://www.youtube.com/@PedroRomero1/videos",
 }
 
 

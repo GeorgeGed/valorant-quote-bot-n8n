@@ -162,3 +162,36 @@ def test_an_unresolved_name_is_kept_and_flagged_not_refused():
     assert subject.handle.lower() == "peterbot"
     assert not subject.verified
     assert any("roster" in note for note in subject.notes)
+
+
+def test_a_presser_in_the_topic_is_not_a_presser_in_the_room():
+    """The phrase appears as a SUBJECT as often as it describes the upload.
+
+    Found by re-running the four remaining channels after PedroRomero1 was
+    dropped: one ValoCook clip was being parked as a panel because FNS was
+    talking ABOUT a press conference. A named, roster-resolvable speaker beats
+    the keyword; a real presser names a team and no person, so it still parks.
+    """
+    talking_about = cs.resolve(
+        "ValoCook",
+        "FNS on FUT yetujey Refusing to Participate in Riot's Press Conference", "")
+    assert not talking_about.is_panel
+    assert talking_about.handle == "FNS"
+
+    for title in ("100 Thieves Post-Match Press Conference (100T vs NS)",
+                  "Group B Pre-Event Press Conference | VALORANT Champions",
+                  "FlyQuest RED Media Day Press Conference | 2026 VCT NA"):
+        assert cs.resolve("newsval", title, "").is_panel, title
+
+
+def test_the_interview_line_still_wins_over_everything():
+    """alotalksesports is now the only channel stating the subject in full,
+    and it does so on all 33 of its clips. If this regresses, that channel
+    goes back to being read off its titles."""
+    subject = cs.resolve(
+        "alotalksesports",
+        'MIBR zekken: "We were a bit hesitant at times"',
+        'I interviewed MIBR player Zachary "zekken" Patrone after the match.')
+    assert subject.basis == "interview-line"
+    assert subject.handle == "zekken"
+    assert subject.verified

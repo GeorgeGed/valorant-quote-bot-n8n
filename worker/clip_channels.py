@@ -51,9 +51,12 @@ import clip_subject  # noqa: E402
 import live_watch as lw  # noqa: E402
 
 # The interview and clip channels, newest first in priority. Set VQD_CLIP_CHANNELS to change
-# them without touching code: "AloneVal,ValoCook,newsval,PedroRomero1,alotalksesports".
+# them without touching code: "AloneVal,ValoCook,newsval,alotalksesports".
+#
+# PedroRomero1 was dropped on 9 November 2026 at George's instruction. This string is what an
+# operator pastes into the Cloud Run job's env, so it is the list, not an example of one.
 CHANNELS = [c.strip() for c in os.environ.get(
-    "VQD_CLIP_CHANNELS", "AloneVal,ValoCook,newsval,PedroRomero1,alotalksesports").split(",") if c.strip()]
+    "VQD_CLIP_CHANNELS", "AloneVal,ValoCook,newsval,alotalksesports").split(",") if c.strip()]
 WORK_DIR = Path(os.environ.get("VQD_WORK_DIR", "/tmp"))
 
 # Policy skips are only durable for the policy that made them. The first cloud
@@ -580,6 +583,8 @@ def main() -> int:
                           f"several speakers, held for per-answer attribution")
                 log(f"  park ({reason}) {clip['title'][:40]}")
                 panels.append(clip)
+                seen[clip["id"]] = {
+                    "skipped": reason, "policyVersion": CLIP_POLICY_VERSION}
                 continue
 
             if not subject.handle:

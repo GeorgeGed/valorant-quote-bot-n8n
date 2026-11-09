@@ -212,7 +212,36 @@ def test_the_channel_itself_is_never_the_speaker():
 
 
 def test_the_editor_supplied_channels_are_the_fast_lane_in_order():
-    assert cc.CHANNELS == ["AloneVal", "ValoCook", "newsval", "PedroRomero1", "alotalksesports"]
+    """Order is not cosmetic: candidate_priority breaks ties on channel rank,
+    and the pre-pass budget is spent in that order, so a reshuffle changes
+    which clips get transcribed on a busy morning.
+
+    PedroRomero1 left this list on 9 November 2026 at George's instruction.
+    The string here is the same one the Cloud Run job's VQD_CLIP_CHANNELS must
+    carry; the env var wins over the default, so the two have to agree or the
+    cloud keeps scanning a channel the code has dropped.
+    """
+    assert cc.CHANNELS == ["AloneVal", "ValoCook", "newsval", "alotalksesports"]
+    assert "PedroRomero1" not in cc.CHANNELS
+
+
+def test_the_dropped_journalist_cannot_come_back_as_a_speaker():
+    """Removing a channel as a SOURCE must not promote it to a VOICE.
+
+    The uploader rule is derived from CHANNELS, so Pedro Romero's handles fell
+    out of it the moment he left the list — and newsval credits "@PedroRomero1"
+    on its own clips. Without a standing guard, a newsval upload crediting him
+    would have resolved the journalist as the person speaking.
+    """
+    import clip_subject
+
+    assert clip_subject._is_uploader("pedroromero1", "newsval")
+    assert clip_subject._is_uploader("PedroRomero-CS", "newsval")
+    subject = clip_subject.resolve(
+        "newsval",
+        "🚨 NRG mada talking about his injury during map 5",
+        "credits: https://www.youtube.com/@PedroRomero1")
+    assert subject.handle.lower() == "mada"
 
 
 @pytest.mark.parametrize("title", [

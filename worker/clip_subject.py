@@ -53,6 +53,15 @@ The watched roster stays where it belongs, as a PRIORITY signal for spending a
 bounded budget, which is what `clip_channels.candidate_priority` already uses
 it for.
 
+WHAT HAPPENED TO THE CHANNEL. George dropped PedroRomero1 on 9 November 2026,
+the same day this was written. The table and the worked example above are kept
+deliberately: they are the evidence for every rule in this module, and all of
+them still earn their place on the four channels that remain. The marked-credit
+rule guards any uploader's footer, not only his; the interview-sentence parser
+reads all 33 alotalksesports clips; and the press-conference lane stays because
+it is a refusal, not a feature — the day newsval or AloneVal posts a presser,
+the alternative is a panel attributed to one byline.
+
 WHAT IS NOT RELAXED. Nothing about attribution. Each rule below records the
 exact text it read, and a subject that does not resolve to a roster person is
 returned unverified so the caller can flag the card rather than publish a
@@ -93,7 +102,7 @@ _CREDIT_UNREADABLE = re.compile(
 )
 
 # ------------------------------------------------------------- interviews ----
-# alotalksesports and PedroRomero1 open with the subject stated in full:
+# alotalksesports opens with the subject stated in full:
 #
 #     I interviewed G2 Esports player Nathan "leaf" Orf after the team's 2-1
 #     I spoke with NRG's Adam "mada" Pampuch shortly after facing LOUD
@@ -102,8 +111,8 @@ _CREDIT_UNREADABLE = re.compile(
 # is the standard way esports writes a name. All three are checkable against
 # the roster, so this is the strongest speaker signal in the whole dataset —
 # stronger than a credits line, which only says whose stream it came off.
-# Measured: present in 33 of 33 alotalksesports descriptions and 16 on
-# PedroRomero1.
+# Measured: present in 33 of 33 alotalksesports descriptions, and in 16 on
+# PedroRomero1 before that channel was dropped.
 _INTERVIEW = re.compile(
     r"\bI\s+(?:"
     r"interviewed|spoke\s+(?:with|to)|sat\s+down\s+with|"
@@ -202,6 +211,14 @@ class Subject:
         return bool(self.handle) or self.is_panel
 
 
+# Channels that report ON players rather than being one. A credit link to any
+# of these names the reporter, not the speaker, and the uploader rule alone
+# stops covering them the moment the channel leaves CHANNELS: newsval credits
+# "@PedroRomero1" on its own clips, so dropping Pedro Romero as a SOURCE would
+# have turned him into a plausible SPEAKER on somebody else's upload.
+_NEVER_A_SPEAKER = {"pedroromero", "paytherow"}
+
+
 def uploader_handles(channel: str, channels: list[str] | None = None) -> set[str]:
     """Every handle that means "the person who uploaded this".
 
@@ -227,6 +244,7 @@ def uploader_handles(channel: str, channels: list[str] | None = None) -> set[str
             continue
         out.add(lowered)
         out.add(_stem(lowered))
+    out |= _NEVER_A_SPEAKER
     out.discard("")
     return out
 
@@ -423,11 +441,6 @@ def resolve(channel: str, title: str, description: str = "",
         return Subject(refusal="multiple speakers named in title; "
                                "attribution uncertain")
 
-    if is_press_conference(title):
-        team = _leading_team(title or "")
-        return Subject(basis="press-conference", team=team, is_panel=True,
-                       evidence=" ".join((title or "").split())[:140])
-
     handle, team, real, evidence = interview_subject(description)
     if handle:
         return _verify(Subject(handle=handle, team=team, basis="interview-line",
@@ -435,6 +448,18 @@ def resolve(channel: str, title: str, description: str = "",
 
     login, credit_evidence = credited_source(description, channel, channels)
     named, title_team, title_basis = _best_title_subject(title)
+
+    # A NAMED, roster-resolvable speaker beats the presser keyword, because the
+    # phrase appears as a TOPIC at least as often as it describes the upload:
+    # "FNS on FUT yetujey Refusing to Participate in Riot's Press Conference"
+    # is one man talking about a presser, and parking it threw away a good card.
+    # A real presser title — "100 Thieves Post-Match Press Conference (100T vs
+    # NS)" — names a team and no person, so nothing resolves and it still parks.
+    if is_press_conference(title) and not named:
+        return Subject(basis="press-conference", team=_leading_team(title or ""),
+                       is_panel=True,
+                       evidence=" ".join((title or "").split())[:140])
+
     if login:
         # The credits say whose STREAM it is; the title says who is TALKING.
         # When they differ the speaker is a guest, and the byline belongs to

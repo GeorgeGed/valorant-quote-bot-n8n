@@ -24,7 +24,6 @@ from datetime import datetime, timedelta, timezone
 # interview is wall-to-wall quotable material.
 CHANNELS = {
     "alotalksesports": ("https://www.youtube.com/@alotalksesports/videos", "interviews"),
-    "PedroRomero1": ("https://www.youtube.com/@PedroRomero1/videos", "interviews"),
     "newsval": ("https://www.youtube.com/@newsval/videos", "news"),
     "AloneVal": ("https://www.youtube.com/@AloneVal/videos", "clips"),
     "ValoCook": ("https://www.youtube.com/@ValoCook/videos", "clips"),

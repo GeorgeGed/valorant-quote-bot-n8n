@@ -43,6 +43,12 @@ CACHE_PATH = Path(os.environ.get(
 # Channels that make their own interviews rather than re-cutting a stream.
 # These get named, because the interview would not exist without them.
 INTERVIEW_SHOWS = {
+    # KEPT after the channel was dropped on 9 November 2026. This map is read
+    # when a card is composed AND whenever one is recomposed, and credit_for()
+    # falls through to a literal "[CREDIT NEEDED: ...]" placeholder for a name
+    # it does not know. Deleting these two keys would not stop a single fetch —
+    # CHANNELS does that — it would only put that placeholder on every already
+    # published Pedro Romero card the moment it was rebuilt.
     "pedro romero": "Pedro Romero interview",
     "pedroromero1": "Pedro Romero interview",
     "alotalksesports": "ALO Talks interview",
