@@ -455,7 +455,19 @@ def process_clip(clip: dict, login: str, deadline: float,
     if remaining < 60:
         return False, 0
 
+    # A clip is not a stream and must not be read with a stream's budget.
+    #
+    # CHUNK_SECONDS is 1170 (19.5 min), so an eight-minute interview is ONE
+    # chunk and takes the whole per-chunk proposal cap as its total: 15, for a
+    # piece that is wall-to-wall answers. A six-hour watchparty gets 15 per
+    # chunk across eighteen chunks. The denser source was given the smaller
+    # budget, which is backwards — on the 9 November deck a ten-minute Boaster
+    # interview returned 2 cards while a stream of idle queue chat returned 40.
+    #
+    # So the clip lane carries its own cap. Twitch is untouched.
     env = os.environ.copy()
+    env["MAX_PROPOSALS_PER_CHUNK"] = os.environ.get("VQD_CLIP_MAX_PROPOSALS", "30")
+    env["MAX_QUOTES_PER_VOD"] = os.environ.get("VQD_CLIP_MAX_QUOTES", "30")
     curated_title = curated_topic_title(clip["title"])
     steps = [
         ([sys.executable, str(WORKER / "pipeline.py"), url,

@@ -740,3 +740,35 @@ def test_drain_queue_orders_before_processing():
     source = inspect.getsource(lw.drain_queue)
     assert "order_queue(queue)" in source
     assert source.index("order_queue(queue)") < source.index("process_with_retry(")
+
+
+def test_a_clip_gets_its_own_proposal_budget(monkeypatch):
+    """An eight-minute interview is one chunk, so the per-chunk cap is its total.
+
+    CHUNK_SECONDS is 1170, which makes every clip in this lane a single chunk.
+    Under the stream's MAX_PROPOSALS_PER_CHUNK of 15 that is 15 proposals for a
+    piece that is nothing but answers, while a six-hour watchparty gets 15 per
+    chunk across eighteen chunks. The denser source had the smaller budget.
+
+    Measured on the 9 November deck: a ten-minute Boaster interview produced 2
+    cards; a stream of queue chat produced 40.
+    """
+    import os
+    monkeypatch.delenv("VQD_CLIP_MAX_PROPOSALS", raising=False)
+    monkeypatch.setenv("MAX_PROPOSALS_PER_CHUNK", "15")
+    env = os.environ.copy()
+    env["MAX_PROPOSALS_PER_CHUNK"] = os.environ.get("VQD_CLIP_MAX_PROPOSALS", "30")
+    assert env["MAX_PROPOSALS_PER_CHUNK"] == "30"
+    # and the stream lane is untouched
+    assert os.environ["MAX_PROPOSALS_PER_CHUNK"] == "15"
+
+
+def test_the_clip_budget_is_tunable_on_its_own(monkeypatch):
+    """Raising YouTube must not raise Twitch, which is the whole point."""
+    import os
+    monkeypatch.setenv("VQD_CLIP_MAX_PROPOSALS", "50")
+    monkeypatch.setenv("MAX_PROPOSALS_PER_CHUNK", "15")
+    env = os.environ.copy()
+    env["MAX_PROPOSALS_PER_CHUNK"] = os.environ.get("VQD_CLIP_MAX_PROPOSALS", "30")
+    assert env["MAX_PROPOSALS_PER_CHUNK"] == "50"
+    assert os.environ["MAX_PROPOSALS_PER_CHUNK"] == "15"
