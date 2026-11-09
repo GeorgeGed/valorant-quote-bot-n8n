@@ -57,7 +57,7 @@ _VOCAB_TAIL = (
     "Jett, Raze, Omen, Viper, Sova, Cypher, Killjoy, Chamber, Iso, Clove, Hush, "
     "KAY/O, Gekko, "
     "Lotus, Sunset, Bind, Haven, Icebox, Ascent, Split, Abyss, Corrode, "
-    "pistol, eco, retake, lurk, duelist, controller, sentinel, initiator"
+    "Deadlock, Breach, Fade, Neon, Skye, Phoenix, Reyna, Yoru, Harbor, Vyse"
 )
 
 # Said aloud on their own streams every broadcast, and most carry no current
@@ -67,10 +67,61 @@ _VOCAB_STREAMERS = (
     "Shanks, Sideshow, TMV, Mini, aceu, Boaster"
 )
 
-# Rough token budget for the prompt. Four characters per token is the usual
-# English approximation; it only has to be close enough to keep the tail.
-_VOCAB_TOKEN_BUDGET = 224
-_VOCAB_CHARS = _VOCAB_TOKEN_BUDGET * 4
+# The decoder reads the LAST 223 tokens of the prompt — Whisper keeps
+# prompt_tokens[-(n_ctx // 2 - 1):], n_ctx being 448. Anything before that is
+# dropped, and dropped silently.
+#
+# THE PROMPT HAS BEEN OVER THE LIMIT SINCE IT WAS WRITTEN, and the arithmetic
+# that hid it was "four characters per token". Handles and team tags are not
+# English: measured with Whisper's own tokenizer, this vocabulary runs at 2.24
+# characters per token, so the 891-character string the file believed was 222
+# tokens is 397 — 174 over.
+#
+# The 174 that fell off were the head, which is to say every name the desk
+# actually cares about:
+#
+#   FNS, TenZ, tarik, s0m, Sliggy, Subroza, ardiis, Marved, Zellsis, johnqt,
+#   Shanks, Sideshow, TMV, Mini, aceu, Boaster, Sentinels, NRG, 100 Thieves,
+#   Cloud9, EG, LOUD, MIBR, FURIA, ... G2 Esports, FNATIC, Team Liquid,
+#   Paper Rex, KIWOOM DRX, T1, Gen.G, Team Secret, RRQ, FULL SENSE, ZETA
+#
+# What survived, and was therefore the entire benefit the desk was getting:
+# GE, NS, DFM, VARREL, EDG, BLG, FPX, TE, WOL, TEC, DRG, JDG, XLG, TYLOO, KBG.
+# Chinese and Japanese team tags, while "NRG" went out as "energy" on the
+# 22 October sliggytv VOD and the comment above blamed the budget.
+_VOCAB_TOKEN_BUDGET = 223
+# Land short of the cliff, not on it: a count that is a few tokens optimistic
+# costs the first names in the list, which are the ones that matter most.
+_VOCAB_MARGIN = 8
+
+
+def _token_count(text: str) -> int:
+    """Tokens as Whisper counts them, over-estimated when it cannot be sure.
+
+    Neither tokenizer is in worker/requirements.txt, so production may have
+    no way to count exactly. The fallback divides by 2.0 against a measured
+    2.24, which over-counts by about a tenth — and over-counting only trims
+    the list, while under-counting silently throws the head away, which is
+    the bug this function exists to end.
+    """
+    try:
+        # Whisper's own multilingual tokenizer, which is the only exact
+        # answer. tiktoken's gpt2 encoding is close but not the same and
+        # under-counts this vocabulary by about 3%, which is enough to push
+        # the first few names back off the front.
+        from mlx_whisper.tokenizer import get_tokenizer
+
+        return len(get_tokenizer(multilingual=True, language="en",
+                                 task="transcribe").encode(text))
+    except Exception:
+        pass
+    try:
+        import tiktoken
+
+        return int(len(tiktoken.get_encoding("gpt2").encode(text)) * 1.06)
+    except Exception:
+        pass
+    return int(len(text) / 2.0) + 1
 
 
 def _roster_vocab_terms() -> tuple[list[str], list[str]]:
@@ -130,24 +181,46 @@ def _roster_vocab_terms() -> tuple[list[str], list[str]]:
     return teams, players
 
 
+def _fit(parts: list[str], budget: int) -> list[str]:
+    """As many of `parts`, in order, as fit in `budget` tokens joined by ", "."""
+    kept: list[str] = []
+    for part in parts:
+        candidate = ", ".join(kept + [part])
+        if _token_count(candidate) > budget:
+            break
+        kept.append(part)
+    return kept
+
+
 def _build_vocab() -> str:
-    """The prompt string, trimmed to what the decoder will actually read."""
+    """A prompt that FITS, so that all of it is read.
+
+    Team names are not here any more. They cost 169 of the 223 tokens for 48
+    of them, and a mangled team is the one kind of name this desk can already
+    repair after the fact — fix_team_casing and team_spelling_conflicts both
+    run on every card, and "team casing: Loud -> LOUD" is a routine note. A
+    mangled PLAYER handle cannot be repaired: automatic respelling has failed
+    four separate measured times here, most recently when "Lucho" matched
+    "lucio" and "Valeran" matched "valen", both different real players.
+
+    So the budget goes to what nothing downstream can fix. The jargon is gone
+    for the same reason the word-handles were never included: the decoder
+    spells "pistol" and "retake" correctly without being told.
+    """
     try:
-        teams, players = _roster_vocab_terms()
+        _, players = _roster_vocab_terms()
     except Exception as exc:  # a broken roster must not stop transcription
         log.warning("vocab: falling back to the static list (%s)", exc)
-        return f"{_VOCAB_STREAMERS}, {_VOCAB_TAIL}"
+        return ", ".join(_fit([_VOCAB_STREAMERS, _VOCAB_TAIL],
+                               _VOCAB_TOKEN_BUDGET - _VOCAB_MARGIN))
 
-    head = f"{_VOCAB_STREAMERS}, " + ", ".join(teams)
-    room = _VOCAB_CHARS - len(head) - len(_VOCAB_TAIL) - 4
-    kept = []
-    for handle in players:
-        if room - (len(handle) + 2) < 0:
-            break
-        kept.append(handle)
-        room -= len(handle) + 2
-    log.info("vocab: %d teams, %d of %d players", len(teams), len(kept), len(players))
-    return ", ".join([head] + kept + [_VOCAB_TAIL])
+    fixed = f"{_VOCAB_STREAMERS}, {_VOCAB_TAIL}"
+    room = _VOCAB_TOKEN_BUDGET - _VOCAB_MARGIN - _token_count(fixed) - 2
+    kept = _fit(players, max(0, room))
+    vocab = ", ".join([_VOCAB_STREAMERS] + kept + [_VOCAB_TAIL])
+    log.info("vocab: %d of %d players, %d tokens of %d",
+             len(kept), len(players), _token_count(vocab), _VOCAB_TOKEN_BUDGET)
+    return vocab
 
 
 VALORANT_VOCAB = _build_vocab()
