@@ -118,7 +118,11 @@ def cmd_list(conn: sqlite3.Connection) -> None:
         print("Nothing pending.")
         return
     for i, r in enumerate(rows, 1):
-        s = int(r["start_seconds"])
+        # Two seconds early, matching make_cards.py:72, audit.py:543 and the
+        # deck. This printer had the h/m/s shape but not the back-off, so its
+        # links opened on or after the first word while the others opened just
+        # before it — three surfaces, two behaviours.
+        s = max(0, int(r["start_seconds"]) - 2)
         print(f"\n[{i}] {r['id'][:8]}  {r['twitch_login']}  match={r['transcript_confidence']}")
         print(textwrap.indent(r["tweet_draft"], "    "))
         print(f"    {r['vod_url'].split('?')[0]}?t={s//3600}h{(s%3600)//60:02d}m{s%60:02d}s")

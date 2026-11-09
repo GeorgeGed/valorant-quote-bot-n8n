@@ -89,7 +89,19 @@ PLAY_BY_PLAY = re.compile(
     r"through (?:ramps|mid|screens|market)|"
     r"picks? up (?:the|a) (?:kill|frag)|"
     r"that'?s (?:two|three|four) kills|"
-    r"planted|defusing|the spike is|spike down|"
+    # "planted", "defusing", "the spike is" and "spike down" used to be here as
+    # bare alternations. They are not a caster's words — they are the GAME's own
+    # announcer, audible in the audio of every VALORANT stream this desk
+    # harvests, whether the streamer is playing, watching or talking over a
+    # menu. Because this pattern is matched against an 85-second window rather
+    # than the quote, any card cut near a round that ended in a plant was held.
+    # On the 9 November deck that cost three bylines — Sliggy on a transfer
+    # rumour, Subroza on match focus, Yay on what not to eat before playing —
+    # none of which has anything to do with a spike.
+    #
+    # The case this protected against, a streamer reciting play-by-play, is
+    # caught on the quote's OWN text by QUOTED_PLAY_BY_PLAY below, which
+    # requires a named subject beside the live verb. That one is untouched.
     r"clutch(?:es)? (?:it|up)|and (?:he|she|they) (?:gets?|takes?) (?:the|another) one)\b",
     re.I,
 )

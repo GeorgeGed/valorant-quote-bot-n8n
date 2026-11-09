@@ -222,8 +222,41 @@ def test_vod_deep_link_carries_the_seconds_unit(page):
     deck on that. It was wrong: measured against a live partner VOD, both
     "?t=3493s" and "?t=0h58m13s" seek to 3493, and only a bare unitless
     "?t=3493" is dropped. So the unit is the thing worth pinning.
+
+    Twice now. On 9 November I made the same claim again, from the same
+    reasoning — the rest of the desk formats h/m/s, so the deck looked wrong —
+    and a second independent measurement said the same thing: ?t=5505s landed
+    at 5506. The format has never been the defect. This assertion exists to
+    stop a third attempt.
     """
-    assert "(card.vod.includes('youtube') ? '&t=' : '?t=') + t + 's'" in page
+    assert "(card.vod.includes('youtube') ? '&t=' : '?t=')" in page
+    assert "+ 's'" in page
+    assert "'?t=' + t + 's'" not in page, "the link must carry the lead-in margin"
+
+
+def test_vod_deep_link_opens_just_before_the_first_word(page):
+    """Twitch snaps to a keyframe FORWARD, so an exact link starts mid-word.
+
+    Measured: a request for 3493 landed at 3493 and a request for 5505 landed
+    at 5506 — never earlier. make_cards.py:72, audit.py:543 and lib/format.ts
+    all back off two seconds for this reason; the deck did not, so every card
+    George opened from the deck began a word or two in.
+
+    The margin goes on the LINK only. card.at keeps the true start, because the
+    stamp beside the link is what tells him where the quote really begins.
+    """
+    assert "Math.max(0, t - 2) + 's'" in page
+    assert '"at": int(card.get("startSeconds") or 0)' not in page  # not shifted at source
+
+
+def test_vod_deep_link_does_not_staple_a_query_onto_a_query(page):
+    """A vodUrl carrying "?filter=archives" would build "...?filter=archives?t=".
+
+    Twitch ignores that silently and opens at 0:00 — the one failure mode on
+    this path that reports nothing. No URL in today's batch has a query, so
+    this is a latent case, which is exactly when it is cheapest to close.
+    """
+    assert "card.vod.split('?')[0]" in page
 
 
 def test_an_expired_twitch_vod_is_not_offered_as_a_live_link(page):
@@ -625,3 +658,42 @@ def test_the_deck_has_one_field_for_who_is_speaking():
     card, = _payload_for([_card()])
     assert "streamer" not in card
     assert card["speaker"] == "sideshow"
+
+
+def test_a_held_card_bands_stop_whoever_wrote_the_warning():
+    """The flag decides the band, not the wording of the note.
+
+    Two code paths strip a byline. attribution.py says "voice unverified",
+    which _STOP matches. collect_batches.mark_cross_stream_shared_audio says
+    the quote is "also in <someone>'s VOD", which matches neither list — so on
+    the 9 November deck that card banded info, dropped out of the held filter
+    and the held count, and rendered without a flag line.
+
+    It was the one hold of six that was right: florescent and yayster were in
+    the same party, so the same words are in both VODs and neither byline is
+    safe. The quietest card was the dangerous one.
+    """
+    from render_deck import classify_notes
+    cross = "this line is also in yayster's VOD — same audio, shared party"
+    loose = classify_notes({"_warnings": [cross], "voiceUnverified": False})
+    assert loose[0]["band"] == "info"          # prose alone says nothing
+    held = classify_notes({"_warnings": [cross], "voiceUnverified": True})
+    assert held[0]["band"] == "stop"           # the flag does
+
+
+def test_the_flag_does_not_promote_photo_or_check_notes():
+    """Only the warning that caused the hold gets promoted.
+
+    A held card still carries ordinary photo facts ("second image is TenZ").
+    Shouting those too would put the card back where it started: everything
+    loud, so nothing is.
+    """
+    from render_deck import classify_notes
+    out = classify_notes({
+        "voiceUnverified": True,
+        "_warnings": ["voice unverified — co-stream"],
+        "imageWarnings": ["second image is TenZ, the subject of the quote"],
+    })
+    bands = {n["kind"]: n["band"] for n in out}
+    assert bands["flag"] == "stop"
+    assert bands["photo"] == "info"

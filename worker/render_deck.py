@@ -207,8 +207,26 @@ def note_label(text: str) -> str:
     return ""
 
 
-def note_band(text: str, kind: str) -> str:
+def note_band(text: str, kind: str, held: bool = False) -> str:
+    """How loud this note should be. `held` is the card's own voiceUnverified.
+
+    The band used to be read entirely out of the note's PROSE. That works until
+    two code paths write the same kind of warning in different words, which is
+    what happened on the 9 November deck: five bylines were stripped by
+    attribution.py, whose wording contains "voice unverified" and bands stop,
+    while the sixth was stripped by collect_batches.mark_cross_stream_shared_
+    audio, whose wording ("also in yayster's VOD") matches neither list. That
+    card banded info. It was excluded from the held filter, left out of the
+    held count, and shown without a flag line — and it was the ONE hold of the
+    six that was correct, a shared party where two streamers' audio carries the
+    same words.
+
+    So the flag now decides, and the prose only refines. A card the desk could
+    not attribute is a stop whatever words the warning happens to use.
+    """
     text = text or ""
+    if held and kind == "flag":
+        return "stop"
     if _NOT_A_PROBLEM.search(text):
         return "info"
     if _ASIDE.match(text) or _ALREADY_FIXED.match(text):
@@ -241,6 +259,10 @@ def classify_notes(card: dict) -> list[dict]:
     that should decide whether a card counts as ready to post.
     """
     out: list[dict] = []
+    # Whatever wrote the warning, a card whose speaker could not be confirmed
+    # bands stop. See note_band: the sixth hold on the 9 November deck came
+    # from a different code path with different wording and banded info.
+    held = bool(card.get("voiceUnverified"))
     for kind, notes in (("check", card.get("verify")),
                         ("photo", card.get("imageWarnings")),
                         ("flag", card.get("_warnings"))):
@@ -260,7 +282,7 @@ def classify_notes(card: dict) -> list[dict]:
             out.append({"kind": settled, "label": head.strip(),
                         "rest": rest.strip(), "full": text,
                         "short": note_label(text) or head.strip()[:40],
-                        "band": note_band(text, settled)})
+                        "band": note_band(text, settled, held)})
     return out
 
 
@@ -1089,7 +1111,19 @@ function cardEl(card) {
   // VOD: "?t=3493s" seeks to 3493, "?t=0h58m13s" seeks to 3493, and only a
   // bare unitless "?t=3493" is ignored. The timestamp was never why these
   // links failed — see vodGone below for what actually breaks them.
-  const link = card.vod + (card.vod.includes('youtube') ? '&t=' : '?t=') + t + 's';
+  // Back off two seconds, the way make_cards.py:72 and lib/format.ts:54 both
+  // do. Twitch snaps to a keyframe and measurement says it snaps FORWARD, never
+  // back (3493 landed at 3493, 5505 at 5506), so a link built on the exact start
+  // opens at or after the first word and the quote begins mid-sentence. The
+  // visible stamp above keeps the true start — only the link moves.
+  //
+  // Strip an existing query on the Twitch branch, as make_cards.py:72 does. No
+  // VOD in today's batch carries one, but a url arriving with "?filter=archives"
+  // would otherwise build "...?filter=archives?t=5505s", which Twitch ignores
+  // silently — the one failure mode here that gives no error.
+  const base = card.vod.includes('youtube') ? card.vod : card.vod.split('?')[0];
+  const link = base + (card.vod.includes('youtube') ? '&t=' : '?t=')
+    + Math.max(0, t - 2) + 's';
   // Twitch deletes a partner's past broadcasts after 60 days, and the deck
   // offered a confident "Hear it said" link to all of them regardless.
   // Measured 8 November: of the 21 distinct Twitch VODs across every batch on

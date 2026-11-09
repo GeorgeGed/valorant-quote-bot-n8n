@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import pytest
 
-from attribution import voice_is_uncertain, window_text
+from attribution import PLAY_BY_PLAY, voice_is_uncertain, window_text
 
 # --- real windows from the 2026-08-30 run -----------------------------------
 
@@ -129,3 +129,51 @@ def test_window_covers_before_and_after_the_quote():
 def test_a_quote_at_the_very_start_does_not_crash():
     words = [{"text": "hello", "start": 0.0}]
     assert "hello" in window_text(words, 0.0)
+
+
+def test_the_games_own_announcer_is_not_a_caster():
+    """"Planted", "defusing", "spike down" are VALORANT's voice, not a human's.
+
+    They were bare alternations in PLAY_BY_PLAY, which is matched against an
+    85-second window rather than the quote, so a card cut anywhere near a round
+    that ended in a plant lost its byline. On the 9 November deck that held
+    three: Sliggy on a transfer rumour, Subroza on match focus, Yay on what not
+    to eat before playing. None mentions a spike; all three sat near one.
+
+    Every VALORANT stream has this audio in it, so the detector fired on the one
+    thing common to the entire corpus.
+    """
+    for game_audio in ("the spike is down and they are defusing",
+                       "planted B, two players left",
+                       "spike down, round over"):
+        assert not PLAY_BY_PLAY.search(game_audio), game_audio
+
+
+def test_a_human_calling_the_game_is_still_caught():
+    """The real case — a person narrating play — keeps its detector.
+
+    This is the card the alternation was added for: a named subject beside a
+    live verb. Removing the game's own vocabulary must not reopen it.
+    """
+    assert PLAY_BY_PLAY.search(
+        "Tway is holding that line to C Mountain and picks up the kill")
+    assert PLAY_BY_PLAY.search("and he takes another one")
+    assert PLAY_BY_PLAY.search("back into the site")
+
+
+def test_the_six_held_cards_do_not_trip_any_detector_on_their_own_words():
+    """Every hold on the 9 November deck came from audio AROUND the quote.
+
+    Not one of the six quotes trips a detector on its own text, which is what
+    made them worth re-examining: the evidence was never in the published words.
+    """
+    quotes = [
+        "Apparently this leaker is pretty consistently correct. Mate.",
+        "I'm not gonna lie matches like matches level of focus.",
+        "Don't eat pasta before you play Valorant.",
+        "Like, TenZ going to T1 is already nuts enough.",
+        "I think you should play Hush.",
+        "They do not make it look broken bro",
+    ]
+    for q in quotes:
+        assert not PLAY_BY_PLAY.search(q), q
