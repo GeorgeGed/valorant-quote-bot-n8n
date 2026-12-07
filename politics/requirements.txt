@@ -1,0 +1,22 @@
+# Everything the politics lane needs, installed into politics/.venv only:
+#   uv venv politics/.venv --python 3.11
+#   uv pip install --python politics/.venv/bin/python -r politics/requirements.txt
+openai>=1.40,<3
+numpy>=1.26,<2.3
+pillow>=10.3
+opencv-python>=4.9,<5
+pytest>=8,<10
+scikit-learn>=1.4,<2
+scipy>=1.11,<2
+soundfile>=0.12,<1
+
+# Speaker embeddings: speechbrain/spkrec-ecapa-voxceleb, open, no token needed.
+# torchaudio 2.9 removed the backend probing speechbrain 1.0 calls at import,
+# so torch and torchaudio are held below it, and in step with each other.
+torch>=2.4,<2.9
+torchaudio>=2.4,<2.9
+speechbrain>=1.0.2,<1.1
+# speechbrain 1.0.3 imports requests without declaring it.
+requests>=2.31,<3
+# speechbrain 1.0.3 passes use_auth_token, which huggingface_hub 1.0 removed.
+huggingface_hub>=0.23,<1
