@@ -20,19 +20,22 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import video_sources  # noqa: E402
+
 BUCKET = os.environ.get("VQD_STATE_BUCKET", "polymarketval-quote-state")
 PREFIX = "youtube"
-# The launchd agent sets no environment, so this default IS the Mac's fetch list.
-# PedroRomero1 left it on 9 November 2026; without that the Mac would keep paying
-# for ~34 hours a season of audio the cloud no longer reads.
-CHANNELS = [c.strip() for c in os.environ.get(
-    "VQD_CLIP_CHANNELS", "AloneVal,ValoCook,newsval,alotalksesports").split(",") if c.strip()]
+# The fetch list is config/video_sources.json, shared with the cloud job (13 Nov 2026: one list, so
+# a source cannot be fetched and never read, or read and never fetched). PedroRomero1 left it on
+# 9 November 2026. The bucket prefix stays "youtube/" for every platform: the job mounts it as is.
+SOURCES = video_sources.load()
 PER_CHANNEL = int(os.environ.get("VQD_INBOX_PER_CHANNEL", "15"))
 MIN_SECONDS = 45
 MAX_SECONDS = int(os.environ.get("VQD_MAX_CLIP_SECONDS", "5400"))
@@ -57,20 +60,41 @@ def run(cmd: list[str], timeout: int = 600) -> str:
     return proc.stdout
 
 
-def uploads(channel: str) -> list[dict]:
-    out = run(YTDLP + ["--flat-playlist", "--playlist-end", str(PER_CHANNEL),
-                       "--print", "%(id)s\t%(duration)s\t%(title)s",
-                       f"https://www.youtube.com/@{channel}/videos"], timeout=180)
-    clips = []
+def uploads(source: dict) -> list[dict]:
+    """Recent uploads with id, length, title, page URL and (when knowable) upload date."""
+    platform = source["platform"]
+    fields = "%(id)s\t%(duration)s\t%(upload_date)s\t%(timestamp)s\t%(webpage_url)s\t%(playlist_channel_id)s\t%(title)s"
+    # The flat listing has no dates on YouTube unless asked for an approximate one ("3 days ago"),
+    # and without a date every recent upload was downloaded only to be thrown away as too old: fine
+    # for four quiet channels, not for forty busy ones. The exact date is re-checked after download.
+    extra = ["--extractor-args", "youtubetab:approximate_date"] if platform == "youtube" else []
+    out = run(YTDLP + ["--flat-playlist", "--playlist-end", str(PER_CHANNEL), *extra, "--print", fields,
+                       video_sources.page_url(source)], timeout=180)
+    clips, channel_id = [], ""
     for line in out.splitlines():
-        parts = line.split("\t")
-        if len(parts) != 3:
+        parts = line.split("\t", 6)
+        if len(parts) != 7:
             continue
+        vid, dur, udate, ts, page, chan, title = parts
+        channel_id = channel_id or (chan if chan != "NA" else "")
         try:
-            seconds = int(float(parts[1]))
+            seconds = int(float(dur))
         except ValueError:
             seconds = 0
-        clips.append({"id": parts[0], "seconds": seconds, "title": parts[2]})
+        date = udate if udate not in ("NA", "") else ""
+        if not date and ts not in ("NA", ""):
+            try:
+                date = datetime.fromtimestamp(float(ts), timezone.utc).strftime("%Y%m%d")
+            except (ValueError, OSError):
+                date = ""
+        if platform == "youtube":
+            page = f"https://www.youtube.com/watch?v={vid}"
+            key = vid
+        else:
+            key = f"{platform}-{vid}"
+            if page in ("NA", ""):
+                continue
+        clips.append({"id": key, "seconds": seconds, "title": title, "url": page, "date": date})
     return clips
 
 
@@ -85,8 +109,11 @@ def already_uploaded(channel: str) -> set[str]:
 
 
 def fetch(channel: str, clip: dict, workdir: Path) -> dict:
-    url = f"https://www.youtube.com/watch?v={clip['id']}"
-    out = run(YTDLP + ["--no-simulate", "--no-progress", "-j", "-f", "bestaudio/best",
+    url = clip.get("url") or f"https://www.youtube.com/watch?v={clip['id']}"
+    # Audio when the site offers it separately (YouTube); otherwise the smallest file that has
+    # sound (a Twitch clip or a TikTok is one muxed video).
+    out = run(YTDLP + ["--no-simulate", "--no-progress", "-j",
+                       "-f", "bestaudio/worst[acodec!=none]/best",
                        "-o", str(workdir / f"{clip['id']}.%(ext)s"), url], timeout=1800)
     info = json.loads(out.strip().splitlines()[-1])
     cutoff = (datetime.now(timezone.utc) - timedelta(days=MAX_AGE_DAYS)).strftime("%Y%m%d")
@@ -106,6 +133,9 @@ def fetch(channel: str, clip: dict, workdir: Path) -> dict:
         "description": info.get("description") or "",
         "uploadDate": info.get("upload_date") or "",
         "audio": audio.name,
+        # The page the audio came from: the cloud uses it as the card's source link and as the
+        # audio cache key, so non-YouTube sources never send the job to YouTube.
+        "url": url,
         "fetchedAt": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
     meta_path = workdir / f"{clip['id']}.json"
@@ -118,31 +148,52 @@ def fetch(channel: str, clip: dict, workdir: Path) -> dict:
     return meta
 
 
+def publish_source_list() -> None:
+    """Put the list this Mac fetches next to the audio, where the cloud job reads it (video_sources)."""
+    src = video_sources.CONFIG
+    if not src.is_file():
+        return
+    try:
+        run(["gcloud", "storage", "cp", str(src), f"gs://{BUCKET}/{PREFIX}/_sources.json"], timeout=120)
+    except Exception as exc:  # noqa: BLE001 - the job falls back to its own copy
+        log(f"could not publish the source list: {str(exc)[:200]}")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--dry-run", action="store_true", help="list what would be fetched and stop")
-    ap.add_argument("--channels", nargs="*", default=CHANNELS)
+    ap.add_argument("--channels", nargs="*", default=None,
+                    help="only these source folders (default: every source in config/video_sources.json)")
     ap.add_argument("--limit", type=int, default=0, help="stop after this many fetches (testing)")
     args = ap.parse_args()
 
+    sources = [s for s in SOURCES if not args.channels or s["folder"] in args.channels]
+    if not args.dry_run:
+        publish_source_list()
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=MAX_AGE_DAYS)).strftime("%Y%m%d")
     fetched = failed = 0
     with tempfile.TemporaryDirectory(prefix="yt-inbox-") as tmp:
         workdir = Path(tmp)
-        for channel in args.channels:
+        for source in sources:
+            channel = source["folder"]
             try:
-                clips = uploads(channel)
+                clips = uploads(source)
                 have = already_uploaded(channel)
-            except Exception as exc:  # noqa: BLE001 - one channel cannot stop the rest
-                log(f"@{channel}: lookup failed: {str(exc)[:200]}")
+            except Exception as exc:  # noqa: BLE001 - one source cannot stop the rest
+                log(f"{channel}: lookup failed: {str(exc)[:200]}")
                 failed += 1
                 continue
             new = [c for c in clips if c["id"] not in have and MIN_SECONDS <= c["seconds"] <= MAX_SECONDS]
-            log(f"@{channel}: {len(clips)} recent, {len(new)} new to fetch")
-            for clip in new:
+            # Known-old uploads are dropped BEFORE downloading; an unknown date is fetched and checked.
+            # One day of slack: YouTube's listing date is approximate. fetch() checks the exact date.
+            slack = (datetime.strptime(cutoff, "%Y%m%d") - timedelta(days=1)).strftime("%Y%m%d")
+            fresh = [c for c in new if not c["date"] or c["date"] >= slack]
+            log(f"{channel}: {len(clips)} recent, {len(new)} new, {len(fresh)} inside {MAX_AGE_DAYS} days")
+            for clip in fresh:
                 if args.limit and fetched >= args.limit:
                     break
                 if args.dry_run:
-                    log(f"  would fetch {clip['id']} {clip['seconds']}s {clip['title'][:60]}")
+                    log(f"  would fetch {clip['id']} {clip['seconds']}s {clip['date'] or '?'} {clip['title'][:60]}")
                     continue
                 try:
                     meta = fetch(channel, clip, workdir)

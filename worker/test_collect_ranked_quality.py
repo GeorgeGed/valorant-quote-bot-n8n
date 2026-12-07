@@ -913,3 +913,14 @@ def test_an_unweighted_speaker_is_exactly_as_before():
     from pipeline import speaker_weight
     from config import Config
     assert speaker_weight(Config(), "sliggytv") == 1.0
+
+
+def test_long_cards_are_not_sunk_below_the_blue_verified_length():
+    """14 Nov 2026: 38 of George's 44 quote posts ran over 280 characters (he is
+    Blue-verified). Only a card longer than anything he posts goes to the end."""
+    import collect_batches as cb
+    a = {"tweetDraft": "x" * 400, "_score": 2.0}
+    b = {"tweetDraft": "x" * 120, "_score": 1.0}
+    huge = {"tweetDraft": "x" * 900, "_score": 9.0}
+    out = cb.apply_final_priority([b, huge, a])
+    assert out == [a, b, huge]

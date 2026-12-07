@@ -386,8 +386,11 @@ def cycle() -> dict:
     """Process whatever finished since the last run, and nothing else.
 
     It never builds, sends or stamps a deck. A deck built here would be seen by nobody, yet it would move
-    the watermark and hide these very cards from the morning. YouTube clips wait for the 05:30 run too,
-    because the morning deck only reads clips cut on its own day.
+    the watermark and hide these very cards from the morning.
+
+    YouTube and the other video sources are cut here too (13 Nov: George wants ~100 quotes a morning, and
+    one 12-minute pass at 05:30 cannot cut a day of clips). The morning deck collects every clip batch
+    cut since the last deck through the clip log, so nothing cut here is lost or shown twice.
     """
     started = datetime.now(timezone.utc)
     summary: dict = {"started_at": started.isoformat(timespec="seconds"), "mode": "cycle"}
@@ -409,6 +412,7 @@ def cycle() -> dict:
         client = lw.TwitchClient(client_id, secret)
         cycle_result = lw.run_orchestration_cycle(client, lw.load_state(), 0)
         summary["cycle"] = {k: (len(v) if isinstance(v, list) else v) for k, v in cycle_result.items()}
+        summary["youtube"] = youtube_pass()
         summary["drain"] = drain_everything(until=started + timedelta(minutes=CYCLE_BUDGET_MINUTES))
         # Only a finished cycle is saved. A crashed one leaves the old state, so its VODs are simply
         # picked up again next time instead of being half-recorded.

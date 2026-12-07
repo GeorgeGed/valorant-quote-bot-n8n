@@ -2299,25 +2299,71 @@ def run_clip_prepass(state: dict, now: datetime | None = None) -> list[Path]:
     fresh["clipPrepassOn"] = state["clipPrepassOn"]
     fresh["clipBatches"] = [str(p) for p in produced]
     fresh["clipPrepassAt"] = datetime.now(timezone.utc).isoformat()
+    # Every pass's batches, not just the latest pass's. The clip pass now runs
+    # in the daytime cycles too (George, 13 Nov: wake up to ~100 quotes), and
+    # clipBatches is overwritten by each pass, so a clip cut at 14:00 would
+    # have vanished by the 17:00 pass. clip_batches() reads this log back for
+    # everything cut since the last deck. Three days is longer than any gap
+    # between decks; older entries are dropped.
+    fresh["clipLog"] = _prune_clip_log(fresh.get("clipLog", [])) + [
+        {"path": str(p), "at": fresh["clipPrepassAt"]} for p in produced]
     save_state(fresh)
     state.update({k: fresh[k] for k in
-                  ("clipBatches", "clipPrepassAt", "clipPrepassOn")})
+                  ("clipBatches", "clipPrepassAt", "clipPrepassOn", "clipLog")})
 
     log.info("clip pre-pass: %d batch(es) in %.0f min",
              len(produced), (time.monotonic() - started) / 60)
     return produced
 
 
+CLIP_LOG_DAYS = 3
+
+
+def _prune_clip_log(entries: list) -> list:
+    keep = []
+    floor = datetime.now(timezone.utc) - timedelta(days=CLIP_LOG_DAYS)
+    for entry in entries or []:
+        try:
+            when = datetime.fromisoformat(entry["at"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if when.tzinfo is None:
+            when = when.replace(tzinfo=timezone.utc)
+        if when >= floor:
+            keep.append(entry)
+    return keep
+
+
 def clip_batches(state: dict, now: datetime | None = None) -> list[Path]:
-    """Today's clip batches, or nothing. Never yesterday's.
+    """The clip batches this deck should carry: everything cut since the last
+    deck, and never anything older.
 
     A stale batch file on /tmp outlives the day that produced it, and a clip
-    card looks identical whether it was cut this morning or last week.
+    card looks identical whether it was cut this morning or last week. So the
+    morning pre-pass's own list counts only on its own day (clipPrepassOn), and
+    batches cut by the daytime cycles count only when the clip log stamps them
+    after the delivery cutoff, the same watermark the Twitch batches use: a
+    clip cut at 14:00 yesterday belongs to this morning's deck, one cut before
+    yesterday's deck went out already had its turn.
     """
-    if state.get("clipPrepassOn") != (now or datetime.now()).strftime("%Y-%m-%d"):
-        return []
-    return [p for p in (Path(s) for s in state.get("clipBatches", []))
-            if p.exists()]
+    clock = now or datetime.now()
+    out: list[Path] = []
+    if state.get("clipPrepassOn") == clock.strftime("%Y-%m-%d"):
+        out = [p for p in (Path(s) for s in state.get("clipBatches", [])) if p.exists()]
+    log_entries = state.get("clipLog") or []
+    if log_entries:
+        cutoff = delivery_period_cutoff(state, OVERNIGHT_HOURS, clock)
+        for entry in log_entries:
+            try:
+                when = datetime.fromisoformat(entry["at"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            if when.tzinfo is None:
+                when = when.replace(tzinfo=timezone.utc)
+            path = Path(entry.get("path", ""))
+            if when >= cutoff and path.exists() and path not in out:
+                out.append(path)
+    return out
 
 
 def deliver(state: dict, force: bool = False,

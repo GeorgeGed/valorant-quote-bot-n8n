@@ -29,6 +29,7 @@ from posted import drop_posted  # noqa: E402
 from agents import alternation as _agent_alternation  # noqa: E402
 import newsbeat  # noqa: E402
 from safety import is_low_value_ranked_play  # noqa: E402
+from topic import not_a_card_subject, pub_game_or_cosmetics  # noqa: E402
 from tweet_compose import TWEET_LIMIT, weighted_length as weighted_tweet_length  # noqa: E402
 from substance import (  # noqa: E402
     crosses_into_live_comms,
@@ -1069,6 +1070,9 @@ def collection_score(quote: dict, evidence: float, streamer: str = "") -> float:
     return round(score, 4)
 
 
+POSTABLE_LIMIT = 700
+
+
 def apply_final_priority(quotes: list[dict]) -> list[dict]:
     """Order only already-eligible, de-duped, posted-filtered, capped cards."""
     for quote in quotes:
@@ -1104,9 +1108,13 @@ def apply_final_priority(quotes: list[dict]) -> list[dict]:
     # than stamped on, because a key persisted into the batch files that no
     # reader ever reads is how the `_warnings` field came to be set and never
     # displayed.
+    # 14 Nov 2026: the bar is no longer 280. @PolymarketVAL is Blue-verified and
+    # posts long: 38 of George's 44 quote posts (2-13 Nov) ran over 280, his
+    # longest 691, and the 280 key pushed 25 of his 41 picks into the bottom
+    # block. Only a card longer than anything he has posted sinks now.
     def _unpostable(item: dict) -> bool:
         draft = item.get("tweetDraft") or ""
-        return weighted_tweet_length(draft) > TWEET_LIMIT
+        return weighted_tweet_length(draft) > POSTABLE_LIMIT
 
     quotes.sort(key=lambda item: (_unpostable(item), -item.get("_score", 0.0)))
     return quotes
@@ -1636,6 +1644,241 @@ def mark_cross_stream_shared_audio(
     return False
 
 
+# ---------------------------------------------------------------------------
+# 28 November 2026. "a lot of random duplicates".
+#
+# The deck of 28 November had 163 cards and George called a lot of them
+# duplicates. They were mostly one stretch of speech cut into two or three
+# cards: Yay on Breach at 4:02:17, 4:02:46 and 4:02:56; Marved on player egos at
+# 0:38:52 and 0:39:07; Sliggy on Demon1 at 0:00:49 and 0:01:05. Each card's
+# "Next in the VOD" box then shows the following card's words, so he read the
+# same sentences twice.
+#
+# Nothing else here can catch them. dedupe_matches drops overlapping spans only,
+# stitch.py joins takes only within 8 seconds and 3 bridging words (longer
+# bridges were measured to be a co-host), and the word, phrase and take gates
+# compare wording. Two halves of one thought share almost no words: the 13
+# pairs on that deck scored 0.04 to 0.24 word overlap against a 0.5 threshold.
+# They became common on 25 November, when the per-VOD cap went from 40 to 120
+# and the prompt stopped asking for only the two best quotes per window.
+#
+# So this gate asks where the quote sits in the VOD, not what it says. Two cards
+# from the same batch whose spans overlap, or sit at most PASSAGE_GAP_SECONDS
+# apart with at most PASSAGE_BRIDGE_WORDS transcript words between them, are one
+# passage (passage_groups chains them), and only the strongest card of the
+# passage keeps the slot. The loop runs in score order, so the survivor is the
+# better-ranked cut. When it is the earlier one, the dropped words still show in
+# its "Next in the VOD" box.
+#
+# MEASURED on 139 VOD batches (VOD ids from 2925000000, 1,815 quotes), first as
+# pairs judged in rank order:
+#
+#   gap <= 8s,  bridge <= 10 words    52 dropped  2.9%
+#   gap <= 15s, bridge <= 15 words    94 dropped  5.2%
+#   gap <= 20s, bridge <= 25 words   142 dropped  7.8%   <- chosen
+#   gap <= 30s, bridge <= 40 words   191 dropped 10.5%
+#
+# Grouped into passages at the chosen line, 158 dropped (8.7%).
+#
+# A read of 10 random drops from each band found the same passage in about 6,
+# 7 and 8 of 10 up to 20s and 25 words, and about 3 of 10 in the 30s band. The
+# 30s band is where a streamer moves to the next chat question, so it stays out.
+# The cost is real: about a third of the drops are a separate take that
+# happened to follow straight on. George asked for fewer duplicates on a deck
+# that had grown from about 40 cards to 163, so that cost is accepted. Each
+# drop is reported in full in the job log.
+PASSAGE_GAP_SECONDS = 20.0
+PASSAGE_BRIDGE_WORDS = 25
+
+
+def transcript_spans(data: dict) -> list[tuple[float, float]]:
+    """Every transcribed word in a batch as (start, end), each counted once.
+
+    The stored segments are per chunk, and chunks overlap on purpose, so a word
+    near a chunk boundary can appear twice. Rounded starts collapse the copies.
+    """
+    seen: set[float] = set()
+    spans: list[tuple[float, float]] = []
+    for segment in data.get("transcript_segments") or []:
+        for word in segment.get("words") or []:
+            try:
+                start = float(word.get("start"))
+                end = float(word.get("end"))
+            except (TypeError, ValueError):
+                continue
+            key = round(start, 1)
+            if key in seen:
+                continue
+            seen.add(key)
+            spans.append((start, end))
+    spans.sort()
+    return spans
+
+
+def _clock(seconds: object) -> str:
+    try:
+        total = int(float(seconds))
+    except (TypeError, ValueError):
+        return "?"
+    return f"{total // 3600}:{total % 3600 // 60:02d}:{total % 60:02d}"
+
+
+def _quote_span(quote: dict) -> tuple[float, float] | None:
+    try:
+        start = float(quote.get("startSeconds"))
+        end = float(quote.get("endSeconds"))
+    except (TypeError, ValueError):
+        return None
+    if end <= start:
+        return None
+    return (start, end)
+
+
+def bridge_words(words: list[tuple[float, float]], after: float, before: float) -> int:
+    """Transcribed words wholly inside the gap between two cards."""
+    return sum(1 for start, end in words if start >= after - 0.01 and end <= before + 0.01)
+
+
+def same_passage(
+    first: dict,
+    second: dict,
+    words: list[tuple[float, float]] | None,
+    max_gap: float = PASSAGE_GAP_SECONDS,
+    max_bridge: int = PASSAGE_BRIDGE_WORDS,
+) -> tuple[float, int] | None:
+    """(gap, bridge) when two cards from one batch are one stretch of speech.
+
+    Without a transcript to count the bridge, only overlapping spans count.
+    """
+    a, b = _quote_span(first), _quote_span(second)
+    if a is None or b is None:
+        return None
+    if b[0] < a[0]:
+        a, b = b, a
+    gap = b[0] - a[1]
+    if gap > max_gap:
+        return None
+    if gap < 0:
+        return (gap, 0)
+    if not words:
+        return None
+    bridge = bridge_words(words, a[1], b[0])
+    return (gap, bridge) if bridge <= max_bridge else None
+
+
+def passage_groups(
+    pool: list[dict],
+    words_by_batch: dict[str, list[tuple[float, float]]],
+) -> dict[int, tuple[str, int]]:
+    """id(card) -> (batch, passage number), for every card that has a span.
+
+    Walked in VOD order, a card joins the open passage when it is the same
+    stretch of speech as ANY card already in it, so a run of cuts is one
+    passage even when the two ends are far apart. Yay's Breach rant on
+    28 November was cut at 4:02:17, 4:02:46 and 4:02:56: the third starts 27s
+    after the first ends, past the line, but 5 words after the second.
+
+    Grouping first and choosing second is what lets the loop keep the
+    strongest card of the passage whichever position it holds. Measured on the
+    same 139 batches: 1,514 cards alone, 131 pairs, 10 runs of three, one of
+    four and one of five (zikz, 92s of one analysis), 158 cards dropped (8.7%).
+    """
+    by_batch: dict[str, list[dict]] = {}
+    for card in pool:
+        if _quote_span(card) is not None:
+            by_batch.setdefault(card.get("_batch", ""), []).append(card)
+    groups: dict[int, tuple[str, int]] = {}
+    for batch, cards in by_batch.items():
+        words = words_by_batch.get(batch)
+        cards.sort(key=lambda c: float(c["startSeconds"]))
+        number = 0
+        current: list[dict] = []
+        for card in cards:
+            if current and any(same_passage(m, card, words) for m in current):
+                current.append(card)
+            else:
+                number += 1
+                current = [card]
+            groups[id(card)] = (batch, number)
+    return groups
+
+
+# The second half of the same complaint. After the passage gate, eleven pairs
+# on the 28 November deck were still one take said twice inside a minute or
+# so, with somebody else talking in between: Sliggy "a big Jett believer on
+# this map" at 4:05:01 and "on Ascent as well" at 4:05:51; Sideshow on Liquid
+# and Verno at 1:53:29 and on the Liquid roster at 1:53:50; zikz on Chamber on
+# Bind at 3:45:40 and 3:47:04. Their words overlap 0.04 to 0.27.
+#
+# take_key exempts any card naming a team or player, on purpose: two different
+# criticisms of PRX are two cards when they come an hour apart. Inside
+# SAME_MINUTE_SECONDS of each other in one VOD, with the same named team,
+# player, agent, map or gun in both quotes, they are the speaker still on that
+# subject, and the stronger card keeps the slot.
+#
+# MEASURED on the same 139 batches, after the passage gate: 31 of 1,815 quotes
+# dropped (1.7%). A read of 24 random drops found the same take in about 16;
+# the rest were a different point about the same subject (Neon unkillable /
+# Kankan won Champs on Neon). Each drop is reported in the job log.
+SAME_MINUTE_SECONDS = 90.0
+
+
+def named_things(text: str, speaker: str = "") -> frozenset[str]:
+    """Every named team, player, agent, map and gun in a quote, as keys."""
+    from editorial import find_person, named_player_handles
+    from topic import _team_patterns
+
+    found: set[str] = set()
+    for name, pattern, names_the_thing in SUBJECTS:
+        if not names_the_thing:
+            continue
+        for hit in pattern.finditer(text):
+            word = hit.group(0).lower()
+            found.add(f"{name}:{SUBJECT_ALIAS.get(word, word)}")
+    for pattern in _team_patterns():
+        hit = pattern.search(text)
+        if hit:
+            found.add("team:" + hit.group(0).lower())
+    try:
+        handles = {h.lower() for h in named_player_handles(text)}
+        me = find_person(speaker or "")
+    except Exception:  # a roster read must never decide a card on its own
+        handles, me = set(), None
+    mine = {(speaker or "").lower()}
+    if me:
+        mine |= {me.handle.lower(), *(a.lower() for a in me.aliases)}
+    found |= {"player:" + h for h in handles - mine}
+    return frozenset(found)
+
+
+def same_minute_owner(
+    quote: dict,
+    things: frozenset[str],
+    seen: list[tuple[dict, frozenset[str]]],
+    window: float = SAME_MINUTE_SECONDS,
+) -> tuple[dict, frozenset[str]] | None:
+    """The kept card from this VOD, inside `window`, naming the same thing."""
+    if not things:
+        return None
+    try:
+        start = float(quote.get("startSeconds"))
+    except (TypeError, ValueError):
+        return None
+    for other, other_things in seen:
+        if other.get("_batch") != quote.get("_batch"):
+            continue
+        try:
+            other_start = float(other.get("startSeconds"))
+        except (TypeError, ValueError):
+            continue
+        if abs(other_start - start) > window:
+            continue
+        shared = things & other_things
+        if shared:
+            return (other, shared)
+    return None
+
+
 def cap_per_streamer(quotes: list[dict], limit: int,
                      weights: dict[str, float] | None = None) -> tuple[list[dict], list[str]]:
     """Keep at most `limit` cards from any one speaker. Returns (kept, dropped).
@@ -1712,6 +1955,8 @@ def main() -> int:
     # from `skipped`, which is about individual cards.
     batch_warnings: list[str] = []
     audited_posting_fields: dict[int, tuple[str, str]] = {}
+    # Word timings per batch, for the same-passage gate.
+    batch_words: dict[str, list[tuple[float, float]]] = {}
 
     for name in args.batches:
         path = Path(name)
@@ -1734,6 +1979,7 @@ def main() -> int:
         # pipeline already recorded why; carry it through.
         for note in data.get("warnings") or []:
             batch_warnings.append(f"{streamer} ({path.name}): {note}")
+        batch_words[path.name] = transcript_spans(data)
         for index, quote in enumerate(data.get("quotes", []), 1):
             if index in rejected:
                 skipped.append(
@@ -1803,6 +2049,15 @@ def main() -> int:
             if off_topic:
                 skipped.append(
                     f"{path.name} #{index} (off topic: {off_topic_why})"
+                )
+                continue
+            # George, 25 Nov 2026: ranked and skins talk is not a card. Re-run on every
+            # batch so cards built before the rule never reach a deck either.
+            off_subject = not_a_card_subject(quote.get("subject") or "")
+            pub, pub_why = pub_game_or_cosmetics(body, quote.get("leadIn") or "", streamer)
+            if off_subject or pub:
+                skipped.append(
+                    f"{path.name} #{index} (off subject: {off_subject or pub_why})"
                 )
                 continue
 
@@ -1933,6 +2188,11 @@ def main() -> int:
     # lines. A repeated take is a card George would otherwise have seen, so
     # every one of these is named in full.
     dropped_repeats: list[str] = []
+    dropped_passages: list[str] = []
+    passages = passage_groups(pool, batch_words)
+    passage_keeper: dict[tuple[str, int], dict] = {}
+    minute_seen: list[tuple[dict, frozenset[str]]] = []
+    dropped_minutes: list[str] = []
 
     for quote in pool:
         body = quote["verbatimQuote"].strip()
@@ -1965,7 +2225,29 @@ def main() -> int:
                 f"card: {body[:80]}"
             )
             continue
+        group = passages.get(id(quote))
+        keeper = passage_keeper.get(group) if group else None
+        if keeper is not None:
+            dropped_passages.append(
+                f"{quote['_streamer']} {_clock(quote.get('startSeconds'))} is the same "
+                f"passage as the stronger card at {_clock(keeper.get('startSeconds'))}: "
+                f"{body[:80]}"
+            )
+            continue
+        things = named_things(body, quote["_streamer"])
+        minute = same_minute_owner(quote, things, minute_seen)
+        if minute:
+            keeper, shared = minute
+            dropped_minutes.append(
+                f"{quote['_streamer']} {_clock(quote.get('startSeconds'))} is the same "
+                f"subject ({', '.join(sorted(shared))}) as the stronger card at "
+                f"{_clock(keeper.get('startSeconds'))}: {body[:80]}"
+            )
+            continue
+        minute_seen.append((quote, things))
         exact_seen[key] = quote["_streamer"]
+        if group:
+            passage_keeper[group] = quote
         prints.append((fp, quote["_streamer"]))
         phrase_prints.append((body, quote["_streamer"]))
         takes.append((take, quote["_streamer"]))
@@ -2027,6 +2309,10 @@ def main() -> int:
             print(f"    {note}")
     for note in dropped_repeats:
         print(f"  REPEATED TAKE {note}")
+    for note in dropped_passages:
+        print(f"  SAME PASSAGE {note}")
+    for note in dropped_minutes:
+        print(f"  SAME SUBJECT {note}")
     for note in skipped:
         print(f"  SKIPPED {note}")
     for note in batch_warnings:

@@ -855,3 +855,53 @@ def test_the_json_is_taken_after_the_filters_not_before(tmp_path):
     emit = src.index("args.emit_json")
     assert src.index("drop_stale") < emit, "emit must follow the stale filter"
     assert src.index("voiceUnverified") < emit, "emit must follow the reorder"
+
+
+# ------------------------------------------------- when the source went up
+
+def test_the_deck_says_when_a_clip_was_uploaded(tmp_path, monkeypatch):
+    """The Quote Desk keeps a YouTube card for three days from its upload.
+
+    A YouTube card has no closing "[Source, Mon DD]" line, so without this
+    field the desk had no date for any of the 57 YouTube cards on 14 Nov 2026
+    and dropped them all the next morning.
+    """
+    from render_deck import card_payload
+    monkeypatch.delenv("VQD_YOUTUBE_INBOX", raising=False)
+    render_deck._inbox_uploads.cache_clear()
+    try:
+        payload = card_payload([
+            _card(vodUrl="https://www.youtube.com/watch?v=wkcNt9ArJRc",
+                  sourceKind="clip", clipUploaded="2026-11-13"),
+            _card()])
+    finally:
+        render_deck._inbox_uploads.cache_clear()
+    assert payload[0]["uploaded"] == "2026-11-13"
+    assert payload[1]["uploaded"] == ""
+
+
+def test_a_card_cut_before_the_stamp_reads_its_date_from_the_inbox(tmp_path, monkeypatch):
+    inbox = tmp_path / "youtube"
+    (inbox / "ValoCook").mkdir(parents=True)
+    (inbox / "ValoCook" / "wkcNt9ArJRc.json").write_text(json.dumps(
+        {"id": "wkcNt9ArJRc", "uploadDate": "20261113", "seconds": 300}))
+    (inbox / "twitchclips-gofns").mkdir()
+    (inbox / "twitchclips-gofns" / "twitchclips-Abc.json").write_text(json.dumps(
+        {"id": "twitchclips-Abc", "uploadDate": "20261112",
+         "url": "https://www.twitch.tv/gofns/clip/Abc"}))
+    (inbox / "ValoCook" / "broken.json").write_text("{")
+    monkeypatch.setenv("VQD_YOUTUBE_INBOX", str(inbox))
+    render_deck._inbox_uploads.cache_clear()
+    try:
+        assert render_deck.upload_date(
+            {"vodUrl": "https://www.youtube.com/watch?v=wkcNt9ArJRc"}) == "2026-11-13"
+        assert render_deck.upload_date(
+            {"vodUrl": "https://www.twitch.tv/gofns/clip/Abc"}) == "2026-11-12"
+        assert render_deck.upload_date(
+            {"vodUrl": "https://www.youtube.com/watch?v=zzzzzzzzzzz"}) == ""
+        # The stamp on the card wins over the inbox.
+        assert render_deck.upload_date(
+            {"vodUrl": "https://www.youtube.com/watch?v=wkcNt9ArJRc",
+             "clipUploaded": "2026-11-12"}) == "2026-11-12"
+    finally:
+        render_deck._inbox_uploads.cache_clear()

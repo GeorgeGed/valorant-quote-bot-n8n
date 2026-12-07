@@ -92,6 +92,34 @@ HANDLE_ALIASES = {
     # source row — a supplement entry for someone the roster already knows
     # used to be read for two fields and dropped on the rest.
     "valynfps": "valyn",
+    # Added 13 November as Twitch sources for the offseason news (George: wake
+    # up to ~100 quotes, think of it like news): Demon1 streams his free agency
+    # daily ("LFT DAY n"), Cryocells and brawk streamed their signings, nAts is
+    # LFT. Logins lowercase; bylines as known. derrekow is NOT here: the editor
+    # was asked on 2 November whether it is Derrek and confirmed valyn only
+    # (test_deck_02_nov_speakers.AWAITING_CONFIRMATION).
+    "demon1": "Demon1",
+    "cryocells": "Cryocells",
+    "nats": "nAts",
+    # Added 28 November 2026 (George: "just add more streamers - canezerra, any
+    # other pros that stream regularly"). Each login was tied to the person by
+    # their vlr.gg page or Liquipedia infobox and the channel's own link to the
+    # same X account; see the twitch_note on each roster_supplement entry.
+    # Only the logins that are not already the handle are listed.
+    "canezerraa": "canezerra",
+    "lftoxy_val": "OXY",
+    "v1ccs": "v1c",
+    "bangzerra": "bang",
+    "asunaweeb": "Asuna",
+    "keikofps": "keiko",
+    "reduxxval": "Reduxx",
+    "c0mfps": "C0M",
+    "zamalval": "Zamal",
+    "gmdd": "gMd",
+    "paincakesval": "Paincakes",
+    "melyafps": "Melya",
+    "mimimimichaela": "Mimi",
+    "sick_cs": "SicK",
 }
 
 

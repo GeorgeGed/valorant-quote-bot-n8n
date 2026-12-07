@@ -43,6 +43,19 @@ ROSTER = [
     ("marved6",          "@Marved",       "medium"),
     ("shanks_ttv",       "@ShanksVAL",    "medium"),
     ("inspire",          "@inspire_val",  "medium"),  # sentinel POV, tactical talk
+    # Added 28 November 2026 (George: "just add more streamers - canezerra,
+    # any other pros that stream regularly"). Pros and ex-pros with public
+    # VALORANT VODs in English in the two weeks to 28 November (Twitch
+    # helix/videos), each login tied to the person by vlr.gg or Liquipedia and
+    # the channel's own X link. X handles are the ones those pages show.
+    # George trimmed the list the same evening to the six below (ENVY,
+    # free agents, ex-pros, Challengers and Game Changers removed).
+    ("canezerraa",       "@canezerra",    "high"),    # SEN; new channel, old one points here
+    ("lftoxy_val",       "@Lft_Oxy",      "high"),    # SEN OXY
+    ("keikofps",         "@keikofps",     "medium"),  # SEN
+    ("bangzerra",        "@bangzerra",    "medium"),  # 100T
+    ("asunaweeb",        "@Asunaa",       "medium"),  # 100T, "yapping to chat"
+    ("n4rrate",          "@N4RRATE",      "medium"),  # Karmine Corp
     ("sentinels",        "@Sentinels",    "low"),     # org channel, often non-VALORANT
     ("aceu",             "@aceu",         "low"),     # mostly Apex
     ("sinatraa",         "@sinatraa",      "low"),

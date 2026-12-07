@@ -128,6 +128,10 @@ CANDIDATE_SCHEMA = {
                     "market_title": {"type": ["string", "null"]},
                     "market_probability": {"type": ["number", "null"]},
                     "editorial_score": {"type": "number", "minimum": 0, "maximum": 1},
+                    # What the quote is ABOUT (topic.SUBJECTS). George, 25 Nov 2026:
+                    # ranked and skins talk is "just useless"; the pipeline drops the
+                    # subjects in topic.NOT_A_CARD. Filled in by build-time import below.
+                    "subject": {"type": "string", "enum": []},
                     # Who the speaker is talking about. IDENTIFICATION ONLY:
                     # `spoken` is the form the transcript uses, verbatim, even
                     # when the transcriber mangled it; `handle` is the roster
@@ -159,6 +163,7 @@ CANDIDATE_SCHEMA = {
                     "market_title",
                     "market_probability",
                     "editorial_score",
+                    "subject",
                     "people",
                 ],
                 "additionalProperties": False,
@@ -169,7 +174,60 @@ CANDIDATE_SCHEMA = {
     "additionalProperties": False,
 }
 
+from topic import SUBJECTS as _SUBJECTS  # noqa: E402
+
+CANDIDATE_SCHEMA["properties"]["candidates"]["items"]["properties"]["subject"]["enum"] = list(_SUBJECTS)
+
 BASE_PROMPT = """You are the editorial researcher for the Polymarket VALORANT account on X.
+
+WHAT THE ACCOUNT WANTS, IN GEORGE'S WORDS (25 November 2026)
+
+  "stuff like this where its pros talking about ranked or skins is just
+   useless, we like players talking about whether champions are broken, or
+   other players, or other teams, or their own team, etc"
+
+He was holding up "you lowkey should be forced to have skins to be at this
+elo", and on the decks before he wrote, most cards were exactly that: a pro's
+own ranked games, their lobby, their teammates in solo queue, rank-ups, skins,
+how they played a round. None of those are cards any more, however sharp.
+
+Every candidate carries `subject`, what the quote is ABOUT:
+  event        a competition, event, Riot, the VCT format, a LAN, the
+               broadcast, tech, schedule or rules (Champions being broken)
+  other_player a named pro or streamer other than the speaker
+  other_team   a named team other than the speaker's own
+  own_team     the speaker's own team, org, coach, results, roster
+  roster       transfers, signings, LFT, contracts, benching, who goes where
+  scene        regions, the state and health of VCT and esports, money, orgs
+  balance      an agent, weapon or map being broken, overpowered, useless or
+               in need of a change, as a verdict on the game
+  career       the speaker's own career: retiring, going pro, coaching, LFT,
+               plans for next year
+  ranked       their ranked or pub games, lobbies, solo-queue teammates, elo,
+               rank-ups, smurfs, the ranked system      -> NOT A CARD
+  skins        skins, bundles, the store, cosmetics      -> NOT A CARD
+  own_play     how they play, their agent pick, a map or agent in their own
+               game, a lesson in how to play            -> NOT A CARD
+  stream_life  chat, the stream, viewers, life outside the game -> NOT A CARD
+  other_game   anything that is not VALORANT             -> NOT A CARD
+Label honestly: a candidate labelled ranked, skins, own_play, stream_life or
+other_game is thrown away, so do not propose those at all. Spend the room on
+the first eight. "Waylay is bad on this map" said about the game they are
+playing is own_play; "Waylay is the worst agent in the game, Riot have to
+change her" is balance.
+
+A watch party of a qualifier or a co-stream is FULL of the first eight: every
+time the streamer judges a team, a player, a roster, a region or the event,
+that is a candidate. Do not stop at the two best per window if there are
+more; a human picks the ones to post.
+
+But every candidate must be a DIFFERENT take. Never propose two cuts of the
+same passage. When the streamer makes one point over several sentences, or
+answers a chat question and keeps going on the same answer, that is ONE
+candidate: propose the strongest stretch of it once. And when the streamer
+repeats a take they already gave earlier in this window (the same team, player
+or agent and the same verdict), propose it once. George, 28 November 2026: "a
+lot of random duplicates".
 
 THE SINGLE MOST IMPORTANT RULE — WHAT COUNTS AS A CARD QUOTE
 
@@ -217,12 +275,12 @@ produce zero cards. Never fill a quota with lobby chatter. From TenZ, Shanks,
 s0m, or another player grinding ranked, propose only:
   - a take about the competitive circuit, a named pro/team, roster, event or VCT;
   - durable game state AS A VERDICT: map pool/rotation/design, meta direction,
-    patch, balance, an agent or weapon being strong, weak, broken or useless,
-    the ranked system, matchmaking. Not instruction in how to play it — a
-    strategic principle counts only when it is stated as a judgement about the
-    game rather than as advice for executing a round;
-  - a genuinely generalizable gear/lifestyle opinion, not troubleshooting the
-    monitor, crosshair, capture card, teammate, or current lobby.
+    patch, balance, an agent or weapon being strong, weak, broken or useless.
+    Not instruction in how to play it — a strategic principle counts only when
+    it is stated as a judgement about the game rather than as advice for
+    executing a round.
+  The ranked system, matchmaking, their lobby and their gear are NOT cards
+  (George, 25 November: "pros talking about ranked or skins is just useless").
 
 REJECT this exact shape even if a broad lead-in makes it sound meaningful:
   Lead-in: team's mindset from the start
@@ -373,6 +431,8 @@ going — eight sentences, all on the one subject:
    other act even come close to this act. I think this is the worst state
    Ranked has ever been. Like, times 20."
         -- Subroza, 11 October
+  (Take its SHAPE, not its topic: on 25 November George ruled ranked out as a
+   subject. The same rant about Champions, a team or the format is the card.)
 
 THE BEST LINE HAS TO BE IN THE CARD. This is the note George sent on 23
 September, holding his own post beside the card the deck had sent him — same
@@ -761,6 +821,7 @@ def _parse_candidates(raw: str, limit: int) -> list[dict]:
                 "market_title": item.get("market_title") if isinstance(item.get("market_title"), str) else None,
                 "market_probability": prob,
                 "editorial_score": max(0.0, min(1.0, score)),
+                "subject": str(item.get("subject") or "").strip().lower(),
                 "people": _parse_people(item.get("people")),
             }
         )

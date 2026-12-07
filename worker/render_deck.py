@@ -171,6 +171,7 @@ _LABELS: list[tuple[re.Pattern, str]] = [
                                                                  "{0} photos refused"),
     (re.compile(r"(\d+) photo\(s\) of (?:\S+) from the desk's own verified set", re.I),
                                                                  "{0} verified photos used"),
+    (re.compile(r"listen before posting", re.I),                "clip: listen first"),
     (re.compile(r"from a (\w+) clip — the stream date is unknown", re.I),
                                                                  "clip: date is the upload"),
     (re.compile(r"character\(s\) OVER", re.I),                   "over 280"),
@@ -189,7 +190,8 @@ _DECIDE = re.compile(r"STITCHED FROM|asks a question and then answers"
                      r"|crosses a speaker turn|is not in roster\.json"
                      r"|and the model read it as|does not resolve to anyone"
                      r"|SUBJECT ONLY IN THE LEAD-IN"
-                     r"|NEEDS SETUP TO POST|no capitals of its own", re.I)
+                     r"|NEEDS SETUP TO POST|no capitals of its own"
+                     r"|listen before posting", re.I)
 
 
 def note_label(text: str) -> str:
@@ -347,6 +349,71 @@ def _youtube_durations() -> dict[str, int]:
     return out
 
 
+@lru_cache(maxsize=1)
+def _inbox_uploads() -> dict[str, str]:
+    """Video id and page URL -> upload date (YYYY-MM-DD), from the same inbox.
+
+    youtube_inbox.py records yt-dlp's upload_date beside every clip it saves.
+    Read here as well as stamped by clip_channels, so a card cut before the
+    stamp existed still gets its date. Empty when the inbox is not mounted.
+    """
+    inbox = os.environ.get("VQD_YOUTUBE_INBOX")
+    if not inbox:
+        return {}
+    out: dict[str, str] = {}
+    try:
+        for meta in Path(inbox).glob("*/*.json"):
+            try:
+                row = json.loads(meta.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if not isinstance(row, dict):
+                continue
+            day = _iso_day(row.get("uploadDate"))
+            if not day:
+                continue
+            if row.get("id"):
+                out[str(row["id"])] = day
+            if row.get("url"):
+                out[str(row["url"])] = day
+    except OSError:
+        return {}
+    return out
+
+
+def _iso_day(raw) -> str:
+    """'20261113' or '2026-11-13' -> '2026-11-13'; anything else -> ''."""
+    text = str(raw or "").strip()
+    for fmt in ("%Y%m%d", "%Y-%m-%d"):
+        try:
+            return datetime.strptime(text, fmt).date().isoformat()
+        except ValueError:
+            continue
+    return ""
+
+
+def upload_date(card: dict) -> str:
+    """When the card's source video went up (YYYY-MM-DD), or '' if unknown.
+
+    The Quote Desk keeps a YouTube card for three days counted from this date
+    (board/refresh.py). A YouTube card has no closing "[Source, Mon DD]" line
+    to read a date from, so before this field existed every one was dropped
+    the morning after it appeared. Unknown stays unknown: the desk drops an
+    undated card rather than dating it by when it was first seen.
+    """
+    stamped = _iso_day(card.get("clipUploaded"))
+    if stamped:
+        return stamped
+    known = _inbox_uploads()
+    if not known:
+        return ""
+    for key in (youtube_id(card.get("vodUrl") or ""), card.get("vodUrl") or "",
+                card.get("clipUrl") or ""):
+        if key and key in known:
+            return known[key]
+    return ""
+
+
 def youtube_overrun(card: dict) -> tuple[int, int] | None:
     """(offset, duration) when a YouTube link cannot land, else None.
 
@@ -490,6 +557,9 @@ def _payload(cards: list[dict], thumb_width: int = THUMB_WIDTH,
             # desk's own soundness rank; `fit` is how much the card resembles
             # the 204 posts on the account, with the reasons that made it.
             "vodAgeDays": vod_age_days(card),
+            # When the source video was uploaded, for clips: the Quote Desk's
+            # three-day YouTube window counts from it. '' when unknown.
+            "uploaded": upload_date(card),
             "fit": fit_points,
             "fitWhy": fit_why,
             "thumbs": [thumbnail_data_uri(i["path"], thumb_width) for i in images],

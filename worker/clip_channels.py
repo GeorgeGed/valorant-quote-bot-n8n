@@ -55,8 +55,12 @@ import live_watch as lw  # noqa: E402
 #
 # PedroRomero1 was dropped on 9 November 2026 at George's instruction. This string is what an
 # operator pastes into the Cloud Run job's env, so it is the list, not an example of one.
-CHANNELS = [c.strip() for c in os.environ.get(
-    "VQD_CLIP_CHANNELS", "AloneVal,ValoCook,newsval,alotalksesports").split(",") if c.strip()]
+#
+# 13 Nov 2026: the list lives in config/video_sources.json (worker/video_sources.py),
+# shared with the Mac's fetcher; VQD_CLIP_CHANNELS still overrides it when set.
+import video_sources  # noqa: E402
+
+CHANNELS = video_sources.folders()
 WORK_DIR = Path(os.environ.get("VQD_WORK_DIR", "/tmp"))
 
 # Policy skips are only durable for the policy that made them. The first cloud
@@ -108,6 +112,14 @@ def inbox_entries(channel: str) -> list[dict]:
             entries.append(meta)
     entries.sort(key=lambda m: (m.get("uploadDate") or "", m.get("fetchedAt") or ""), reverse=True)
     return entries
+
+
+def iso_upload_date(raw: str) -> str:
+    """yt-dlp's YYYYMMDD as YYYY-MM-DD, or '' when it is not a real date."""
+    try:
+        return datetime.strptime(str(raw).strip(), "%Y%m%d").date().isoformat()
+    except ValueError:
+        return ""
 
 
 def inbox_meta(video_id: str) -> dict:
@@ -284,7 +296,13 @@ def recent_clips(channel: str, limit: int = 15) -> list[dict]:
     """Newest uploads with the metadata needed to judge them."""
     if INBOX is not None:
         return [{"id": m["id"], "seconds": int(float(m.get("seconds") or 0)),
-                 "title": m.get("title", ""), "channel": channel, "position": position}
+                 "title": m.get("title", ""), "channel": channel, "position": position,
+                 # YYYYMMDD from yt-dlp. inbox_entries already filters on it; the card
+                 # needs it too, because the Quote Desk keeps a YouTube card up for
+                 # three days counted from the upload (board/refresh.py with_carry).
+                 "uploadDate": m.get("uploadDate") or "",
+                 # Set by the Mac for non-YouTube sources; process_clip falls back to YouTube.
+                 **({"url": m["url"]} if m.get("url") else {})}
                 for position, m in enumerate(inbox_entries(channel)[:limit])]
     raw = ytdlp(["--flat-playlist", "--playlist-end", str(limit),
                  "--print", "%(id)s\t%(duration)s\t%(title)s",
@@ -447,7 +465,10 @@ def process_clip(clip: dict, login: str, deadline: float,
     card records both: the byline belongs to the guest, the provenance to the
     stream it came from.
     """
-    url = f"https://www.youtube.com/watch?v={clip['id']}"
+    # The Mac records the page it fetched; a YouTube id is the old default.
+    # TikTok, Twitch clips and Kick (13 Nov) have no YouTube URL, and the
+    # audio cache is keyed by URL, so the same string must be used throughout.
+    url = clip.get("url") or f"https://www.youtube.com/watch?v={clip['id']}"
     stage_inbox_audio(clip["id"], url)
     transcript = WORK_DIR / f"n-clip-{clip['id']}.json"
     cards = WORK_DIR / f"c-clip-{clip['id']}.json"
@@ -455,16 +476,13 @@ def process_clip(clip: dict, login: str, deadline: float,
     if remaining < 60:
         return False, 0
 
-    # A clip is not a stream and must not be read with a stream's budget.
+    # A clip is not a stream and carries its own budget. CHUNK_SECONDS is 1170
+    # (19.5 min), so an eight-minute interview is one chunk with one chunk's cap.
     #
-    # CHUNK_SECONDS is 1170 (19.5 min), so an eight-minute interview is ONE
-    # chunk and takes the whole per-chunk proposal cap as its total: 15, for a
-    # piece that is wall-to-wall answers. A six-hour watchparty gets 15 per
-    # chunk across eighteen chunks. The denser source was given the smaller
-    # budget, which is backwards — on the 9 November deck a ten-minute Boaster
-    # interview returned 2 cards while a stream of idle queue chat returned 40.
-    #
-    # So the clip lane carries its own cap. Twitch is untouched.
+    # The cap was not what kept clip yield low. Measured 9 November on 132 clips,
+    # 3 reached it and the median proposed 5; three filters caused 81% of the
+    # rejections, which is what VQD_CLIP_GATES and the second pass address.
+    # Twitch is untouched.
     env = os.environ.copy()
     env["MAX_PROPOSALS_PER_CHUNK"] = os.environ.get("VQD_CLIP_MAX_PROPOSALS", "30")
     env["MAX_QUOTES_PER_VOD"] = os.environ.get("VQD_CLIP_MAX_QUOTES", "30")
@@ -511,6 +529,14 @@ def process_clip(clip: dict, login: str, deadline: float,
         # The clip's upload date is not the stream date, and ageing the deck
         # on the credit line dropped 17 of 18 clip cards as "stale".
         quote["cutAt"] = datetime.now(timezone.utc).isoformat()
+        # When the clip went up, as YYYY-MM-DD. Not the stream date and not used
+        # to age the card (cutAt does that): the Quote Desk counts its three-day
+        # YouTube window from it. A YouTube card carries no closing
+        # "[Source, Mon DD]" line, because the cloud cannot ask YouTube for the
+        # date, so this was the date the desk had nowhere to read.
+        uploaded = iso_upload_date(clip.get("uploadDate") or "")
+        if uploaded:
+            quote["clipUploaded"] = uploaded
         quote.setdefault("_warnings", []).append(
             f"from a {clip['channel']} clip — the stream date is unknown, so "
             f"the credit line shows the clip's upload date")

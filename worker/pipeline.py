@@ -43,6 +43,7 @@ from editorial import compose_card, validate_lead_in  # noqa: E402
 from markets import compact_market_json, fetch_valorant_markets  # noqa: E402
 from matching import Word, dedupe_matches, find_quote, merge_overlapping_words  # noqa: E402
 from stitch import stitch_adjacent_quotes  # noqa: E402
+from topic import not_a_card_subject, pub_game_or_cosmetics  # noqa: E402
 from quotes import (  # noqa: E402
     EditorialStyle,
     QuoteModelError,
@@ -426,6 +427,21 @@ def extract_candidates(
                       proposal.get("lead_in", ""), rejected_samples)
                 continue
 
+            # WHAT IT IS ABOUT. George, 25 Nov 2026: "pros talking about ranked or
+            # skins is just useless". The model labels the subject; the deterministic
+            # backstop catches ranked/skins/stream talk that names nobody in the scene.
+            off_subject = not_a_card_subject(proposal.get("subject", ""))
+            if off_subject:
+                _note(rejections, f"off_subject:{off_subject}", match.verbatim_quote,
+                      proposal.get("lead_in", ""), rejected_samples)
+                continue
+            pub, pub_why = pub_game_or_cosmetics(match.verbatim_quote,
+                                                 proposal.get("lead_in", ""), streamer)
+            if pub:
+                _note(rejections, "off_subject:ranked or skins talk", match.verbatim_quote,
+                      proposal.get("lead_in", ""), rejected_samples)
+                continue
+
             # Running commentary is a moment, not a take. A card is a
             # context-free object and play-by-play cannot survive being one.
             if is_running_commentary(match.verbatim_quote):
@@ -629,6 +645,7 @@ def extract_candidates(
                     "shelfLife": shelf_life,
                     "context": proposal["context"] or "No context supplied.",
                     "reason": proposal.get("reason", ""),
+                    "subject": proposal.get("subject", ""),
                     "marketTitle": proposal.get("market_title"),
                     "marketProbability": proposal.get("market_probability"),
                     "marketAsOf": market_as_of if has_market else None,

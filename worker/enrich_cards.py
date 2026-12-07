@@ -32,6 +32,33 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 
 from card_polish import fix_team_casing, restore_speaker_flag  # noqa: E402
+_OTHER_VOICE_DOUBT = re.compile(
+    r"co-stream|nothing in the audio proves|same words also appear|guest appearance"
+    r"|watch party has no matching transcript", re.I)
+_HOST_DOUBT = "original stream host unavailable"
+
+
+def title_named_clip_note(card: dict) -> bool:
+    """Turn a clip's unknown-host hold into a listen-first note. True when it did."""
+    from editorial import find_person
+
+    if card.get("sourceKind") != "clip" or not card.get("sourceHostUnverified"):
+        return False
+    if not card.get("voiceUnverified") or card.get("guestOn"):
+        return False
+    warnings = card.get("_warnings") or []
+    if any(_OTHER_VOICE_DOUBT.search(w) for w in warnings if _HOST_DOUBT not in w):
+        return False
+    person = find_person(card.get("_streamer") or card.get("speaker") or "")
+    if not person or not person.flag_verified:
+        return False
+    card["voiceUnverified"] = False
+    card["_warnings"] = [w for w in warnings if _HOST_DOUBT not in w] + [
+        f"clip titled with {person.handle} alone; the channel does not say whose "
+        "stream it is — listen before posting"]
+    return True
+
+
 from editorial import (  # noqa: E402
     display_handle,
     is_player_entry,
@@ -987,6 +1014,19 @@ def main() -> int:
             # the approved set gets rebuilt after a fix — appended the credit a
             # second time, so every card shipped with a doubled byline.
             card["tweetDraft"] = card["tweetDraft"].rstrip() + f"\n\n{credit}"
+
+        # A CLIP TITLED WITH ONE VERIFIED PERSON IS A NOTE, NOT A HOLD.
+        #
+        # George, 25 Nov 2026: "add zikz too it was broken last time". Every one of
+        # the 12 Zikz cards on that morning's desk was an AloneVal clip ("Zikz On
+        # Whether FNS Is an Overrated IGL") shown as UNVERIFIED SPEAKER with Copy
+        # off, because a clip channel never says whose stream it cut. That doubt is
+        # real but it is not evidence of another voice, the same call the
+        # watch-party blanket got on 25 Sep: George reviews every card, so it is
+        # printed as something to check. Only for one roster-verified person and
+        # nothing else against the voice: a guest spot, shared audio or a
+        # co-stream doubt keeps the hold.
+        title_named_clip_note(card)
 
         # Is this the streamer's own voice? A co-stream carries the official
         # broadcast, guests and chat readings through one microphone, and five

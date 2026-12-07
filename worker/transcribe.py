@@ -377,6 +377,13 @@ def _build_vocab() -> str:
     return build_vocab()
 
 
+# A prompt that is a bare comma list makes whisper-1 stop punctuating: a 33-minute FNS reaction
+# (13 Nov) came back as one unbroken stream, and the run-on gate then threw away 8 of its 30
+# proposals as "no sentence break". The politics lane measured the same thing (a prompt ending
+# in "." took a Sunday show from 0 to 5 cards). One token; set VQD_VOCAB_END="" to compare.
+_VOCAB_END = os.environ.get("VQD_VOCAB_END", ".")
+
+
 def build_vocab(streamer: str = "", title: str = "") -> str:
     """The prompt for ONE recording, not for the game.
 
@@ -398,7 +405,7 @@ def build_vocab(streamer: str = "", title: str = "") -> str:
     except Exception as exc:  # a broken roster must not stop transcription
         log.warning("vocab: falling back to the static list (%s)", exc)
         return ", ".join(_fit([_VOCAB_STREAMERS, _VOCAB_TAIL],
-                               _VOCAB_TOKEN_BUDGET - _VOCAB_MARGIN))
+                               _VOCAB_TOKEN_BUDGET - _VOCAB_MARGIN)) + _VOCAB_END
 
     # Order IS the budget, because _fit takes a prefix. Nearest signal first:
     # who is speaking, who the title names, who the desk has been discussing,
@@ -417,7 +424,7 @@ def build_vocab(streamer: str = "", title: str = "") -> str:
     fixed = f"{_VOCAB_STREAMERS}, {_VOCAB_TAIL}"
     room = _VOCAB_TOKEN_BUDGET - _VOCAB_MARGIN - _token_count(fixed) - 2
     kept = _fit(players, max(0, room))
-    vocab = ", ".join([_VOCAB_STREAMERS] + kept + [_VOCAB_TAIL])
+    vocab = ", ".join([_VOCAB_STREAMERS] + kept + [_VOCAB_TAIL]) + _VOCAB_END
     ctx = {h.lower() for h in here}
     rec = {h.lower() for h in recent}
     log.info("vocab: %d of %d players (%d this recording, %d recent subjects), "

@@ -195,3 +195,54 @@ def test_the_interview_line_still_wins_over_everything():
     assert subject.basis == "interview-line"
     assert subject.handle == "zekken"
     assert subject.verified
+
+
+def test_a_persons_own_channel_makes_the_owner_the_speaker(monkeypatch):
+    """13 Nov: a streamer's own VOD or highlight channel names the TOPIC in its
+    titles, never the speaker. The owner map says who is talking."""
+    import clip_subject as cs
+    monkeypatch.setenv("VQD_CHANNEL_OWNERS", "tenzvods=TenZ")
+    s = cs.resolve("TenZVODs", "Boaster RETIRES?! My honest reaction", "")
+    assert s.handle == "TenZ" and s.basis == "channel-owner"
+    assert any("channel owner" in n for n in s.notes)
+    # Not an owner channel: unchanged behaviour (nothing in the title names a speaker).
+    other = cs.resolve("SomeNewsChannel", "Boaster RETIRES?! My honest reaction", "")
+    assert other.basis != "channel-owner"
+
+
+CREDIT = "➡️ Credits : twitch.tv/GOFNS"
+
+
+@pytest.mark.parametrize("title", [
+    "Valorant Streamers React To TenZ Joining T1",
+    "Boaster & Yinsu Share Their Thoughts On Tenz Joining T1",
+    "FNS & Zikz React To Team FNS Masterclass's BEST PLAYS in VCT Open Qualifier",
+    "35 Minutes of Unbelievable Moments from Team FNS Masterclass (ft. s0m, Yay & more)",
+    "He PROPOSED In The VCT GRAND FINALS 💍🔥(Streamers Reaction)",
+    "Sliggy, Boaster & Yinsu React To RIOT CATCHING Team BONK CHEATING",
+    'FNS reacts to "How far can FNS Team Masterclass Actually go?"',
+    "FNS Reacts To How Far Can FNS' Team Masterclass Actually Go?!",
+])
+def test_group_titles_are_refused_even_with_a_credit_link(title):
+    """13 Nov 2026: with a credit link these all came back as FNS, putting other
+    people's words (and another creator's narration) under his byline."""
+    import clip_subject as cs
+    s = cs.resolve("im_nb1231", title, CREDIT)
+    assert not s.handle and s.refusal, (title, s)
+
+
+@pytest.mark.parametrize("title,who", [
+    ("FNS Shares His Thoughts On T1's 2027 Roster", "FNS"),
+    ("TenZ Talks About Joining T1 & How Things Are Going So Far", "TenZ"),
+    ("FNS Reacts To ASPAS  Rumors of Joining FUT | LEV Winning It All And Why SEN Is Dangerous", "FNS"),
+    ("FNS ON TENZ, SACY & CRASHIES GOING TO T1, LEAKS SALARY #tenz #sacy", "FNS"),
+])
+def test_single_speaker_news_titles_still_resolve(title, who):
+    import clip_subject as cs
+    assert cs.resolve("im_nb1231", title, CREDIT).handle == who
+
+
+def test_coach_mini_is_not_the_turkish_player_mini():
+    import clip_subject as cs
+    s = cs.resolve("valtalk5299", "Coach mini explains Why PRX made Roster moves", "")
+    assert s.handle == "Coach Mini", s

@@ -71,6 +71,8 @@ mouth is the worst failure it has.
 
 from __future__ import annotations
 
+import json
+import os
 import re
 import sys
 from dataclasses import dataclass, field
@@ -180,7 +182,28 @@ _TITLE_VERB = re.compile(
     r"[@\w\.\-]{2,24})\s+" + _VERB, re.I)
 
 # A compilation names more than one voice and cannot be attributed to one.
-_MULTI = re.compile(r"(?:&|\band\b)\s+streamers?\b", re.I)
+#
+# 13 Nov 2026: this ran BEFORE the credit link, but only caught "& streamers".
+# With "Credits: twitch.tv/gofns" in the description, every group upload on the
+# clip channels resolved to the credited streamer: "Valorant Streamers React To
+# TenZ Joining T1", "Boaster & Yinsu Share Their Thoughts...", "FNS & Zikz
+# React...", "35 Minutes of ... (ft. s0m, Yay)" and "(Streamers Reaction)" all
+# came back as FNS. Each shape below is one of those titles.
+_MULTI = re.compile(
+    r"(?:&|\band\b)\s+streamers?\b"
+    r"|\bstreamers?\s+(?:react|reacts|reacting|reaction|reactions|shocked)\b"
+    r"|\(\s*streamers?\s+reactions?\s*\)"
+    r"|\bft\.?\s|\bfeat\.?\s|\bfeaturing\b"
+    r"|\b\d+\s+minutes?\s+of\b"
+    r"|^\W*[\w.'\u2019-]+(?:\s*,\s*[\w.'\u2019-]+)*\s*(?:&|\band\b|\bx\b)\s*[\w.'\u2019-]+\s+"
+    r"(?:react|reacts|reacting|share|shares|speak|speaks|talk|talks|discuss|discusses|on|reaction)\b",
+    re.I)
+
+# A streamer reacting to ANOTHER creator's video plays that creator's voice
+# for long stretches: "FNS reacts to \"How far can FNS Team Masterclass
+# Actually go?\"" is Thinking Man's Valorant narrating with FNS pausing it.
+# A quoted video title, or a question for a title, is the tell.
+_REACTS_TO_VIDEO = re.compile(r"\breacts?\s+to\s+(?:[\"\u201c].+[\"\u201d]|[^|]*\?)", re.I)
 
 # Role words that sit in front of a name and are not the name.
 _ROLE = re.compile(
@@ -416,6 +439,28 @@ def title_subject(title: str) -> tuple[str, str, str]:
     return candidates[0] if candidates else ("", "", "")
 
 
+def channel_owner(channel: str) -> str:
+    """The roster handle that owns this source folder, or ''.
+
+    The owner is set per source in config/video_sources.json (see
+    worker/video_sources.py). VQD_CHANNEL_OWNERS="folder=handle;folder=handle"
+    adds or overrides entries without a rebuild. Lookup ignores case.
+    """
+    owners: dict[str, str] = {}
+    try:
+        import video_sources
+        owners.update(video_sources.owners())
+    except Exception:                                    # noqa: BLE001
+        pass
+    for pair in (os.environ.get("VQD_CHANNEL_OWNERS") or "").split(";"):
+        if "=" in pair:
+            k, v = pair.split("=", 1)
+            if k.strip() and v.strip():
+                owners[k.strip()] = v.strip()
+    want = (channel or "").strip().lower()
+    return next((v for k, v in owners.items() if k.lower() == want), "")
+
+
 def is_press_conference(title: str) -> bool:
     """A panel, not a person. Attributed per answer, never as a whole."""
     return bool(_PRESSER.search(title or ""))
@@ -440,8 +485,26 @@ def resolve(channel: str, title: str, description: str = "",
     if _MULTI.search(title or ""):
         return Subject(refusal="multiple speakers named in title; "
                                "attribution uncertain")
+    if _REACTS_TO_VIDEO.search(title or ""):
+        return Subject(refusal="a reaction to another creator's video: their "
+                               "narration would be under this byline")
 
     handle, team, real, evidence = interview_subject(description)
+    if not handle:
+        owner = channel_owner(channel)
+        if owner:
+            # A person's OWN channel (their VODs, highlights, shorts): the owner
+            # is the speaker on every upload, the way a Twitch VOD is the
+            # streamer's. Titles on these channels name the topic, not the
+            # speaker ("Boaster RETIRES?!" on TenZ's channel is TenZ talking),
+            # so the title is not read for a speaker here. Guests can still be
+            # heard on stream, which the note says, as on any Twitch card.
+            subject = _verify(Subject(handle=owner, basis="channel-owner",
+                                      evidence=f"{channel} is {owner}'s own channel"))
+            subject.notes.append(
+                f"speaker is the channel owner ({owner}); guests can be heard on stream, "
+                f"so check the voice before posting")
+            return subject
     if handle:
         return _verify(Subject(handle=handle, team=team, basis="interview-line",
                                evidence=evidence), real)
@@ -501,6 +564,16 @@ def _best_title_subject(title: str) -> tuple[str, str, str]:
     likely to be a word than a person.
     """
     from editorial import find_person
+
+    # "Coach mini explains..." must resolve to Coach Mini (British coach), not
+    # strip "Coach" and land on Mini, a Turkish player (13 Nov 2026). A role
+    # word that is part of a roster handle is tried with the name first.
+    role_named = re.search(r"\b(coach|analyst|caster)\s+([\w.'-]{2,24})", title or "", re.I)
+    if role_named:
+        full = f"{role_named.group(1)} {role_named.group(2)}"
+        person = find_person(full) or find_person(_canonical(full))
+        if person:
+            return person.handle, "", "title-role-name"
 
     candidates = title_candidates(title)
     for name, team, basis in candidates:

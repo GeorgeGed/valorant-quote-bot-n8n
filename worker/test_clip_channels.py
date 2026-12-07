@@ -221,7 +221,12 @@ def test_the_editor_supplied_channels_are_the_fast_lane_in_order():
     carry; the env var wins over the default, so the two have to agree or the
     cloud keeps scanning a channel the code has dropped.
     """
-    assert cc.CHANNELS == ["AloneVal", "ValoCook", "newsval", "alotalksesports"]
+    # 13 Nov 2026: the list moved to config/video_sources.json and grew with the
+    # news clip channels George asked for; the news channels lead, the original
+    # four stay.
+    assert cc.CHANNELS[:3] == ["Ping0Valo", "im_nb1231", "valtalk5299"]
+    for original in ("AloneVal", "ValoCook", "newsval", "alotalksesports"):
+        assert original in cc.CHANNELS
     assert "PedroRomero1" not in cc.CHANNELS
 
 
@@ -792,3 +797,110 @@ def test_a_failed_second_pass_keeps_the_first(monkeypatch, tmp_path):
     monkeypatch.setattr(cc.subprocess, "run", boom)
     got = cc.second_pass(first, "u", "l", "t", tmp_path / "n-clip-a.json", {}, 60)
     assert got == first
+
+
+def test_clips_cut_by_daytime_cycles_reach_the_next_morning_deck(tmp_path):
+    """George, 13 Nov: ~100 quotes a morning. The clip pass now runs in the
+    daytime cycles too, and each pass overwrites clipBatches, so the deck reads
+    the clip log: everything cut since the last deck, nothing from before it."""
+    from datetime import datetime as dt, timezone as tz
+    afternoon = tmp_path / "c-clip-afternoon.json"
+    afternoon.write_text("{}")
+    before_last_deck = tmp_path / "c-clip-old.json"
+    before_last_deck.write_text("{}")
+    state = {
+        "lastDeckAt": "2026-11-13T06:40:00+00:00", "deliveredOn": "2026-11-13",
+        "clipPrepassOn": "2026-11-13", "clipBatches": [],
+        "clipLog": [
+            {"path": str(before_last_deck), "at": "2026-11-13T05:45:00+00:00"},
+            {"path": str(afternoon), "at": "2026-11-13T14:10:00+00:00"},
+            {"path": str(tmp_path / "gone.json"), "at": "2026-11-13T17:10:00+00:00"},
+        ],
+    }
+    got = lw.clip_batches(state, dt(2026, 11, 14, 7, 0))
+    assert got == [afternoon], got
+
+
+def test_the_clip_log_drops_entries_older_than_three_days():
+    from datetime import datetime as dt, timedelta, timezone as tz
+    now = dt.now(tz.utc)
+    old = {"path": "/x/a.json", "at": (now - timedelta(days=4)).isoformat()}
+    new = {"path": "/x/b.json", "at": (now - timedelta(hours=2)).isoformat()}
+    assert lw._prune_clip_log([old, new, {"bad": 1}]) == [new]
+
+
+def test_the_daytime_cycle_runs_the_clip_pass():
+    import inspect
+    import nightly
+    body = inspect.getsource(nightly.cycle)
+    code = "\n".join(l for l in body.splitlines() if not l.strip().startswith("#"))
+    assert "youtube_pass()" in code
+
+
+# ------------------------------------------------- the clip's upload date
+
+def test_inbox_clips_carry_their_upload_date(tmp_path, monkeypatch):
+    """The Mac records yt-dlp's upload_date; the clip pass must hand it on.
+
+    It filtered on that date and then dropped it, so no YouTube card knew when
+    its video went up, and the Quote Desk's three-day YouTube window (counted
+    from the upload) deleted every card the morning after it appeared.
+    """
+    import json
+    from datetime import datetime, timezone
+
+    today = datetime.now(timezone.utc).strftime("%Y%m%d")
+    folder = tmp_path / "ValoCook"
+    folder.mkdir()
+    (folder / "abcdefghijk.webm").write_bytes(b"audio")
+    (folder / "abcdefghijk.json").write_text(json.dumps({
+        "id": "abcdefghijk", "seconds": 120, "title": "FNS On Roster Moves",
+        "uploadDate": today, "audio": "abcdefghijk.webm"}))
+    monkeypatch.setattr(cc, "INBOX", tmp_path)
+    clips = cc.recent_clips("ValoCook")
+    assert [c["uploadDate"] for c in clips] == [today]
+
+
+def test_iso_upload_date_accepts_only_real_dates():
+    assert cc.iso_upload_date("20261113") == "2026-11-13"
+    assert cc.iso_upload_date("") == ""
+    assert cc.iso_upload_date("NA") == ""
+    assert cc.iso_upload_date("20261340") == ""
+
+
+def _run_clip(tmp_path, monkeypatch, clip):
+    import json
+    import time
+
+    class Result:
+        returncode = 0
+        stdout = ""
+        stderr = ""
+
+    def fake_run(cmd, **kwargs):
+        if "--output" in cmd:
+            Path(cmd[cmd.index("--output") + 1]).write_text(json.dumps(
+                {"quotes": [{"verbatimQuote": "FNS says teams need better coaching"}]}))
+        return Result()
+
+    monkeypatch.setattr(cc, "WORK_DIR", tmp_path)
+    monkeypatch.setattr(cc.subprocess, "run", fake_run)
+    ok, _ = cc.process_clip(clip, "gofns", time.monotonic() + 300)
+    assert ok
+    return json.loads((tmp_path / f"c-clip-{clip['id']}.json").read_text())["quotes"][0]
+
+
+def test_process_clip_stamps_the_upload_date_on_every_quote(tmp_path, monkeypatch):
+    quote = _run_clip(tmp_path, monkeypatch, {
+        "id": "T6lDRNq0qtI", "title": "FNS Plans On Starting Online Coaching Soon",
+        "channel": "AloneVal", "uploadDate": "20261113"})
+    assert quote["clipUploaded"] == "2026-11-13"
+    # cutAt still ages the card; the upload date is a separate fact.
+    assert quote["cutAt"]
+
+
+def test_an_unknown_upload_date_is_left_unknown(tmp_path, monkeypatch):
+    quote = _run_clip(tmp_path, monkeypatch, {
+        "id": "T6lDRNq0qtJ", "title": "FNS Plans On Starting Online Coaching Soon",
+        "channel": "AloneVal"})
+    assert "clipUploaded" not in quote

@@ -1,0 +1,17 @@
+{
+  "_note": "The quote desk's video sources, read by George's Mac (worker/youtube_inbox.py fetches) and the Cloud Run job (worker/clip_channels.py cuts; it reads the copy the Mac uploads to youtube/_sources.json). See worker/video_sources.py. Order is priority. owner = the one roster person who speaks on a source that is their own channel. 13 Nov 2026: news clip channels added after a 6-scout sweep; every recent title was run through clip_subject.resolve (group reacts, 'ft.', 'N minutes of' compilations and reactions to other creators' videos are refused). Rejected: valochefclips (stream-team comms, several voices), Plat Chat and other podcasts (several hosts), narrated news channels (narrator is not on the roster), TikTok/Instagram/X/Reddit (need a login), Kick (no English VALORANT voices).",
+  "sources": [
+    {"platform": "youtube", "handle": "Ping0Valo", "why": "PingZero: ~3 news-take clips a day (FNS, tarik, TenZ, Sliggy) on roster moves, credit links"},
+    {"platform": "youtube", "handle": "im_nb1231", "why": "Im_Nb1: daily single-speaker roster clips (FNS, TenZ, s0m, Sliggy, Kyedae), credit links"},
+    {"platform": "youtube", "handle": "valtalk5299", "why": "Valtalk: FNS, Sliggy, Coach Mini on roster moves"},
+    {"platform": "youtube", "handle": "AloneVal"},
+    {"platform": "youtube", "handle": "ValoCook"},
+    {"platform": "youtube", "handle": "RozaNats", "why": "short FNS/tarik/ohnePixel news takes"},
+    {"platform": "youtube", "handle": "ValorantBuddy", "why": "long FNS roster-change reactions"},
+    {"platform": "youtube", "handle": "valohighlights1", "why": "FNS reaction cuts"},
+    {"platform": "youtube", "handle": "r1venVAL", "why": "FNS, s0m, Zellsis takes"},
+    {"platform": "youtube", "handle": "champjoy", "why": "Boaster, tarik quote clips"},
+    {"platform": "youtube", "handle": "newsval"},
+    {"platform": "youtube", "handle": "alotalksesports"}
+  ]
+}

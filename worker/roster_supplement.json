@@ -183,15 +183,15 @@
   },
   {
    "handle": "inspire",
-   "name": "Kevin Ancheta",
+   "name": "Hunter Schline",
    "flag": "🇺🇸",
-   "flag_verified": false,
+   "flag_verified": true,
    "team": null,
    "aliases": [
     "inspire_val",
     "Inspire"
    ],
-   "source": "UNVERIFIED — flag_verified is false so no flag is emitted. Confirm nationality before any card ships with one.",
+   "source": "Liquipedia Inspire infobox: Hunter Schline (formerly BabyJ), United States, twitch Inspire, vlr 53; vlr.gg/player/53: Inspire, Hunter Schline, UNITED STATES, twitch.tv/inspire, x.com/Inspire_Val. Checked 28 Nov 2026. The earlier entry named 'Kevin Ancheta', which neither source knows; that was the wrong person.",
    "role": "player"
   },
   {
@@ -637,10 +637,12 @@
     "cane zerra",
     "cain zerra",
     "canezera",
-    "kanezerra"
+    "kanezerra",
+    "canezerraa"
    ],
    "note": "Whisper writes the name as two words — 'Kayn Zera' appears 4 times in the clip transcripts and 'canezerra' never. The bare form 'cain' is deliberately NOT an alias: it already resolves to a different real person, Cain 🇨🇦, so aliasing it would put one player's words under another's name.",
-   "repair_spellings": true
+   "repair_spellings": true,
+   "twitch_note": "Streams as twitch.tv/canezerraa since November 2026. The old channel twitch.tv/canezerra (the one Liquipedia still lists) has the bio 'FOLLOW MY NEW TWITCH ... https://www.twitch.tv/canezerraa', and his verified X @canezerra links linktr.ee/fpscane, whose Twitch link is canezerraa. VODs are titled 'SEN canezerra'. Checked 28 Nov 2026."
   },
   {
    "handle": "zikz",
@@ -656,6 +658,130 @@
     "zix"
    ],
    "note": "Six AloneVal clips of him talking were refused for not being on the roster: PRX's elimination, international spot distribution, VCT CN, toxic 100T fans, coaching the FNS stream team."
+  },
+  {
+   "handle": "OXY",
+   "aliases": [
+    "lftoxy_val"
+   ],
+   "source": "Twitch login checked 28 Nov 2026 (George: 'just add more streamers - canezerra, any other pros that stream regularly'). https://www.vlr.gg/player/18796: Francis Hoang, United States; the Twitch channel links the same X account",
+   "role": "player"
+  },
+  {
+   "handle": "v1c",
+   "aliases": [
+    "v1ccs"
+   ],
+   "source": "Twitch login checked 28 Nov 2026 (George: 'just add more streamers - canezerra, any other pros that stream regularly'). https://www.vlr.gg/player/17433: Victor Truong, United States; the Twitch channel links the same X account",
+   "role": "player"
+  },
+  {
+   "handle": "bang",
+   "aliases": [
+    "bangzerra"
+   ],
+   "source": "Twitch login checked 28 Nov 2026 (George: 'just add more streamers - canezerra, any other pros that stream regularly'). Liquipedia https://liquipedia.net/valorant/Bang: twitch bangzerra, United States | https://www.vlr.gg/player/3880: Sean Bezerra, United States; the Twitch channel links the same X account",
+   "role": "player"
+  },
+  {
+   "handle": "Asuna",
+   "aliases": [
+    "asunaweeb"
+   ],
+   "source": "Twitch login checked 28 Nov 2026 (George: 'just add more streamers - canezerra, any other pros that stream regularly'). Liquipedia https://liquipedia.net/valorant/Asuna: twitch asunaweeb, United States | https://www.vlr.gg/player/601: Peter Mazuryk, United States; the Twitch channel links the same X account",
+   "role": "player"
+  },
+  {
+   "handle": "keiko",
+   "aliases": [
+    "keikofps"
+   ],
+   "source": "Twitch login checked 28 Nov 2026 (George: 'just add more streamers - canezerra, any other pros that stream regularly'). Liquipedia https://liquipedia.net/valorant/Keiko: twitch keikofps, United Kingdom | https://www.vlr.gg/player/11494: Georgio Sanassy, United Kingdom; the Twitch channel links the same X account",
+   "role": "player"
+  },
+  {
+   "handle": "Reduxx",
+   "aliases": [
+    "reduxxval"
+   ],
+   "source": "Twitch login checked 28 Nov 2026 (George: 'just add more streamers - canezerra, any other pros that stream regularly'). Liquipedia https://liquipedia.net/valorant/Reduxx: twitch reduxxval, United States, Morocco | https://www.vlr.gg/player/8419: Yassin Aboulalazm, United States; the Twitch channel links the same X account",
+   "role": "player"
+  },
+  {
+   "handle": "C0M",
+   "aliases": [
+    "c0mfps"
+   ],
+   "source": "Twitch login checked 28 Nov 2026 (George: 'just add more streamers - canezerra, any other pros that stream regularly'). Liquipedia http://web.archive.org/web/20260130123028/https://liquipedia.net/valorant/C0M: twitch c0mfps, United States | https://www.vlr.gg/player/619/c0m: Corbin Lee, United States; the Twitch channel links the same X account",
+   "role": "player"
+  },
+  {
+   "handle": "Paincakes",
+   "aliases": [
+    "paincakesval"
+   ],
+   "source": "Twitch login checked 28 Nov 2026 (George: 'just add more streamers - canezerra, any other pros that stream regularly'). https://www.vlr.gg/player/2164: Jake Hass, United States; the Twitch channel links the same X account",
+   "role": "player"
+  },
+  {
+   "handle": "Zamal",
+   "flag": "🇨🇦",
+   "flag_verified": true,
+   "team": null,
+   "aliases": [
+    "zamalval"
+   ],
+   "source": "Twitch login checked 28 Nov 2026 (George: 'just add more streamers - canezerra, any other pros that stream regularly'). https://www.vlr.gg/player/30467/zamal: , Canada; the Twitch channel links the same X account",
+   "role": "player"
+  },
+  {
+   "handle": "gMd",
+   "flag": "🇨🇦",
+   "flag_verified": true,
+   "team": null,
+   "aliases": [
+    "gmdd"
+   ],
+   "source": "Twitch login checked 28 Nov 2026 (George: 'just add more streamers - canezerra, any other pros that stream regularly'). Liquipedia https://liquipedia.net/valorant/GMd: twitch gmdd, Canada | https://www.vlr.gg/player/64: Anthony Guimond, Canada; the Twitch channel links the same X account",
+   "role": "player",
+   "name": "Anthony Guimond",
+   "handle_note": "vlr.gg writes gMd; Liquipedia's page title is GMd only because MediaWiki capitalises the first letter."
+  },
+  {
+   "handle": "Melya",
+   "flag": "🇵🇰",
+   "flag_verified": true,
+   "team": null,
+   "aliases": [
+    "melyafps"
+   ],
+   "source": "Twitch login checked 28 Nov 2026 (George: 'just add more streamers - canezerra, any other pros that stream regularly'). Liquipedia https://liquipedia.net/valorant/Melya: twitch melyafps, Pakistan | https://www.vlr.gg/player/19556: Emily Khan, Pakistan; the Twitch channel links the same X account",
+   "role": "player",
+   "name": "Emily Khan"
+  },
+  {
+   "handle": "Mimi",
+   "flag": "🇩🇰",
+   "flag_verified": true,
+   "team": null,
+   "aliases": [
+    "mimimimichaela"
+   ],
+   "source": "Twitch login checked 28 Nov 2026 (George: 'just add more streamers - canezerra, any other pros that stream regularly'). Liquipedia https://liquipedia.net/valorant/Mimi: twitch mimimimichaela, Denmark | https://www.vlr.gg/player/17323: Michaela Lintrup, Denmark; the Twitch channel links the same X account",
+   "role": "player",
+   "name": "Michaela Lintrup"
+  },
+  {
+   "handle": "SicK",
+   "flag": "🇺🇸",
+   "flag_verified": true,
+   "team": null,
+   "aliases": [
+    "sick_cs"
+   ],
+   "source": "Twitch login checked 28 Nov 2026 (George: 'just add more streamers - canezerra, any other pros that stream regularly'). Liquipedia https://liquipedia.net/valorant/SicK: twitch sick_cs, United States | https://www.vlr.gg/player/45: Hunter Mims, United States; the Twitch channel links the same X account",
+   "role": "player",
+   "name": "Hunter Mims"
   }
  ]
 }
