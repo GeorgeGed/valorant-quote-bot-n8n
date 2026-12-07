@@ -1,0 +1,681 @@
+#!/usr/bin/env python3
+"""Turn the latest published deck into the Quote Desk page.
+
+    python board/refresh.py              # fetch the latest deck and build
+    python board/refresh.py --no-fetch   # rebuild from what is already on disk
+
+Reads gs://polymarketval-decks/latest.json, pulls the card data and full-size
+5:7 photos out of that deck, adds the verified politics cards, and writes
+~/quote-board/pub ready to publish, with publish-plan.json saying which files
+to send. Reads the cloud; never writes to it.
+"""
+from __future__ import annotations
+
+import argparse
+import base64
+import datetime as dt
+import io
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+HOME = Path(os.environ.get("QUOTE_BOARD_HOME", str(Path.home() / "quote-board")))
+PUB = HOME / "pub"
+IMG = PUB / "img"
+POLITICS = Path(os.environ.get("POLITICS_DATA", str(Path.home() / "politics-data"))) / "out"
+LATEST = "https://storage.googleapis.com/polymarketval-decks/latest.json"
+MAX_FILES, MAX_BYTES = 230, 58 * 1000 * 1000  # per publish, page included; the cap is 64MB
+MAX_VERSION_FILES, MAX_PAGE_BYTES = 505, 15_500_000  # Artifact caps: 511 files a version, 16MB page
+# A version also holds at most 256MB. 22 Nov 2026: a 288-card Kickoff deck had 576 photos
+# (158MB) and 16.2MB of thumbnails, so every morning try stopped at OVER CAP. Photos now
+# travel in pack files (pack_photos) and thumbnails shrink to fit (shrink_thumbs): bytes,
+# not file counts, are what a big day runs into.
+MAX_VERSION_BYTES = 250_000_000
+PACK_BYTES = 4_000_000   # target size of one photo pack
+
+
+def get(url: str, tries: int = 3) -> bytes:
+    """One GET with a 60s socket timeout and two retries. A socket that a Mac dark
+    wake dropped fails in a minute and is tried again, instead of riding out the
+    morning script's 9-minute limit (13 Nov: refresh.py ran past 10 minutes)."""
+    for attempt in range(tries):
+        req = urllib.request.Request(url, headers={"User-Agent": "quote-board/1.0", "Cache-Control": "no-cache"})
+        try:
+            with urllib.request.urlopen(req, timeout=60) as resp:
+                return resp.read()
+        except (OSError, TimeoutError):
+            if attempt == tries - 1:
+                raise
+
+
+def deck_cards(html: str) -> list[dict]:
+    """The CARDS array out of a rendered deck, respecting strings."""
+    start = html.index("const CARDS = [") + len("const CARDS = ")
+    depth, i, in_str, esc = 0, start, False, False
+    while True:
+        c = html[i]
+        if in_str:
+            if esc:
+                esc = False
+            elif c == "\\":
+                esc = True
+            elif c == '"':
+                in_str = False
+        elif c == '"':
+            in_str = True
+        elif c == "[":
+            depth += 1
+        elif c == "]":
+            depth -= 1
+            if depth == 0:
+                break
+        i += 1
+    return json.loads(html[start:i + 1].replace("<\\/", "</"), strict=False)
+
+
+def live_twitch(vods: set[str]) -> set[str] | None:
+    """Which Twitch VOD ids still exist, or None if the check could not run."""
+    try:
+        secret = lambda n: subprocess.run(
+            ["gcloud", "secrets", "versions", "access", "latest", f"--secret={n}"],
+            capture_output=True, text=True, check=True, timeout=30).stdout.strip()
+        cid, sec = secret("twitch-client-id"), secret("twitch-client-secret")
+        body = urllib.parse.urlencode({"client_id": cid, "client_secret": sec, "grant_type": "client_credentials"}).encode()
+        tok = json.load(urllib.request.urlopen(urllib.request.Request("https://id.twitch.tv/oauth2/token", data=body), timeout=30))["access_token"]
+        alive: set[str] = set()
+        ids = sorted(vods)
+        for i in range(0, len(ids), 100):
+            q = "&".join("id=" + v for v in ids[i:i + 100])
+            req = urllib.request.Request("https://api.twitch.tv/helix/videos?" + q,
+                                         headers={"Client-ID": cid, "Authorization": "Bearer " + tok})
+            alive |= {v["id"] for v in json.load(urllib.request.urlopen(req, timeout=30))["data"]}
+        return alive
+    except Exception as exc:  # noqa: BLE001 - an unchecked link is shown as unchecked
+        print("VOD check unavailable:", exc, file=sys.stderr)
+        return None
+
+
+def card_date(text: str, deck_day: dt.date) -> str:
+    m = re.search(r",? ([A-Z][a-z]{2}) (\d{1,2})\]\s*$", text)
+    if not m:
+        return ""
+    day = dt.datetime.strptime(f"{m[1]} {m[2]} {deck_day.year}", "%b %d %Y").date()
+    if day > deck_day:
+        day = day.replace(year=day.year - 1)
+    return day.isoformat()
+
+
+def upload_day(card: dict, deck_day: dt.date, built: dt.datetime | None = None) -> str:
+    """A card's date when it has no closing "[Source, Mon DD]" line: the day its video went up.
+
+    YouTube cards never carry that line (the cloud cannot ask YouTube for a date), so the deck
+    sends the upload date as `uploaded` (render_deck.upload_date). `vodAgeDays`, counted from
+    when the deck was built, is the fallback. Neither known -> '': the card is dated by
+    nothing, and with_carry will not keep it, rather than dating it by when we first saw it.
+    """
+    raw = str(card.get("uploaded") or "").strip()
+    try:
+        return dt.date.fromisoformat(raw).isoformat()
+    except ValueError:
+        pass
+    age = card.get("vodAgeDays")
+    if isinstance(age, (int, float)) and not isinstance(age, bool) and age >= 0:
+        built = built or dt.datetime.combine(deck_day, dt.time(5, 30), dt.timezone.utc)
+        return (built - dt.timedelta(days=float(age))).date().isoformat()
+    return ""
+
+
+# George, 14 Nov 2026: "remove mini from the quote desk". Coach Mini (twitch coachmini) is off the
+# Twitch list on the cloud job too; this also catches him on YouTube clip channels (Valtalk carries
+# him). Matched on the speaker and the byline, spaces and case ignored. Not the Turkish player Mini.
+REMOVED_SPEAKERS = {"coachmini"}
+
+
+def _squash(s: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", (s or "").lower())
+
+
+def removed_speaker(card: dict) -> bool:
+    byline = re.match(r"\s*🎙️\s*(.+?)\s+(?:[\U0001F1E6-\U0001F1FF]{2}\s+)?on\b", card.get("text") or "")
+    names = {_squash(card.get("speaker", ""))} | ({_squash(byline[1])} if byline else set())
+    return bool(names & REMOVED_SPEAKERS)
+
+
+def valorant(cards: list[dict], deck_day: dt.date, built: dt.datetime | None = None) -> list[dict]:
+    dropped = [c for c in cards if removed_speaker(c)]
+    if dropped:
+        print(f"left off {len(dropped)} card(s) from removed speakers ({', '.join(sorted(REMOVED_SPEAKERS))})")
+    cards = [c for c in cards if not removed_speaker(c)]
+    twitch = {m[1] for c in cards if (m := re.search(r"twitch\.tv/videos/(\d+)", c.get("vod") or ""))}
+    alive = live_twitch(twitch)
+    rows = []
+    for c in cards:
+        images = []
+        for i, f in enumerate(c.get("files") or []):
+            b64 = f.split(",", 1)[1]
+            raw = base64.b64decode(b64 + "=" * (-len(b64) % 4))
+            name = f"c{c['n']:03d}-{i}.jpg"
+            (IMG / name).write_bytes(raw)
+            images.append({"path": f"img/{name}", "bytes": len(raw)})
+        m = re.search(r"twitch\.tv/videos/(\d+)", c.get("vod") or "")
+        secs = c.get("vodSeconds") or 0
+        if m:
+            ok = (m[1] in alive) if alive is not None else None
+        else:
+            ok = c.get("at", 0) < secs if secs else None
+        rows.append({
+            "n": c["n"], "id": c.get("id"), "speaker": c.get("speaker", ""), "text": c.get("text", ""),
+            "at": c.get("at", 0), "vod": c.get("vod", ""), "vodSeconds": secs,
+            "voiceHold": bool(c.get("voiceHold")), "subjects": c.get("subjects", []),
+            "about": c.get("about", ""), "shelf": c.get("shelf", ""), "chars": c.get("chars", 0),
+            "notes": [(x.get("full") if isinstance(x, dict) else x) for x in c.get("notes") or []],
+            "fit": c.get("fit", 0), "why": c.get("fitWhy", []), "alive": ok, "bare": [],
+            "date": card_date(c.get("text", ""), deck_day) or upload_day(c, deck_day, built),
+            "uploaded": upload_day(c, deck_day, built),
+            "thumbs": c.get("thumbs", []), "images": images,
+        })
+    return rows
+
+
+CARRY = HOME / "carry"
+# George, 9-10 Nov: YouTube quotes are the ones he most wants, and a clip channel posts far less often
+# than a streamer streams, so a YouTube card stays on the desk for a few days instead of vanishing
+# with the next morning's deck. Counted from the upload date on the card, never from when we saw it:
+# a September interview is not news, and was dropped on purpose.
+YT_DAYS = int(os.environ.get("QUOTE_BOARD_YT_DAYS", "3"))
+
+
+def is_youtube(row: dict) -> bool:
+    return "youtube.com" in (row.get("vod") or "") or "youtu.be" in (row.get("vod") or "")
+
+
+CARRY_NOTE = "YouTube card kept from"   # board/apply_names.py strips notes with this prefix too
+PAGE_MARGIN = 400_000   # bytes the page adds around the card data: template, "after" lines
+
+
+def window_day(row: dict) -> str:
+    """The day the three-day window counts from: the upload, else the card's own date."""
+    return row.get("uploaded") or row.get("date") or ""
+
+
+def without_carry_note(notes) -> list:
+    return [n for n in notes or [] if not (isinstance(n, str) and n.startswith(CARRY_NOTE))]
+
+
+# Today's photos may use this much of a version; the rest is for carried YouTube cards.
+TODAY_PHOTO_SHARE = 0.9
+
+
+def fit_today(rows: list[dict]) -> list[dict]:
+    """Keep today's cards, best first, while their photos fit a version.
+
+    George, 25 Nov 2026: "not enough quotes". The cloud deck's per-stream cap went from 40
+    to 120 the same day, and a deck over about 400 cards carries more photos than one
+    Artifact version holds (MAX_VERSION_BYTES). plan() refuses a version that big, which
+    is what kept the desk on 21 Nov all morning on 22 Nov. So the cards that do not fit
+    are left off here, from the end of the deck order (the deck sorts best first and
+    holds last), and the count is printed: a cap nobody hears about reads as a thin day.
+    """
+    budget = int((MAX_VERSION_BYTES - MAX_PAGE_BYTES) * TODAY_PHOTO_SHARE)
+    kept, used = [], 0
+    for r in rows:
+        cost = sum(im.get("bytes", 0) for im in r.get("images") or [])
+        if used + cost > budget:
+            continue
+        kept.append(r)
+        used += cost
+    left = len(rows) - len(kept)
+    if left:
+        print(f"left {left} of {len(rows)} cards off: their photos would not fit one Artifact version "
+              f"({used / 1e6:.0f}MB of {budget / 1e6:.0f}MB kept)")
+        dropped = {r.get("id") for r in rows} - {r.get("id") for r in kept}
+        for r in rows:
+            if r.get("id") in dropped:
+                for im in r.get("images") or []:
+                    (PUB / im["path"]).unlink(missing_ok=True)
+    return kept
+
+
+def with_carry(rows: list[dict], deck_day: dt.date) -> list[dict]:
+    """Keep this deck's YouTube cards for later mornings, and add earlier ones still inside the window.
+
+    A card with no upload date is not kept at all. Until 14 Nov 2026 every YouTube card was
+    undated, so each one was written to carry/ and deleted again in the same pass, and the
+    desk never carried a single card.
+    """
+    (CARRY / "img").mkdir(parents=True, exist_ok=True)
+    oldest = (deck_day - dt.timedelta(days=YT_DAYS - 1)).isoformat()
+    undated = 0
+    for r in rows:
+        if not is_youtube(r) or not r.get("id"):
+            continue
+        day = window_day(r)
+        if not day:
+            undated += 1
+            continue
+        if day < oldest:
+            continue
+        kept = dict(r)
+        kept["notes"] = without_carry_note(r.get("notes"))
+        kept["images"] = []
+        for i, im in enumerate(r.get("images") or []):
+            name = f"{r['id']}-{i}.jpg"
+            shutil.copyfile(PUB / im["path"], CARRY / "img" / name)
+            kept["images"].append({"path": name, "bytes": im.get("bytes", 0)})
+        kept["carriedFrom"] = deck_day.isoformat()
+        (CARRY / f"{r['id']}.json").write_text(json.dumps(kept))
+    if undated:
+        print(f"{undated} YouTube card(s) have no upload date and will not be kept for later mornings")
+    have = {r.get("id") for r in rows}
+    texts = {r.get("text") for r in rows}
+    waiting = []
+    for path in sorted(CARRY.glob("*.json")):
+        try:
+            row = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        if window_day(row) < oldest:   # '' (undated) sorts first, so it goes too
+            for im in row.get("images") or []:
+                (CARRY / "img" / im["path"]).unlink(missing_ok=True)
+            path.unlink(missing_ok=True)
+            continue
+        if row.get("id") in have or row.get("text") in texts:
+            continue
+        waiting.append(row)
+    # The Artifact caps (plan()): a version holds 256MB and the page 16MB, and today's
+    # cards come first. Carried cards fill what is left, newest upload first, then best fit;
+    # any that do not fit stay in carry/ and are tried again tomorrow while still in window.
+    # Photos are packed (pack_photos), so their bytes count here, not their number.
+    waiting.sort(key=lambda r: (window_day(r), r.get("fit") or 0), reverse=True)
+    photos_left = MAX_VERSION_BYTES - MAX_PAGE_BYTES - sum(
+        im.get("bytes", 0) for r in rows for im in r.get("images") or [])
+    bytes_left = MAX_PAGE_BYTES - PAGE_MARGIN - len(json.dumps(rows))
+    nxt = max((r.get("n") or 0 for r in rows), default=0) + 1
+    added, left_off = [], 0
+    for row in waiting:
+        sources = [CARRY / "img" / im["path"] for im in row.get("images") or []]
+        sources = [s for s in sources if s.is_file()]
+        when = row.pop("carriedFrom", None) or ""
+        row["notes"] = without_carry_note(row.get("notes")) + [
+            f"{CARRY_NOTE} the {when} deck (uploaded {window_day(row)}): "
+            f"YouTube cards stay up for {YT_DAYS} days from upload."]
+        cost = len(json.dumps(row)) + 200
+        photo_bytes = sum(s.stat().st_size for s in sources)
+        if photo_bytes > photos_left or cost > bytes_left:
+            left_off += 1
+            continue
+        images = []
+        for i, src in enumerate(sources):
+            name = f"yt-{row['id']}-{i}.jpg"
+            shutil.copyfile(src, IMG / name)
+            images.append({"path": f"img/{name}", "bytes": src.stat().st_size})
+        row["images"] = images
+        row["n"] = nxt
+        nxt += 1
+        photos_left -= photo_bytes
+        bytes_left -= cost
+        added.append(row)
+    if added:
+        print(f"carried {len(added)} YouTube card(s) from earlier decks (window {YT_DAYS} days from upload)")
+    if left_off:
+        print(f"left {left_off} carried YouTube card(s) off today's page: the Artifact size caps are full")
+    return rows + added
+
+
+def _thumb_bytes(rows: list[dict]) -> int:
+    return sum(len(t) for r in rows for t in r.get("thumbs") or [] if isinstance(t, str))
+
+
+def shrink_thumbs(rows: list[dict], budget: int) -> int:
+    """Re-encode the page's embedded thumbnails smaller until they fit `budget` bytes.
+
+    The thumbnails are only the small previews on the page; the photos George downloads
+    are the full-size files and are never touched. A normal deck's thumbnails fit as
+    they are and nothing changes. Returns how many were re-encoded."""
+    total = _thumb_bytes(rows)
+    if total <= budget:
+        return 0
+    from PIL import Image
+
+    done = 0
+    for attempt in range(4):
+        total = _thumb_bytes(rows)
+        if total <= budget:
+            break
+        # Bytes go roughly with area, so scale each side by the square root of the ratio.
+        scale = max(0.3, min(0.95, (budget / total) ** 0.5 * 0.95))
+        quality = (72, 64, 56, 48)[attempt]
+        for r in rows:
+            out = []
+            for t in r.get("thumbs") or []:
+                try:
+                    head, b64 = t.split(",", 1)
+                    img = Image.open(io.BytesIO(base64.b64decode(b64)))
+                    w, h = img.size
+                    img = img.convert("RGB").resize((max(1, round(w * scale)), max(1, round(h * scale))),
+                                                    Image.LANCZOS)
+                    buf = io.BytesIO()
+                    img.save(buf, "JPEG", quality=quality, optimize=True)
+                    new = "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()
+                    if len(new) < len(t):
+                        t = new
+                        done += 1
+                except Exception:  # noqa: BLE001 - a thumbnail we cannot read stays as it is
+                    pass
+                out.append(t)
+            r["thumbs"] = out
+    return done
+
+
+PACK = re.compile(r"^p\d{4}-\d{2,3}\.jpg$")
+
+
+def pack_photos(rows: list[dict], deck_day: dt.date) -> int:
+    """Move every card photo into a few pack files and point each image at its bytes.
+
+    A pack is the card photos joined end to end (img/p1122-00.jpg ...); the page
+    fetches the pack and cuts out [offset, offset + bytes), so George downloads the
+    original file byte for byte. Packs keep the page far under the 511-files-a-version
+    cap (576 photos became ~40 packs on 22 Nov). Each image keeps "bytes" (its own
+    size) and gains "offset" and "pack" (the whole pack's size, the page's check that
+    a pack is today's and not yesterday's half-replaced one)."""
+    for p in IMG.iterdir():
+        if PACK.match(p.name):
+            p.unlink()
+    tag = deck_day.strftime("%m%d")
+    packs: list[list[dict]] = []
+    cur: list[dict] = []
+    buf = bytearray()
+    used = []
+
+    def flush():
+        nonlocal cur, buf
+        if not cur:
+            return
+        name = f"p{tag}-{len(packs):02d}.jpg"
+        (IMG / name).write_bytes(bytes(buf))
+        for im in cur:
+            im["path"], im["pack"] = f"img/{name}", len(buf)
+        packs.append(cur)
+        cur, buf = [], bytearray()
+
+    for r in rows:
+        for im in r.get("images") or []:
+            src = PUB / im["path"]
+            if PACK.match(src.name) or not src.is_file():
+                continue
+            data = src.read_bytes()
+            if cur and len(buf) + len(data) > PACK_BYTES:
+                flush()
+            im["offset"], im["bytes"] = len(buf), len(data)
+            buf += data
+            cur.append(im)
+            used.append(src)
+    flush()
+    for src in used:
+        src.unlink(missing_ok=True)
+    return len(packs)
+
+
+# Static desks (George, 11 Nov): built once for the presentation, not refreshed
+# daily; the morning refresh carries them unchanged beside the VALORANT deck.
+SPORTS = Path(os.environ.get("POLITICS_DATA", str(Path.home() / "politics-data"))) / "sports"
+STATIC_DESKS = (
+    ("politics", "News", POLITICS),
+    ("nba", "NBA", SPORTS / "nba"),
+    ("nfl", "NFL", SPORTS / "nfl"),
+    ("soccer", "Football (soccer)", SPORTS / "soccer"),
+    ("tennis", "Tennis", SPORTS / "tennis"),
+)
+
+
+def static_desks() -> list[dict]:
+    """Every static desk with cards, numbered apart so no two cards share a number."""
+    desks = []
+    for number, (key, label, folder) in enumerate(STATIC_DESKS):
+        cards = politics(folder, 1001 + number * 1000)
+        if cards:
+            desks.append({"key": key, "label": label, "cards": cards})
+    return desks
+
+
+def politics(folder: Path = POLITICS, first: int = 1001) -> list[dict]:
+    path = folder / "verified-cards.json"
+    if not path.exists():
+        return []
+    data = json.loads(path.read_text())
+    # The verified deck is {"vertical", "cards", ...}; older runs wrote a bare list.
+    cards = data.get("cards", []) if isinstance(data, dict) else data
+    # George, 10 Nov: the top topics lead, then the closest market tie, then the newest.
+    cards = sorted(cards, key=lambda c: c.get("date", ""), reverse=True)
+    cards = sorted(cards, key=lambda c: (-int(c.get("priority") or 0), -int(c.get("fit") or 0)))
+    for i, c in enumerate(cards):
+        c["n"] = first + i
+        for im in c.get("images", []):
+            src = folder / im["path"]
+            if src.exists():
+                shutil.copy(src, PUB / im["path"])
+    return cards
+
+
+# ── what the speaker said next ──────────────────────────────────────────────
+# George, 2-13 Nov: on 13 of the 41 quote cards he posted he went back into the
+# VOD and added the speaker's next line, usually the punchline ("When the closed
+# comes, everybody is FUCKED", "We HAVE to watch China"), which no deck card
+# carried. The transcripts are in the state bucket with word timings, so each
+# card shows the next stretch of speech under it, and he can add it in one click.
+STATE_WORK = "gs://polymarketval-quote-state/work"
+TRANSCRIPTS = HOME / "transcripts"
+
+
+def _toks(text: str) -> list[str]:
+    return re.findall(r"[a-z0-9']+", (text or "").lower())
+
+
+def _vod_key(vod: str) -> str:
+    m = re.search(r"twitch\.tv/videos/(\d+)", vod or "")
+    if m:
+        return m.group(1)
+    m = re.search(r"(?:[?&]v=|youtu\.be/|/shorts/)([\w-]{11})", vod or "")
+    return "clip-" + m.group(1) if m else ""
+
+
+def _transcript_paths() -> dict[str, str]:
+    out = subprocess.run(["gcloud", "storage", "ls", f"{STATE_WORK}/n-*.json"],
+                         capture_output=True, text=True, timeout=180).stdout
+    paths = {}
+    for url in out.split():
+        name = url.rsplit("/", 1)[-1][2:-5]            # n-<login>-<vod>.json, n-clip-<id>.json
+        paths[name if name.startswith("clip-") else name.rsplit("-", 1)[-1]] = url
+    return paths
+
+
+def next_words(words: list[dict], text: str, at: float, stop_at: float | None = None) -> str:
+    """The speech right after this card's quote ends, cut at a sentence end.
+
+    `stop_at` is where the next card from the same VOD starts. The box stops
+    there, so its words are never shown twice (George, 28 November 2026: "a lot
+    of random duplicates" — a card's box carried the next card's opening).
+    """
+    m = re.search(r'["\u201c](.+)["\u201d]', text or "", re.S)
+    tail = _toks(m.group(1) if m else "")[-6:]
+    if len(tail) < 3:
+        return ""
+    flat = [(i, t) for i, w in enumerate(words)
+            if at - 30 <= float(w.get("start") or 0) <= at + 1500 for t in _toks(w.get("text", ""))]
+    toks = [t for _, t in flat]
+    for j in range(len(toks) - len(tail) + 1):
+        if sum(a == b for a, b in zip(toks[j:j + len(tail)], tail)) >= len(tail) - 1:
+            end = flat[j + len(tail) - 1][0] + 1
+            break
+    else:
+        return ""
+    if end >= len(words):
+        return ""
+    t0 = float(words[end].get("start") or 0)
+    picked = []
+    for w in words[end:end + 45]:
+        if float(w.get("start") or 0) - t0 > 30:
+            break
+        if stop_at is not None and float(w.get("start") or 0) >= stop_at - 0.5:
+            break
+        picked.append(w.get("text", "").strip())
+    out = " ".join(p for p in picked if p)
+    stops = [i for i, ch in enumerate(out) if ch in ".?!" and i > 40]
+    return out[:stops[-1] + 1] if stops else (out + "…" if out else "")
+
+
+def follow_ups(rows: list[dict]) -> int:
+    """Attach row["after"]. Never fatal: a desk without it is the desk as it was."""
+    try:
+        paths = _transcript_paths()
+    except Exception:  # noqa: BLE001
+        return 0
+    TRANSCRIPTS.mkdir(parents=True, exist_ok=True)
+    cache: dict[str, list] = {}
+    done = 0
+    deadline = time.monotonic() + 150   # a slow bucket costs the "next line" hints, never the desk
+    starts: dict[str, list[float]] = {}
+    for row in rows:
+        starts.setdefault(_vod_key(row.get("vod", "")), []).append(float(row.get("at") or 0))
+    for row in rows:
+        key = _vod_key(row.get("vod", ""))
+        if key not in paths:
+            continue
+        if key not in cache:
+            local = TRANSCRIPTS / paths[key].rsplit("/", 1)[-1]
+            if not local.exists():
+                left = deadline - time.monotonic()
+                if left < 5:
+                    cache[key] = []
+                    continue
+                part = local.with_suffix(".part")
+                try:
+                    subprocess.run(["gcloud", "storage", "cp", paths[key], str(part)],
+                                   capture_output=True, timeout=min(120, left))
+                    if part.exists():
+                        part.replace(local)
+                except subprocess.TimeoutExpired:
+                    part.unlink(missing_ok=True)
+            try:
+                cache[key] = json.loads(local.read_text()).get("words") or []
+            except (OSError, ValueError):
+                cache[key] = []
+        at = float(row.get("at") or 0)
+        later = [t for t in starts.get(key, []) if t > at + 1]
+        after = next_words(cache[key], row.get("text", ""), at, min(later) if later else None)
+        if after:
+            row["after"] = after
+            done += 1
+    # Keep a week of transcripts at most; they are 1-3 MB each.
+    for old in TRANSCRIPTS.glob("*.json"):
+        if (dt.datetime.now().timestamp() - old.stat().st_mtime) > 7 * 86400:
+            old.unlink()
+    return done
+
+
+def plan() -> None:
+    """Which files to send, in batches the publish limits allow."""
+    manifest = HOME / "manifest.json"
+    # Removals are worked out against what the LAST STAMPED publish put on the page
+    # (published-manifest.json, written by `board/morning stamp`), not against the
+    # last plan: a plan whose publish never landed must not swallow its removals.
+    published = HOME / "published-manifest.json"
+    source = published if published.exists() else manifest
+    before = set(json.loads(source.read_text())) if source.exists() else set()
+    now = sorted("img/" + p.name for p in IMG.iterdir() if p.suffix == ".jpg")
+    remove = sorted(before - set(now))
+    page = (PUB / "quote-desk.html").stat().st_size if (PUB / "quote-desk.html").exists() else 0
+    # Artifact caps: 511 files per version and 16MB for the page. Fail before any
+    # publish rather than halfway through one. The removals are published FIRST
+    # (morning.publish_steps), so no version ever holds yesterday's files and
+    # today's at once: the largest version is today's photos plus the page. With
+    # removals last, carried YouTube cards (renamed c* -> yt-* each morning) put
+    # that union near 550 files on a normal day.
+    total = page + sum((PUB / path).stat().st_size for path in now)
+    if len(now) + 1 > MAX_VERSION_FILES or page > MAX_PAGE_BYTES or total > MAX_VERSION_BYTES:
+        print(f"OVER CAP: {len(now)} photo files ({total / 1e6:.0f}MB with the page) + page {page / 1e6:.1f}MB "
+              f"(limits {MAX_VERSION_FILES} files, {MAX_VERSION_BYTES / 1e6:.0f}MB a version, "
+              f"{MAX_PAGE_BYTES / 1e6:.1f}MB page)",
+              file=sys.stderr)
+        raise SystemExit(3)
+    # Every publish re-sends the page itself, and the 64MB cap counts it: on
+    # 14 Nov a 57.6MB image batch plus the 9MB page would have been refused.
+    budget = MAX_BYTES - page
+    batches, cur, size = [], [], 0
+    for path in now:
+        n = (PUB / path).stat().st_size
+        if cur and (len(cur) >= MAX_FILES or size + n > budget):
+            batches.append(cur)
+            cur, size = [], 0
+        cur.append(path)
+        size += n
+    if cur:
+        batches.append(cur)
+    (HOME / "publish-plan.json").write_text(json.dumps({"batches": batches, "remove": remove}))
+    manifest.write_text(json.dumps(now))
+    print(f"publish plan: {len(now)} images in {len(batches)} batches, {len(remove)} old files to remove")
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--no-fetch", action="store_true")
+    args = ap.parse_args()
+    IMG.mkdir(parents=True, exist_ok=True)
+    deck = HOME / "deck.html"
+    if not args.no_fetch:
+        latest = json.loads(get(LATEST))
+        print("latest deck:", latest.get("date"), latest.get("cards"), "cards, built", latest.get("built_at"))
+        deck.write_bytes(get(latest["url"]))
+        (HOME / "latest.json").write_text(json.dumps(latest))
+        day = dt.date.fromisoformat(latest["date"])
+        (HOME / "deck_date.txt").write_text(day.strftime("%A ") + str(day.day) + day.strftime(" %B %Y"))
+        for p in IMG.glob("c[0-9]*.jpg"):
+            p.unlink()
+        for p in IMG.glob("yt*.jpg"):
+            p.unlink()
+        for p in IMG.iterdir():
+            if PACK.match(p.name):
+                p.unlink()
+        try:
+            built = dt.datetime.fromisoformat(latest.get("built_at") or "")
+        except ValueError:
+            built = None
+        rows = fit_today(valorant(deck_cards(deck.read_text(errors="replace")), day, built))
+        # Today's thumbnails get at most 85% of the page, so carried YouTube cards still fit.
+        room = MAX_PAGE_BYTES - PAGE_MARGIN - (len(json.dumps(rows)) - _thumb_bytes(rows))
+        shrunk = shrink_thumbs(rows, int(room * 0.85))
+        if shrunk:
+            print(f"shrank {shrunk} thumbnails so the page fits (downloads keep full-size photos)")
+        rows = with_carry(rows, day)
+        print(pack_photos(rows, day), "photo packs written")
+        print(follow_ups(rows), "cards carry what the speaker said next")
+        (HOME / "desk-data.json").write_text(json.dumps(rows))
+        print(len(rows), "valorant cards,", sum(1 for r in rows if "youtube" in r["vod"]), "from YouTube")
+    # George, 13 Nov: VALORANT only; the News and sports tabs are no longer updated
+    # or shown (build_desk.py). Their images are not copied either, so the morning
+    # publish carries VALORANT alone. QUOTE_DESK_ALL_TABS=1 brings both back.
+    if os.environ.get("QUOTE_DESK_ALL_TABS") == "1":
+        desks = static_desks()
+    else:
+        desks = []
+        for p in IMG.glob("pol-*.jpg"):
+            p.unlink()
+    (HOME / "static-desks.json").write_text(json.dumps(desks))
+    pol = next((d["cards"] for d in desks if d["key"] == "politics"), [])
+    (HOME / "politics-data.json").write_text(json.dumps(pol))
+    print(", ".join(f"{len(d['cards'])} {d['label']}" for d in desks), "static cards")
+    subprocess.run([sys.executable, str(Path(__file__).with_name("build_desk.py"))], check=True)
+    plan()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

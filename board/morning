@@ -1,0 +1,3 @@
+#!/bin/sh
+# One fixed entry point for the unattended morning refresh. See board/morning.py.
+exec /Users/georgegeddes/valorant-quote-bot-n8n/.venv/bin/python /Users/georgegeddes/valorant-quote-bot-n8n/board/morning.py "$@"

@@ -1,0 +1,174 @@
+"""board/morning.py: the one command the unattended morning refresh may run."""
+import importlib.util
+import json
+from pathlib import Path
+
+import pytest
+
+spec = importlib.util.spec_from_file_location("morning", Path(__file__).with_name("morning.py"))
+morning = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(morning)
+
+
+@pytest.fixture
+def home(tmp_path, monkeypatch):
+    monkeypatch.setattr(morning, "HOME", tmp_path)
+    monkeypatch.setattr(morning, "PUB", tmp_path / "pub")
+    monkeypatch.setattr(morning, "STATE", tmp_path / "morning")
+    monkeypatch.setattr(morning, "STATUS", tmp_path / "morning" / "status.json")
+    monkeypatch.setattr(morning, "MARKER", tmp_path / "published-date.txt")
+    return tmp_path
+
+
+def test_publish_steps_put_removals_first_and_cap_them():
+    # First, so no version holds yesterday's photos and today's at once (511-file cap).
+    plan = {"batches": [["img/a.jpg"], ["img/b.jpg"]], "remove": [f"img/old{i}.jpg" for i in range(250)]}
+    steps = morning.publish_steps(plan)
+    assert [len(s) for s in steps[:2]] == [200, 50]
+    assert all(v is None for s in steps[:2] for v in s.values())
+    assert steps[2] == {"img/a.jpg": "img/a.jpg"} and steps[3] == {"img/b.jpg": "img/b.jpg"}
+
+
+def test_no_version_holds_more_than_todays_photos_plus_the_page():
+    before = {f"img/c{i:03d}-0.jpg" for i in range(300)} | {f"img/yt-old{i}-0.jpg" for i in range(120)}
+    now = sorted({f"img/c{i:03d}-0.jpg" for i in range(250)} | {f"img/yt-new{i}-0.jpg" for i in range(150)})
+    plan = {"batches": [now[:200], now[200:]], "remove": sorted(before - set(now))}
+    version, peak = set(before), len(before)
+    for step in morning.publish_steps(plan):
+        for path, src in step.items():
+            (version.add if src else version.discard)(path)
+        peak = max(peak, len(version))
+    assert version == set(now)
+    assert peak == max(len(before), len(now))
+
+
+def test_publish_steps_always_publishes_the_page_once():
+    assert morning.publish_steps({"batches": [], "remove": []}) == [{}]
+
+
+def test_candidates_give_whole_text_and_skip_words_that_are_never_names():
+    rows = [{"n": 24, "speaker": "tenz", "subjects": ["TenZ", "Neon"], "text": "I think Terka on  Neon is the best",
+             "notes": ["'Terka' is not in roster.json", "'Neon' is not in roster.json", "'Open' is not in roster.json"]},
+            {"n": 25, "speaker": "x", "text": "Open Qualifier", "notes": ["'Open' is not in roster.json"]}]
+    out = morning.candidates(rows)
+    assert out == [{"n": 24, "speaker": "tenz", "words": ["Terka"], "subjects": ["TenZ", "Neon"],
+                    "text": "I think Terka on Neon is the best"}]
+
+
+def test_last_try_says_the_deck_never_arrived(monkeypatch):
+    monkeypatch.setattr(morning, "now", lambda: "10:40")
+    assert "never arrived" in morning.not_ready("2026-11-13", "x")
+    monkeypatch.setattr(morning, "now", lambda: "07:05")
+    assert "next run will try again" in morning.not_ready("2026-11-13")
+
+
+def test_stamp_records_what_is_now_on_the_page(home):
+    morning.save_status(state="ready")
+    (home / "manifest.json").write_text('["img/c001-0.jpg"]')
+    morning.cmd_stamp()
+    assert (home / "published-manifest.json").read_text() == '["img/c001-0.jpg"]'
+
+
+def test_names_that_match_nothing_do_not_ask_for_a_publish(home, monkeypatch, capsys):
+    monkeypatch.setattr(morning, "roster", lambda: {})
+
+    class R:
+        returncode, stdout, stderr = 0, "", ""
+
+    calls = []
+    monkeypatch.setattr(morning.subprocess, "run", lambda args, **kw: calls.append(args) or R())
+    assert morning.cmd_names('[{"n":1,"was":"Zzz","now":"Derke","flag":""}]') == 0
+    assert "NO REPAIR APPLIED" in capsys.readouterr().out and len(calls) == 1
+
+
+def test_stamp_refuses_without_a_finished_prep(home):
+    assert morning.cmd_stamp() == 1
+    assert not morning.MARKER.exists()
+
+
+def test_stamp_after_prep_marks_today(home):
+    morning.save_status(state="ready")
+    assert morning.cmd_stamp() == 0
+    assert morning.MARKER.read_text().strip() == morning.today()
+    assert morning.published_today()
+
+
+def test_check_stops_when_already_published(home, capsys):
+    morning.MARKER.write_text(morning.today())
+    morning.cmd_check()
+    assert "ALREADY PUBLISHED TODAY" in capsys.readouterr().out
+
+
+def test_check_says_deck_not_ready_for_yesterdays_deck(home, capsys, monkeypatch):
+    monkeypatch.setattr(morning, "latest_deck", lambda: {"date": "2000-01-01", "built_at": "x"})
+    morning.cmd_check()
+    assert "not out yet" in capsys.readouterr().out
+
+
+def test_check_survives_the_network_being_down(home, capsys, monkeypatch):
+    def boom():
+        raise OSError("no route")
+    monkeypatch.setattr(morning, "latest_deck", boom)
+    assert morning.cmd_check() == 0
+    assert "next run will try again" in capsys.readouterr().out
+
+
+def test_names_drops_a_flag_no_verified_roster_entry_carries(home, monkeypatch, capsys):
+    monkeypatch.setattr(morning, "roster", lambda: {"derke": {"flag": "🇫🇮", "_file": "x"}})
+    calls = []
+
+    class R:
+        returncode, stdout, stderr = 0, "#1: Terka -> Derke x1", ""
+
+    monkeypatch.setattr(morning.subprocess, "run", lambda args, **kw: calls.append(args) or R())
+    fixes = [{"n": 1, "was": "Terka", "now": "Derke", "flag": "🇫🇮"},
+             {"n": 2, "was": "Kron", "now": "Chronicle", "flag": "🇷🇺"}]
+    assert morning.cmd_names(json.dumps(fixes, ensure_ascii=False)) == 0
+    written = json.loads((home / "morning" / f"names-{morning.today()}.json").read_text())
+    assert written[0]["flag"] == "🇫🇮" and written[1]["flag"] == ""
+    assert "Chronicle: flag 🇷🇺 dropped" in capsys.readouterr().out
+    assert "apply_names.py" in calls[0][1] and calls[1][1:] == ["board/refresh.py", "--no-fetch"]
+
+
+def test_names_rejects_malformed_input(home):
+    assert morning.cmd_names("not json") == 2
+    assert morning.cmd_names('[{"n":"24","was":"a","now":"b"}]') == 2
+
+
+def test_infobox_reads_player_fields():
+    text = "{{Infobox player\n|id=Derke\n|name=Nikita\n|country=Finland\n|team=[[Fnatic]]\n}}"
+    box = morning.infobox(text)
+    assert box == {"kind": "player", "id": "Derke", "name": "Nikita", "country": "Finland", "team": "Fnatic"}
+
+
+def test_publish_calls_name_every_file_by_its_served_path_and_send_the_page_last():
+    """3 Dec 2026: the Artifact tool became claude-artifacts publish_files ({as, path} + remove)."""
+    plan = {"batches": [["img/p1203-00.jpg"], ["img/p1203-01.jpg"]], "remove": ["img/p1202-00.jpg"]}
+    calls = morning.publish_calls(morning.publish_steps(plan))
+    pub = str(morning.PUB)
+    assert calls[0] == {"files": [], "remove": ["img/p1202-00.jpg"]}
+    assert calls[1] == {"files": [{"as": "img/p1203-00.jpg", "path": pub + "/img/p1203-00.jpg"}], "remove": []}
+    assert calls[2]["files"][-1] == {"as": "index.html", "path": pub + "/quote-desk.html"}
+    assert [f for c in calls[:-1] for f in c["files"] if f["as"] == "index.html"] == []
+
+
+def test_publish_calls_with_nothing_to_change_still_send_the_page():
+    assert morning.publish_calls(morning.publish_steps({"batches": [], "remove": []})) == [
+        {"files": [{"as": "index.html", "path": str(morning.PUB / "quote-desk.html")}], "remove": []}]
+
+
+def test_prep_output_passes_the_unattended_guard():
+    """Whatever prep prints must be exactly what the guard hook lets through."""
+    import importlib.util
+    guard_path = Path.home() / ".claude" / "hooks" / "unattended_guard.py"
+    if not guard_path.exists():
+        pytest.skip("guard hook not installed on this machine")
+    spec = importlib.util.spec_from_file_location("guard", guard_path)
+    guard = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(guard)
+    plan = {"batches": [["img/p1203-00.jpg", "img/p1203-01.jpg"]], "remove": ["img/p1202-00.jpg"]}
+    for call in morning.publish_calls(morning.publish_steps(plan)):
+        inp = {"slug": morning.SLUG, "base_version": "v1", "files": call["files"]}
+        if call["remove"]:
+            inp["remove"] = call["remove"]
+        assert guard.claude_artifacts_ok("mcp__claude-artifacts__publish_files", inp)

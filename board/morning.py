@@ -1,0 +1,453 @@
+#!/usr/bin/env python3
+"""Every shell step of the unattended morning Quote Desk refresh, behind one command.
+
+    board/morning check            published today already? is today's deck out?
+    board/morning prep             build today's page and print exactly what to publish
+    board/morning wait             block until a backgrounded prep finishes, then print it
+    board/morning candidates       the words cards flagged as unknown names, with card text
+    board/morning lookup NAME...   Liquipedia evidence for possible misheard names
+    board/morning names 'JSON'     apply confirmed name repairs and rebuild the page
+    board/morning stamp            record that today's page is published
+
+Why it exists: every morning run from 12 to 14 Nov stalled for hours. Each time
+the run improvised its own `python3 -c` to look inside desk-data.json, nobody
+was at the Mac to approve the new command, and the run sat on the permission
+prompt; a stuck run also blocks the later retries. The scheduled task may now
+run only this script (a hook in ~/.claude/settings.json denies anything else
+inside that task), so everything the run needs to see is printed here.
+"""
+from __future__ import annotations
+
+import datetime as dt
+import fcntl
+import gzip
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+import urllib.parse
+import urllib.request
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+REPO = Path(__file__).resolve().parent.parent
+HOME = Path(os.environ.get("QUOTE_BOARD_HOME", str(Path.home() / "quote-board")))
+PUB = HOME / "pub"
+STATE = HOME / "morning"
+STATUS = STATE / "status.json"
+MARKER = HOME / "published-date.txt"
+LATEST = "https://storage.googleapis.com/polymarketval-decks/latest.json"
+DESK = "https://claude.ai/artifact/PDyRgGceFaN67H4ZWXagNV"
+# The same page as the claude-artifacts tools name it. On 3 Dec 2026 the app replaced the
+# Artifact tool (url + file_path + root/files map) with the claude-artifacts MCP server
+# (slug + base_version + files [{as, path}] + remove), and every morning run that day
+# built the deck and then could not publish it.
+SLUG = "b3f8bfca-d9a3-498f-a8a1-fdf560915f02"
+PY = REPO / ".venv" / "bin" / "python"
+CMD = str(REPO / "board" / "morning")
+LAST_TRY = "10:30"    # the cron's last slot is 10:35
+REFRESH_LIMIT = 540   # seconds; under the Bash tool's 600s ceiling
+LP_API = "https://liquipedia.net/valorant/api.php"
+LP_GAP = 2.1          # Liquipedia asks for one request every 2 seconds
+LOOKUP_LIMIT = 300    # seconds for one lookup call, well inside the Bash tool's 600s
+FLAG = re.compile(r"[\U0001F1E6-\U0001F1FF]{2}")
+
+
+def today() -> str:
+    return dt.datetime.now(ZoneInfo("Europe/London")).date().isoformat()
+
+
+def now() -> str:
+    return dt.datetime.now(ZoneInfo("Europe/London")).strftime("%H:%M")
+
+
+def not_ready(latest_date, built_at="") -> str:
+    if now() >= LAST_TRY:
+        return (f"Stop and reply only: Today's deck never arrived (latest.json is {latest_date}"
+                f"{', built ' + built_at if built_at else ''}). This was the last try today, so the desk "
+                "still shows yesterday's cards.")
+    return "Stop and reply only: Deck not ready yet; the next run will try again."
+
+
+def published_today() -> bool:
+    return MARKER.is_file() and MARKER.read_text().strip() == today()
+
+
+def latest_deck() -> dict:
+    req = urllib.request.Request(LATEST, headers={"User-Agent": "quote-board/1.0", "Cache-Control": "no-cache"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return json.loads(r.read())
+
+
+def save_status(**kw) -> None:
+    STATE.mkdir(parents=True, exist_ok=True)
+    tmp = STATUS.with_suffix(".tmp")
+    tmp.write_text(json.dumps({"date": today(), **kw}, ensure_ascii=False))
+    tmp.replace(STATUS)
+
+
+def load_status() -> dict:
+    try:
+        return json.loads(STATUS.read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+# ---------------------------------------------------------------- check
+
+def cmd_check() -> int:
+    if published_today():
+        print("ALREADY PUBLISHED TODAY. Stop and reply only: Already published today.")
+        return 0
+    try:
+        latest = latest_deck()
+    except Exception as e:  # network down at a dark wake, etc.
+        print(f"NOT PUBLISHED. Could not read latest.json ({type(e).__name__}: {e}).")
+        print("Stop and reply only: Deck not reachable; the next run will try again.")
+        return 0
+    if latest.get("date") != today():
+        print(f"NOT PUBLISHED. Today's deck is not out yet (latest is {latest.get('date')}, "
+              f"built {latest.get('built_at')}).")
+        print(not_ready(latest.get("date"), latest.get("built_at", "")))
+        return 0
+    print(f"NOT PUBLISHED. Today's deck is out ({latest.get('cards')} cards, built {latest.get('built_at')}).")
+    print(f"Next: {CMD} prep")
+    return 0
+
+
+# ---------------------------------------------------------------- prep
+
+# Never a misheard person: VALORANT agents, maps and plain words the roster check trips on.
+NOT_NAMES = {w.lower() for w in """
+Astra Breach Brimstone Chamber Clove Cypher Deadlock Fade Gekko Harbor Iso Jett Kayo KAY/O Killjoy
+Neon Omen Phoenix Raze Reyna Sage Skye Sova Tejo Viper Vyse Waylay Yoru Abyss Ascent Bind Breeze
+Corrode Fracture Haven Icebox Lotus Pearl Split Sunset Open Qualifier Qualifiers Coach Head Final
+Finals Champs Masters Kickoff Stage Playoffs Lowkey GOAT AWPer Vandal Phantom Operator Red Bull
+Radiant Immortal Ascendant Diamond Platinum Chat Bro Yo""".split()}
+
+
+def candidates(rows: list[dict]) -> list[dict]:
+    """Cards whose notes flag a word as an unknown name, minus words that are never names."""
+    out = []
+    for c in rows:
+        words = []
+        for note in c.get("notes", []):
+            m = re.match(r"'([^']+)' is not in roster\.json", note)
+            if m and m.group(1).lower() not in NOT_NAMES and m.group(1) not in words:
+                words.append(m.group(1))
+        if words:
+            out.append({"n": c["n"], "speaker": c.get("speaker", ""), "words": words,
+                        "subjects": c.get("subjects") or [], "text": " ".join(c.get("text", "").split())})
+    return out
+
+
+def publish_steps(plan: dict) -> list[dict]:
+    """The publishes to make, in order: removals first, then images in byte-capped batches.
+
+    Removals go first so no version ever holds yesterday's files and today's at once. A
+    version holds at most 511 files; with removals last, the three-day YouTube carry (each
+    carried card's photos are renamed c* -> yt-* the next morning) put that union near 550
+    on a normal day. refresh.plan() checks today's photos + the page against the cap.
+    """
+    steps = []
+    remove = plan.get("remove", [])
+    while remove:
+        chunk, remove = remove[:200], remove[200:]
+        steps.append({p: None for p in chunk})
+    steps += [{p: p for p in batch} for batch in plan.get("batches", [])]
+    return steps or [{}]
+
+
+PAGE_FILE = {"as": "index.html", "path": str(PUB / "quote-desk.html")}
+
+
+def publish_calls(steps: list[dict]) -> list[dict]:
+    """publish_steps() as claude-artifacts publish_files calls: {"files": [...], "remove": [...]}.
+
+    Same order, so the removals still come first and no version holds yesterday's photos and
+    today's at once. publish_files changes only the files it names, so the page goes once, in
+    the LAST call, after every photo it points at is already up.
+    """
+    calls = []
+    for step in steps:
+        call = {"files": [{"as": k, "path": str(PUB / k)} for k, v in step.items() if v],
+                "remove": [k for k, v in step.items() if v is None]}
+        if call["files"] or call["remove"]:
+            calls.append(call)
+    if not calls:
+        calls.append({"files": [], "remove": []})
+    calls[-1]["files"].append(dict(PAGE_FILE))
+    return calls
+
+
+def print_prep(st: dict) -> None:
+    print(f"PREP OK at {st['finished']}: deck {st['deck_date']}, {st['cards']} VALORANT cards, "
+          f"{st['youtube']} from YouTube.")
+    calls = publish_calls(st["steps"])
+    print(f"\nPUBLISH: {len(calls)} publish_files call(s) to the Quote Desk, slug={SLUG}, in this order.")
+    print("Before the first: get_artifact with that slug, and use its version as base_version. "
+          "Every later call uses the version the previous publish returned. No other arguments.")
+    for i, call in enumerate(calls, 1):
+        print(f"\nPublish {i} of {len(calls)}: files =")
+        print(json.dumps(call["files"], separators=(",", ":")))
+        if call["remove"]:
+            print("remove =")
+            print(json.dumps(call["remove"], separators=(",", ":")))
+        else:
+            print("no remove")
+    print(f"\nAfter every publish came back with a new version: {CMD} stamp")
+    print(f"Then, for the name check: {CMD} candidates")
+
+
+def cmd_prep() -> int:
+    if published_today():
+        print("ALREADY PUBLISHED TODAY. Stop and reply only: Already published today.")
+        return 0
+    STATE.mkdir(parents=True, exist_ok=True)
+    lock = open(STATE / "prep.lock", "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        print(f"Another prep is running. Run: {CMD} wait")
+        return 0
+    started = now()
+    save_status(state="running", started=started)
+    try:
+        latest = latest_deck()
+    except Exception as e:
+        save_status(state="failed", started=started, error=f"latest.json: {e}")
+        print(f"PREP FAILED: could not read latest.json ({e}). Reply: Deck not reachable; the next run will try again.")
+        return 1
+    if latest.get("date") != today():
+        save_status(state="not_ready", started=started, latest=latest.get("date"))
+        print(f"DECK NOT READY (latest is {latest.get('date')}). " + not_ready(latest.get("date"), latest.get("built_at", "")))
+        return 0
+    try:
+        r = subprocess.run([str(PY), str(REPO / "board" / "refresh.py")], cwd=REPO,
+                           capture_output=True, text=True, timeout=REFRESH_LIMIT)
+    except subprocess.TimeoutExpired:
+        save_status(state="failed", started=started, error=f"refresh.py ran over {REFRESH_LIMIT}s")
+        print(f"PREP FAILED: refresh.py ran over {REFRESH_LIMIT // 60} minutes and was stopped. "
+              "Stop and report that; the next run will try again.")
+        return 1
+    if r.returncode != 0:
+        tail = (r.stderr or r.stdout)[-1200:]
+        save_status(state="failed", started=started, error=tail)
+        print("PREP FAILED: refresh.py exited", r.returncode, "\n" + tail)
+        return 1
+    rows = json.loads((HOME / "desk-data.json").read_text())
+    plan = json.loads((HOME / "publish-plan.json").read_text())
+    st = {
+        "state": "ready", "started": started, "finished": now(),
+        "deck_date": json.loads((HOME / "latest.json").read_text()).get("date"),
+        "cards": len(rows),
+        "youtube": sum(1 for x in rows if "youtube" in x.get("vod", "")),
+        "steps": publish_steps(plan),
+    }
+    if st["deck_date"] != today():
+        save_status(state="not_ready", started=started, latest=st["deck_date"])
+        print(f"DECK NOT READY (built {st['deck_date']}). " + not_ready(st["deck_date"]))
+        return 0
+    save_status(**st)
+    print_prep(st)
+    return 0
+
+
+def cmd_wait() -> int:
+    """For when the prep Bash call outlived its timeout and went to the background."""
+    deadline = time.time() + 540
+    while time.time() < deadline:
+        st = load_status()
+        if st.get("date") == today() and st.get("state") != "running":
+            break
+        time.sleep(10)
+    st = load_status()
+    if st.get("date") != today():
+        print(f"No prep has run today. Run: {CMD} prep")
+    elif st.get("state") == "running":
+        print(f"Prep still running since {st.get('started')}. Stop and report that; the next run will try again.")
+    elif st.get("state") == "ready":
+        print_prep(st)
+    elif st.get("state") == "not_ready":
+        print(f"DECK NOT READY (latest is {st.get('latest')}). " + not_ready(st.get("latest")))
+    else:
+        print("PREP FAILED:", st.get("error"))
+    return 0
+
+
+def cmd_candidates() -> int:
+    try:
+        rows = json.loads((HOME / "desk-data.json").read_text())
+    except (OSError, ValueError):
+        print(f"No desk data yet. Run {CMD} prep first.")
+        return 1
+    cands = candidates(rows)
+    print(f"{len(cands)} card(s) flag possible misheard names. Card text is shown whole; "
+          "never open desk-data.json.")
+    for c in cands:
+        print(f"\n#{c['n']} {c['speaker']}  flagged: {', '.join(c['words'])}  subjects: {', '.join(c['subjects']) or '-'}")
+        print("   " + c["text"])
+    return 0
+
+
+# ---------------------------------------------------------------- names
+
+def roster() -> dict[str, dict]:
+    """Every verified-flag person in the two hand-kept rosters, by lowercased handle and alias."""
+    out: dict[str, dict] = {}
+    for rel in ("config/editorial/roster.json", "worker/roster_supplement.json"):
+        try:
+            players = json.loads((REPO / rel).read_text()).get("players", [])
+        except (OSError, ValueError):
+            continue
+        for p in players:
+            if not p.get("flag") or not p.get("flag_verified", p.get("verified")):
+                continue
+            for k in [p.get("handle", "")] + list(p.get("aliases") or []):
+                if k:
+                    out.setdefault(k.lower(), {**p, "_file": rel})
+    return out
+
+
+def lp_get(params: dict) -> dict:
+    url = LP_API + "?" + urllib.parse.urlencode({**params, "format": "json"})
+    req = urllib.request.Request(url, headers={"User-Agent": "QuoteDeskNameCheck/1.0",
+                                               "Accept-Encoding": "gzip"})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        body = r.read()
+        if r.headers.get("Content-Encoding") == "gzip":
+            body = gzip.decompress(body)
+    return json.loads(body)
+
+
+INFOBOX_KEYS = ("id", "ids", "alternate_ids", "name", "romanized_name", "country", "country2",
+                "nationality", "team", "status", "role", "location", "region", "game")
+
+
+def infobox(wikitext: str) -> dict:
+    m = re.search(r"\{\{Infobox (player|team|person|caster|organization)", wikitext, re.I)
+    if not m:
+        return {}
+    fields = {"kind": m.group(1).lower()}
+    for k, v in re.findall(r"^\|\s*([a-z_0-9]+)\s*=\s*(.*)$", wikitext[m.start():], re.M):
+        if k in INFOBOX_KEYS and v.strip() and k not in fields:
+            fields[k] = re.sub(r"\[\[|\]\]|\{\{|\}\}", "", v.strip())[:80]
+    return fields
+
+
+def cmd_lookup(names: list[str]) -> int:
+    if not names:
+        print("usage: board/morning lookup NAME [NAME ...]")
+        return 2
+    people = roster()
+    deadline = time.monotonic() + LOOKUP_LIMIT
+    for i, name in enumerate(names[:12]):
+        if time.monotonic() > deadline:
+            print(f"\nnot looked up (time): {', '.join(names[i:12])}. Treat them as NOT confirmed.")
+            break
+        if i:
+            time.sleep(LP_GAP)
+        print(f"\n== {name}")
+        try:
+            hits = lp_get({"action": "opensearch", "search": name, "limit": 4, "namespace": 0,
+                           "redirects": "resolve"})[1]
+        except Exception as e:
+            print(f"   Liquipedia unreachable ({type(e).__name__}). Treat as NOT confirmed.")
+            continue
+        if not hits:
+            print("   no Liquipedia page. NOT confirmed.")
+            continue
+        for title in [h for h in hits if "/" not in h][:2]:  # skip /Results, /Matches subpages
+            time.sleep(LP_GAP)
+            try:
+                pages = lp_get({"action": "query", "prop": "revisions", "rvprop": "content",
+                                "rvslots": "main", "rvsection": 0, "titles": title})["query"]["pages"]
+                text = next(iter(pages.values()))["revisions"][0]["slots"]["main"]["*"]
+            except Exception:
+                print(f"   {title}: page unreadable")
+                continue
+            box = infobox(text)
+            known = people.get(title.lower()) or people.get(str(box.get("id", "")).lower())
+            flag = f"  roster flag {known['flag']} ({known['_file']})" if known else "  not in the hand-kept rosters: use flag \"\""
+            print(f"   {title}: {json.dumps(box, ensure_ascii=False)}{flag}")
+    if len(names) > 12:
+        print(f"\n(only the first 12 of {len(names)} names were looked up)")
+    return 0
+
+
+def cmd_names(arg: str) -> int:
+    try:
+        fixes = json.loads(arg)
+        assert isinstance(fixes, list) and all(
+            isinstance(f, dict) and isinstance(f.get("n"), int) and f.get("was") and f.get("now") for f in fixes)
+    except (ValueError, AssertionError):
+        print('usage: board/morning names \'[{"n":24,"was":"Terka","now":"Derke","flag":""}]\'')
+        return 2
+    people = roster()
+    for f in fixes:
+        want, known = f.get("flag", ""), people.get(f["now"].lower())
+        if want and (not known or known["flag"] != want):
+            print(f"#{f['n']} {f['now']}: flag {want} dropped — no verified roster entry carries it.")
+            f["flag"] = ""
+    STATE.mkdir(parents=True, exist_ok=True)
+    path = STATE / f"names-{today()}.json"
+    path.write_text(json.dumps(fixes, ensure_ascii=False))
+    r = subprocess.run([str(PY), "board/apply_names.py", str(path)], cwd=REPO,
+                       capture_output=True, text=True, timeout=REFRESH_LIMIT)
+    print(r.stdout.strip())
+    if r.returncode:
+        print("FAILED:", (r.stderr or "")[-800:])
+        return 1
+    if not re.search(r"^#\d+: .+ -> ", r.stdout, re.M):
+        print("NO REPAIR APPLIED (no card text matched). Do not publish again.")
+        return 0
+    r = subprocess.run([str(PY), "board/refresh.py", "--no-fetch"], cwd=REPO,
+                       capture_output=True, text=True, timeout=REFRESH_LIMIT)
+    print(r.stdout.strip()[-600:])
+    if r.returncode:
+        print("FAILED:", (r.stderr or "")[-800:])
+        return 1
+    print(f"\nRebuilt. Publish once more: get_artifact slug={SLUG} for base_version, then "
+          f"publish_files with slug={SLUG}, that base_version and files =\n"
+          f"{json.dumps([PAGE_FILE], separators=(',', ':'))}\nand no remove (the photos did not change).")
+    return 0
+
+
+def cmd_stamp() -> int:
+    st = load_status()
+    if st.get("date") != today() or st.get("state") != "ready":
+        print("Not stamped: today's prep has not finished. Publish only after `board/morning prep` says PREP OK.")
+        return 1
+    MARKER.write_text(today() + "\n")
+    # What is on the page now: the next plan works its removals out from this.
+    planned = HOME / "manifest.json"
+    if planned.exists():
+        (HOME / "published-manifest.json").write_text(planned.read_text())
+    print(f"Stamped {today()}. Next: {CMD} candidates")
+    return 0
+
+
+def main(argv: list[str]) -> int:
+    cmd, rest = (argv[0], argv[1:]) if argv else ("help", [])
+    if cmd == "check":
+        return cmd_check()
+    if cmd == "prep":
+        return cmd_prep()
+    if cmd == "wait":
+        return cmd_wait()
+    if cmd == "candidates":
+        return cmd_candidates()
+    if cmd == "lookup":
+        return cmd_lookup(rest)
+    if cmd == "names":
+        return cmd_names(" ".join(rest))
+    if cmd == "stamp":
+        return cmd_stamp()
+    print(__doc__)
+    return 0 if cmd in ("help", "-h", "--help") else 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

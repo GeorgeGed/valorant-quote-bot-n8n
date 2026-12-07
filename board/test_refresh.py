@@ -1,0 +1,316 @@
+"""board/refresh.py and board/apply_names.py: the three-day YouTube carry on the Quote Desk."""
+import datetime as dt
+import importlib.util
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+spec = importlib.util.spec_from_file_location("refresh", Path(__file__).with_name("refresh.py"))
+refresh = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(refresh)
+
+YT = "https://www.youtube.com/watch?v="
+NOV = lambda d: dt.date(2026, 11, d)  # noqa: E731
+
+
+@pytest.fixture
+def board(tmp_path, monkeypatch):
+    monkeypatch.setattr(refresh, "HOME", tmp_path)
+    monkeypatch.setattr(refresh, "PUB", tmp_path / "pub")
+    monkeypatch.setattr(refresh, "IMG", tmp_path / "pub" / "img")
+    monkeypatch.setattr(refresh, "CARRY", tmp_path / "carry")
+    monkeypatch.setattr(refresh, "YT_DAYS", 3)
+    monkeypatch.setattr(refresh, "live_twitch", lambda vods: set())
+    (tmp_path / "pub" / "img").mkdir(parents=True)
+    return tmp_path
+
+
+def row(board, n, vid, uploaded="", photos=2, fit=0, notes=None):
+    """A desk row as valorant() writes it, with its photos on disk."""
+    images = []
+    for i in range(photos):
+        name = f"c{n:03d}-{i}.jpg"
+        (board / "pub" / "img" / name).write_bytes(b"jpg" * 10)
+        images.append({"path": f"img/{name}", "bytes": 30})
+    return {"n": n, "id": f"id-{vid}", "speaker": "FNS", "text": f"quote {vid}", "vod": YT + vid,
+            "notes": list(notes or []), "fit": fit, "date": uploaded, "uploaded": uploaded,
+            "thumbs": [], "images": images}
+
+
+def clear_img(board):
+    for p in (board / "pub" / "img").iterdir():
+        p.unlink()
+
+
+# ---------------------------------------------------------- dating a card
+
+def test_a_card_without_a_closing_date_line_is_dated_by_its_upload(board):
+    cards = [
+        {"n": 1, "text": '"words"\n\n[Shanks Stream, Nov 13]', "vod": "https://www.twitch.tv/videos/1"},
+        {"n": 2, "text": '"words"', "vod": YT + "a" * 11, "uploaded": "2026-11-13"},
+        {"n": 3, "text": '"words"', "vod": YT + "b" * 11, "vodAgeDays": 1.1},
+        {"n": 4, "text": '"words"', "vod": YT + "c" * 11, "vodAgeDays": None},
+    ]
+    built = dt.datetime(2026, 11, 14, 5, 30, tzinfo=dt.timezone.utc)
+    rows = refresh.valorant(cards, NOV(14), built)
+    assert [r["date"] for r in rows] == ["2026-11-13", "2026-11-13", "2026-11-13", ""]
+    assert [r["uploaded"] for r in rows] == ["", "2026-11-13", "2026-11-13", ""]
+
+
+def test_the_closing_date_line_still_wins(board):
+    cards = [{"n": 1, "text": '"words"\n\n[FNS Stream, Nov 12]', "vod": YT + "a" * 11,
+              "uploaded": "2026-11-13"}]
+    assert refresh.valorant(cards, NOV(14))[0]["date"] == "2026-11-12"
+
+
+# ---------------------------------------------------------- the window
+
+def test_a_youtube_card_stays_up_three_days_from_its_upload(board):
+    # Uploaded Nov 12, first on the Nov 13 deck: shown Nov 13 and 14, gone Nov 15.
+    first = refresh.with_carry([row(board, 1, "v1", "2026-11-12")], NOV(13))
+    assert len(first) == 1
+    assert (board / "carry" / "id-v1.json").is_file()
+    assert sorted(p.name for p in (board / "carry" / "img").iterdir()) == ["id-v1-0.jpg", "id-v1-1.jpg"]
+
+    clear_img(board)
+    second = refresh.with_carry([row(board, 1, "other", "2026-11-14")], NOV(14))
+    carried = [r for r in second if r["id"] == "id-v1"]
+    assert len(carried) == 1
+    assert carried[0]["n"] == 2
+    assert [im["path"] for im in carried[0]["images"]] == ["img/yt-id-v1-0.jpg", "img/yt-id-v1-1.jpg"]
+    assert all((board / "pub" / im["path"]).is_file() for im in carried[0]["images"])
+
+    clear_img(board)
+    third = refresh.with_carry([], NOV(15))
+    assert [r["id"] for r in third] == ["id-other"]
+    assert not (board / "carry" / "id-v1.json").exists()
+    assert not list((board / "carry" / "img").glob("id-v1-*"))
+
+
+def test_an_undated_youtube_card_is_never_kept(board, capsys):
+    """Until 14 Nov every YouTube card was undated: written to carry/ and deleted in one pass."""
+    rows = refresh.with_carry([row(board, 1, "v1", "")], NOV(14))
+    assert len(rows) == 1                      # today's page still shows it
+    assert not list((board / "carry").glob("*.json"))
+    assert not list((board / "carry" / "img").iterdir())
+    assert "1 YouTube card(s) have no upload date" in capsys.readouterr().out
+
+
+def test_an_undated_card_left_in_carry_is_cleared(board):
+    (board / "carry" / "img").mkdir(parents=True)
+    (board / "carry" / "img" / "id-old-0.jpg").write_bytes(b"x")
+    (board / "carry" / "id-old.json").write_text(json.dumps(
+        {"id": "id-old", "text": "t", "date": "", "images": [{"path": "id-old-0.jpg"}]}))
+    assert refresh.with_carry([], NOV(14)) == []
+    assert not (board / "carry" / "id-old.json").exists()
+    assert not (board / "carry" / "img" / "id-old-0.jpg").exists()
+
+
+def test_the_kept_note_is_never_stacked(board):
+    old = "YouTube card kept from the 2026-11-12 deck: YouTube cards stay up for 3 days from upload."
+    refresh.with_carry([row(board, 1, "v1", "2026-11-13", notes=["real note", old, old])], NOV(13))
+    kept = json.loads((board / "carry" / "id-v1.json").read_text())
+    assert kept["notes"] == ["real note"]
+    clear_img(board)
+    carried = refresh.with_carry([], NOV(14))[0]
+    assert carried["notes"][0] == "real note"
+    assert len([n for n in carried["notes"] if n.startswith("YouTube card kept from")]) == 1
+    assert "uploaded 2026-11-13" in carried["notes"][-1]
+
+
+def test_a_card_outside_the_window_is_not_written(board):
+    refresh.with_carry([row(board, 1, "v1", "2026-11-10")], NOV(14))
+    assert not list((board / "carry").glob("*.json"))
+
+
+# ---------------------------------------------------------- the Artifact caps
+
+def test_carried_cards_that_do_not_fit_are_left_off_not_fatal(board, monkeypatch, capsys):
+    # Room for today's 2 photos + 4 carried photos (30 bytes each) beside the page.
+    monkeypatch.setattr(refresh, "MAX_VERSION_BYTES", refresh.MAX_PAGE_BYTES + 180)
+    refresh.with_carry([row(board, 1, "a", "2026-11-12", fit=9),
+                        row(board, 2, "b", "2026-11-13", fit=1),
+                        row(board, 3, "c", "2026-11-13", fit=5)], NOV(13))
+    clear_img(board)
+    rows = refresh.with_carry([row(board, 1, "today", "2026-11-14")], NOV(14))
+    # Newest upload first, then best fit: c (Nov 13, fit 5), b (Nov 13, fit 1); a is left off.
+    assert [r["id"] for r in rows] == ["id-today", "id-c", "id-b"]
+    assert sum(im["bytes"] for r in rows for im in r["images"]) <= 180
+    assert (board / "carry" / "id-a.json").is_file()   # still in window: tried again tomorrow
+    assert "left 1 carried YouTube card(s) off" in capsys.readouterr().out
+
+
+def test_carried_cards_respect_the_page_size_cap(board, monkeypatch):
+    refresh.with_carry([row(board, 1, "a", "2026-11-13")], NOV(13))
+    clear_img(board)
+    today = [row(board, 1, "today", "2026-11-14")]
+    monkeypatch.setattr(refresh, "MAX_PAGE_BYTES", refresh.PAGE_MARGIN + len(json.dumps(today)) + 50)
+    assert [r["id"] for r in refresh.with_carry(today, NOV(14))] == ["id-today"]
+
+
+def write_plan_inputs(board, photos, published):
+    for i in range(photos):
+        (board / "pub" / "img" / f"c{i:03d}-0.jpg").write_bytes(b"x")
+    (board / "pub" / "quote-desk.html").write_text("<html></html>")
+    (board / "published-manifest.json").write_text(json.dumps(published))
+
+
+def test_plan_counts_todays_photos_not_yesterdays_removals(board):
+    # 400 photos today, 300 of yesterday's to remove: 701 files under the old count, 401 now.
+    write_plan_inputs(board, 400, [f"img/yt-old{i}-0.jpg" for i in range(300)])
+    refresh.plan()
+    plan = json.loads((board / "publish-plan.json").read_text())
+    assert sum(len(b) for b in plan["batches"]) == 400 and len(plan["remove"]) == 300
+
+
+def test_plan_still_refuses_a_version_over_the_file_cap(board):
+    write_plan_inputs(board, refresh.MAX_VERSION_FILES, [])
+    with pytest.raises(SystemExit) as stop:
+        refresh.plan()
+    assert stop.value.code == 3
+
+
+def test_plan_refuses_a_version_over_256mb(board, monkeypatch):
+    write_plan_inputs(board, 3, [])
+    monkeypatch.setattr(refresh, "MAX_VERSION_BYTES", 10)
+    with pytest.raises(SystemExit) as stop:
+        refresh.plan()
+    assert stop.value.code == 3
+
+
+# ---------------------------------------------------------- 22 Nov: a 288-card deck
+
+def test_photos_go_into_packs_and_come_out_byte_for_byte(board, monkeypatch):
+    monkeypatch.setattr(refresh, "PACK_BYTES", 100)
+    rows, originals = [], {}
+    for n in range(1, 6):
+        images = []
+        for i in range(2):
+            name = f"c{n:03d}-{i}.jpg"
+            data = bytes([n, i]) * (20 + n)
+            (board / "pub" / "img" / name).write_bytes(data)
+            originals[(n, i)] = data
+            images.append({"path": f"img/{name}", "bytes": len(data)})
+        rows.append({"n": n, "images": images})
+    packs = refresh.pack_photos(rows, NOV(22))
+    files = sorted(p.name for p in (board / "pub" / "img").iterdir())
+    assert packs > 1 and all(refresh.PACK.match(f) for f in files) and files[0] == "p1122-00.jpg"
+    for r in rows:
+        for i, im in enumerate(r["images"]):
+            blob = (board / "pub" / im["path"]).read_bytes()
+            assert im["pack"] == len(blob)
+            assert blob[im["offset"]:im["offset"] + im["bytes"]] == originals[(r["n"], i)]
+    refresh.plan()   # packs are what the publish sends
+    sent = [p for b in json.loads((board / "publish-plan.json").read_text())["batches"] for p in b]
+    assert sorted(sent) == [f"img/{f}" for f in files]
+
+
+def test_a_rerun_replaces_yesterdays_packs(board):
+    (board / "pub" / "img" / "p1121-00.jpg").write_bytes(b"old")
+    (board / "pub" / "img" / "c001-0.jpg").write_bytes(b"new photo")
+    rows = [{"n": 1, "images": [{"path": "img/c001-0.jpg", "bytes": 9}]}]
+    refresh.pack_photos(rows, NOV(22))
+    assert sorted(p.name for p in (board / "pub" / "img").iterdir()) == ["p1122-00.jpg"]
+
+
+def _thumb(w=300, h=420, seed=0):
+    import base64
+    import io
+    import random
+    from PIL import Image
+    rnd = random.Random(seed)
+    img = Image.new("RGB", (w, h))
+    img.putdata([(rnd.randrange(256), rnd.randrange(256), rnd.randrange(256)) for _ in range(w * h)])
+    buf = io.BytesIO()
+    img.save(buf, "JPEG", quality=90)
+    return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()
+
+
+def test_thumbnails_shrink_only_when_the_page_would_not_fit():
+    rows = [{"n": n, "thumbs": [_thumb(seed=n), _thumb(seed=n + 50)]} for n in range(4)]
+    total = refresh._thumb_bytes(rows)
+    assert refresh.shrink_thumbs(rows, total + 1) == 0          # a normal day: untouched
+    assert refresh._thumb_bytes(rows) == total
+    assert refresh.shrink_thumbs(rows, total // 2) > 0
+    assert refresh._thumb_bytes(rows) <= total // 2
+    import base64
+    for r in rows:
+        for t in r["thumbs"]:
+            assert t.startswith("data:image/jpeg;base64,") and base64.b64decode(t.split(",", 1)[1])[:2] == b"\xff\xd8"
+
+
+# ---------------------------------------------------------- apply_names
+
+def test_a_name_repair_does_not_write_the_kept_note_back_to_carry(tmp_path):
+    kept_note = "YouTube card kept from the 2026-11-13 deck (uploaded 2026-11-13): YouTube cards stay up for 3 days from upload."
+    card = {"n": 5, "id": "abc", "text": "Terka said it", "notes": ["'Terka' is not in roster.json", kept_note]}
+    (tmp_path / "desk-data.json").write_text(json.dumps([card]))
+    (tmp_path / "carry").mkdir()
+    (tmp_path / "carry" / "abc.json").write_text(json.dumps(
+        {**card, "notes": ["'Terka' is not in roster.json"], "date": "2026-11-13"}))
+    repairs = tmp_path / "repairs.json"
+    repairs.write_text(json.dumps([{"n": 5, "was": "Terka", "now": "Derke", "flag": ""}]))
+    subprocess.run([sys.executable, str(Path(__file__).with_name("apply_names.py")), str(repairs)],
+                   check=True, capture_output=True, env={**os.environ, "QUOTE_BOARD_HOME": str(tmp_path)})
+    kept = json.loads((tmp_path / "carry" / "abc.json").read_text())
+    assert kept["text"] == "Derke said it"
+    assert kept["date"] == "2026-11-13"
+    assert not any(n.startswith("YouTube card kept from") for n in kept["notes"])
+    assert "name repaired: Terka → Derke, confirmed on Liquipedia" in kept["notes"]
+    # The page's copy keeps today's note: only the carried copy drops it.
+    page = json.loads((tmp_path / "desk-data.json").read_text())[0]
+    assert kept_note in page["notes"]
+
+
+# ---------------------------------------------------------- removed speakers
+
+def test_coach_mini_is_left_off_the_desk(board):
+    # George, 14 Nov: "remove mini from the quote desk".
+    cards = [
+        {"n": 1, "speaker": "coachmini", "text": '🎙️ Coach Mini 🇬🇧 on Astra:\n\n"words"', "vod": "https://www.twitch.tv/videos/1"},
+        {"n": 2, "speaker": "", "text": '🎙️ Coach Mini 🇬🇧 on roster moves:\n\n"words"', "vod": YT + "a" * 11},
+        {"n": 3, "speaker": "gofns", "text": '🎙️ FNS 🇨🇦 on Mini joining a team:\n\n"words"', "vod": YT + "b" * 11},
+        {"n": 4, "speaker": "tenz", "text": '🎙️ TenZ 🇨🇦 on the minimap:\n\n"words"', "vod": YT + "c" * 11},
+    ]
+    assert [r["n"] for r in refresh.valorant(cards, NOV(14))] == [3, 4]
+
+
+def test_todays_cards_that_would_overflow_a_version_are_left_off_from_the_end(board, monkeypatch, capsys):
+    # 25 Nov 2026: a bigger deck must publish its best cards, never refuse the whole morning.
+    monkeypatch.setattr(refresh, "MAX_VERSION_BYTES", refresh.MAX_PAGE_BYTES + 1000)
+    monkeypatch.setattr(refresh, "TODAY_PHOTO_SHARE", 1.0)
+    (refresh.PUB / "img").mkdir(parents=True, exist_ok=True)
+    rows = []
+    for i in range(5):
+        p = refresh.PUB / "img" / f"c{i}.jpg"
+        p.write_bytes(b"x" * 300)
+        rows.append({"id": f"c{i}", "images": [{"path": f"img/c{i}.jpg", "bytes": 300}]})
+    kept = refresh.fit_today(rows)
+    assert [r["id"] for r in kept] == ["c0", "c1", "c2"]
+    assert "left 2 of 5 cards off" in capsys.readouterr().out
+    assert not (refresh.PUB / "img" / "c4.jpg").exists() and (refresh.PUB / "img" / "c0.jpg").exists()
+    assert refresh.fit_today(rows[:2]) == rows[:2]
+
+
+def test_the_next_box_stops_where_the_next_card_starts():
+    """George, 28 November 2026: "a lot of random duplicates".
+
+    Sliggy's 2:02:46 card's box carried the 2:03:42 card's opening, so he read
+    the same words twice. The box now stops where the next card starts.
+    """
+    said = ("Is this a tier 1 matchup? Not at the moment. The double pistol. "
+            "Which two teams are looking most likely to go to kick off? Who did I say? "
+            "I said I think I settled on Na Vi and then I don't know who else goes with them.")
+    words = [{"text": t, "start": 100 + i, "end": 100.5 + i} for i, t in enumerate(said.split())]
+    card = '🎙️ Sliggy on the level: "Is this a tier 1 matchup? Not at the moment. The double pistol."'
+    full = refresh.next_words(words, card, 100)
+    assert full.startswith("Which two teams")
+    nxt = 100 + said.split().index("Which")
+    assert refresh.next_words(words, card, 100, stop_at=nxt) == ""
+    later = 100 + said.split().index("Who")
+    assert refresh.next_words(words, card, 100, stop_at=later).startswith("Which two teams")
+    assert "Who did I say" not in refresh.next_words(words, card, 100, stop_at=later)
