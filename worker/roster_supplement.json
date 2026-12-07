@@ -782,6 +782,14 @@
    "source": "Twitch login checked 28 Nov 2026 (George: 'just add more streamers - canezerra, any other pros that stream regularly'). Liquipedia https://liquipedia.net/valorant/SicK: twitch sick_cs, United States | https://www.vlr.gg/player/45: Hunter Mims, United States; the Twitch channel links the same X account",
    "role": "player",
    "name": "Hunter Mims"
+  },
+  {
+   "handle": "something",
+   "aliases": [
+    "smthlikeyou11"
+   ],
+   "source": "Twitch login checked 7 Dec 2026 (George: 'add https://www.twitch.tv/smthlikeyou11 to the quote desk'). https://www.vlr.gg/player/17086: Ilya Petrov, Russia, Paper Rex; vlr links twitch.tv/smthlikeyou11 and x.com/smthlikeyou11 (Twitch user 638061251, channel language en)",
+   "role": "player"
   }
  ]
 }

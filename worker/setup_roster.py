@@ -56,6 +56,10 @@ ROSTER = [
     ("bangzerra",        "@bangzerra",    "medium"),  # 100T
     ("asunaweeb",        "@Asunaa",       "medium"),  # 100T, "yapping to chat"
     ("n4rrate",          "@N4RRATE",      "medium"),  # Karmine Corp
+    # Added 7 December 2026 (George: "add https://www.twitch.tv/smthlikeyou11
+    # to the quote desk"). vlr.gg/player/17086 links this login and the X
+    # account below to Ilya "something" Petrov.
+    ("smthlikeyou11",    "@smthlikeyou11", "medium"),  # PRX something
     ("sentinels",        "@Sentinels",    "low"),     # org channel, often non-VALORANT
     ("aceu",             "@aceu",         "low"),     # mostly Apex
     ("sinatraa",         "@sinatraa",      "low"),

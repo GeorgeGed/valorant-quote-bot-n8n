@@ -169,6 +169,7 @@ AFFILIATIONS = {
     "timotino": ["100 thieves"],
     "cryocells": ["100 thieves"],
     "tenz": ["t1", "tenz"],
+    "something": ["paper rex"],  # PRX; added with his Twitch channel, 7 Dec 2026
 }
 # How a card writes a team, and how the market writes it.
 ALIASES = {

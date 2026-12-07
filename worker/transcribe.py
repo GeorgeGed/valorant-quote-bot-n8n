@@ -329,7 +329,17 @@ def vocab_for(streamer: str = "", title: str = "") -> list[str]:
             seen.add(key)
             out.append(handle)
 
-    me = by_name.get((streamer or "").strip().lower())
+    login = (streamer or "").strip().lower()
+    me = by_name.get(login)
+    if not me and login:
+        # A Twitch login is not always the handle (timotino07 is Timotino,
+        # smthlikeyou11 is PRX's something). Without the alias, an aliased
+        # streamer's prompt carried neither them nor their teammates (7 Dec 2026).
+        try:
+            from image_roster import HANDLE_ALIASES
+        except ImportError:
+            HANDLE_ALIASES = {}
+        me = by_name.get(HANDLE_ALIASES.get(login, "").lower())
     if me:
         add(me)
 

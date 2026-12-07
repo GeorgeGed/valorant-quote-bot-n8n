@@ -120,6 +120,10 @@ HANDLE_ALIASES = {
     "melyafps": "Melya",
     "mimimimichaela": "Mimi",
     "sick_cs": "SicK",
+    # Added 7 December 2026 (George: "add https://www.twitch.tv/smthlikeyou11
+    # to the quote desk"): PRX's something. vlr.gg/player/17086 links this
+    # login and his X account; see the roster_supplement entry.
+    "smthlikeyou11": "something",
 }
 
 
