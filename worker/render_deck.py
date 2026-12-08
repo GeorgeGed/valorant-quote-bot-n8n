@@ -545,6 +545,10 @@ def _payload(cards: list[dict], thumb_width: int = THUMB_WIDTH,
             "vodSeconds": (_youtube_durations().get(
                 youtube_id(card.get("vodUrl") or "")) or 0),
             "voiceHold": bool(card.get("voiceUnverified")),
+            # standalone.judge_and_order's verdict. The Quote Desk takes the deck
+            # in turns by streamer (8 Dec 2026) and needs it to keep a "voice
+            # doubt" below every postable card, as the deck itself ships them.
+            "standalone": str(card.get("_standalone") or ""),
             "nameUnverified": bool(card.get("nameUnverified")),
             # _warnings carries the attribution verdict. It was being set on
             # the card and never rendered, so ten sliggy cards that the desk

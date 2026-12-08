@@ -384,7 +384,7 @@ WEAK_TOPIC = frozenset({"china", "pacific", "americas", "emea", "apac"})
 VALORANT_TERMS = re.compile(
     r"\b(?:" + _AGENT_ALTERNATION + "|"
     r"ascent|abyss|bind|breeze|corrode|fracture|haven|icebox|lotus|pearl|split|sunset|summit|"
-    r"vandal|phantom|operator|op|sheriff|ghost|classic|spectre|stinger|odin|ares|judge|bucky|marshal|marshall|outlaw|guardian|bulldog|frenzy|shorty)\b",
+    r"vandal|phantom|operator|op|sheriff|ghost|classic|spectre|stinger|odin|ares|judge|bucky|marshal|marshall|outlaw|guardian|bulldog|frenzy|shorty|warden)\b",
     re.I,
 )
 
@@ -423,6 +423,74 @@ LIFESTYLE_TOPIC = re.compile(
 )
 
 
+def names_the_game(text: str, speaker: str = "") -> str:
+    """An agent, map or gun, another player, or a team: VALORANT on its own.
+
+    ON_TOPIC is everyday scene words ("team", "map", "pro"), so a take that only
+    NAMES things was dropped as not about VALORANT. Measured 8 December 2026 on
+    the week's batches: 316 off-topic drops, 223 of them naming an agent, map,
+    gun, player or team, among them OXY's "How we got Robin, Kostya, and Fnatic.
+    They suck now", Cane's "I'd take Timotino over Alch right now" and Sideshow
+    on the Hush nerf. George, 25 November: "we like players talking about
+    whether champions are broken, or other players, or other teams".
+
+    Regions stay out on purpose: "China" alone is still the UK credit-score
+    tangent of 22 September. A team counts only when the transcript writes it
+    as a name (any capital letter), so "I envy you" is not Envy, and "haven't"
+    is not the map Haven.
+    """
+    for hit in VALORANT_TERMS.finditer(text):
+        if not re.match(r"['\u2019]t\b", text[hit.end():hit.end() + 3]):
+            return "names an agent, map or gun"
+    try:
+        from topic import _team_patterns
+        if _names_a_player(text, speaker):
+            return "names another player"
+        for pattern in _team_patterns():
+            if any(not hit.group(0).islower() for hit in pattern.finditer(text)):
+                return "names a team"
+    except Exception:  # a roster read must never decide a card on its own
+        pass
+    return ""
+
+
+# A number with a unit on it ("10k steps", "1hp") is a quantity, whatever handle it also spells.
+_QUANTITY = re.compile(r"\d+[a-z]{0,2}", re.I)
+
+
+def _names_a_player(text: str, speaker: str = "") -> str:
+    """Another player's handle, used as a name, that cannot also be an everyday word.
+
+    editorial.named_player_handles reads "<handle>'s" as a possessive, which is
+    right for a card already known to be about VALORANT and wrong here: the
+    roster has players called Let, Life, nobody and nothing, and "Let's be
+    honest" fired this rule in 286 of 5,407 random stretches of the week's chat
+    that named nothing else. So a handle that is also an English word
+    (editorial.HANDLES_THAT_ARE_WORDS) does not count here, nor does one shaped
+    like a quantity (10K, 1hp), nor any of the speaker's own names.
+    """
+    from editorial import HANDLES_THAT_ARE_WORDS, find_person, named_player_handles
+
+    login = (speaker or "").strip().lower()
+    mine = {login}
+    try:
+        from image_roster import HANDLE_ALIASES
+        if HANDLE_ALIASES.get(login):
+            mine.add(HANDLE_ALIASES[login].lower())
+    except Exception:  # an alias table is a convenience, never a reason to fail
+        pass
+    for name in list(mine):
+        me = find_person(name) if name else None
+        if me:
+            mine |= {me.handle.lower(), *(a.lower() for a in me.aliases)}
+    for handle in sorted(named_player_handles(text)):
+        low = handle.lower()
+        if low in mine or low in HANDLES_THAT_ARE_WORDS or _QUANTITY.fullmatch(low):
+            continue
+        return handle
+    return ""
+
+
 def is_off_topic(text: str, lead_in: str = "", streamer: str = "") -> tuple[bool, str]:
     """True when a quote is not about VALORANT or the scene.
 
@@ -450,6 +518,8 @@ def is_off_topic(text: str, lead_in: str = "", streamer: str = "") -> tuple[bool
                       "VALORANT or the VCT scene")
     hits = {m.group(0).lower() for m in ON_TOPIC.finditer(haystack)}
     if hits - WEAK_TOPIC or (hits and VALORANT_TERMS.search(haystack)):
+        return False, ""
+    if names_the_game(haystack, streamer):
         return False, ""
 
     if streamer.strip().lower() in LIFESTYLE_STREAMERS:

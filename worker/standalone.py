@@ -245,3 +245,32 @@ def judge_and_order(
 
     cards.sort(key=lambda c: RANK.get(str(c.get("_standalone")), 1))
     return cards, counts
+
+
+def rotate_by_streamer(cards: list[dict]) -> list[dict]:
+    """Take the deck in turns: every streamer's best card, then every streamer's second.
+
+    George, 8 December 2026: one watch-party host had 47 of the deck's 61 cards,
+    so the deck read as one voice for its first four screens. He asked for the
+    deck to rotate through every streamer from the top, with nothing dropped.
+
+    Each streamer keeps the order judge_and_order gave their cards (stands alone
+    first, then the old ranking), because that order is what put 22 of George's
+    41 posted picks in the desk's top 10 on 14 November. Streamers take their
+    turn in the order of their best card. Voice doubts stay below everything he
+    can post, rotated among themselves. Nothing is dropped or rewritten.
+    """
+    held = [c for c in cards if c.get("_standalone") == "voice_doubt"]
+    ready = [c for c in cards if c.get("_standalone") != "voice_doubt"]
+    return _take_turns(ready) + _take_turns(held)
+
+
+def _take_turns(cards: list[dict]) -> list[dict]:
+    lanes: dict[str, list[dict]] = {}
+    for card in cards:
+        who = str(card.get("_streamer") or "").strip().casefold()
+        lanes.setdefault(who, []).append(card)
+    out: list[dict] = []
+    for turn in range(max((len(lane) for lane in lanes.values()), default=0)):
+        out.extend(lane[turn] for lane in lanes.values() if turn < len(lane))
+    return out

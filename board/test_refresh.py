@@ -314,3 +314,14 @@ def test_the_next_box_stops_where_the_next_card_starts():
     later = 100 + said.split().index("Who")
     assert refresh.next_words(words, card, 100, stop_at=later).startswith("Which two teams")
     assert "Who did I say" not in refresh.next_words(words, card, 100, stop_at=later)
+
+
+# ---------------------------------------------------------- the rotation
+
+def test_the_standalone_verdict_reaches_the_desk(board):
+    """8 Dec 2026: the desk's deck order takes turns by streamer and keeps the
+    worker's voice doubts below every postable card, so the verdict must survive
+    into desk-data. A deck built before the field existed reads as no verdict."""
+    cards = [{"n": 1, "text": '"words"', "vod": YT + "a" * 11, "standalone": "voice_doubt"},
+             {"n": 2, "text": '"words"', "vod": YT + "b" * 11}]
+    assert [r["standalone"] for r in refresh.valorant(cards, NOV(14))] == ["voice_doubt", ""]

@@ -905,3 +905,14 @@ def test_a_card_cut_before_the_stamp_reads_its_date_from_the_inbox(tmp_path, mon
              "clipUploaded": "2026-11-12"}) == "2026-11-12"
     finally:
         render_deck._inbox_uploads.cache_clear()
+
+
+def test_the_desk_is_told_which_cards_are_voice_doubts():
+    """8 Dec 2026: the Quote Desk takes the deck in turns by streamer, and a card
+    the standalone check judged a voice doubt must stay below every postable card
+    there too. Only voiceUnverified ever reached the page, so the desk could not
+    tell a model-judged doubt from a clean card."""
+    clean, doubt = _payload_for([_card(_standalone="stands_alone"), _card(_standalone="voice_doubt")])
+    assert clean["standalone"] == "stands_alone"
+    assert doubt["standalone"] == "voice_doubt"
+    assert doubt["voiceHold"] is False

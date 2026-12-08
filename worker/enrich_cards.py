@@ -65,7 +65,7 @@ from editorial import (  # noqa: E402
     named_player_handles,
     unknown_capitalised_names,
 )
-from standalone import judge_and_order  # noqa: E402
+from standalone import judge_and_order, rotate_by_streamer  # noqa: E402
 from image_roster import canonical_handle, load_merged  # noqa: E402
 from liquipedia_names import (  # noqa: E402
     DEFAULT_CACHE_PATH,
@@ -1131,6 +1131,12 @@ def main() -> int:
         print("\ndeck order: " + ", ".join(
             f"{n} {verdict.replace('_', ' ')}"
             for verdict, n in sorted(standalone_counts.items(), key=lambda kv: -kv[1])))
+
+    # THEN TAKE IT IN TURNS BY STREAMER. George, 8 December: one watch-party
+    # host had 47 of 61 cards and buried everyone else. Each streamer keeps the
+    # order above; the deck rotates through them from the top. See
+    # standalone.rotate_by_streamer.
+    cards = rotate_by_streamer(cards)
 
     data["quotes"] = cards
     Path(args.out).write_text(

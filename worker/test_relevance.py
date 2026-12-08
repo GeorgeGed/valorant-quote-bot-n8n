@@ -258,3 +258,45 @@ def test_a_sport_comparison_that_anchors_to_valorant_still_passes():
         "Boaster plays like a footballer with his hands, it's why VALORANT suits him",
         "his style", streamer="ardiis")
     assert off is False
+
+
+# 8 December 2026: George asked why one watch-party host had 47 of the deck's 61 cards. That week 316 takes were
+# dropped as "not about VALORANT", 223 of them naming an agent, map, gun, player or team: the topic list is
+# everyday scene words, and a take that only NAMES things has none of them. Real drops from that week's batches.
+@pytest.mark.parametrize("quote,lead_in,streamer", [
+    ("I just don't understand. How we got Robin, Kostya, and Fnatic. They suck now.",
+     "on Fnatic falling off", "lftoxy_val"),
+    ("No, bro. No, Timotino's S tier, bro. Like, I. Like, Timotino. I'd take Timotino over Alch right now.",
+     "on Timotino versus Alch", "canezerraa"),
+    ("People were talking about that in my chat yesterday. I don't care exactly how they nerf it, but they "
+     "need to. Well, no, I do care to some degree actually.",
+     "on Riot needing to nerf hush pull", "sideshow"),
+    ("Make it 2 700, buff it to shit ton. People are just going to be slamming people with it all day. Yeah, "
+     "I don't think you would use it over a guardian still.",
+     "on how Riot could overtune Warden", "n4rrate"),
+    ("I think Envy will be really happy about that. Considering that they played very badly. Are we going to "
+     "get another comeback from Envy?",
+     "on Envy playing badly despite comeback", "sideshow"),
+    # The Warden was in no gun list, so eight of the week's takes about it were still dropped.
+    ("I will say. I don't think they should touch the warden anymore. Because I feel like the warden is going to "
+     "reach a point. If they buff it again. That it's going to be a problem.",
+     "on Riot leaving Warden alone", "zikzlol"),
+])
+def test_a_take_that_names_a_team_player_agent_or_gun_is_about_valorant(quote, lead_in, streamer):
+    off, why = is_off_topic(quote, lead_in, streamer=streamer)
+    assert not off, (quote, why)
+
+
+# The guards on that rule: a team name written as an everyday word, a contraction that spells a map, and player
+# handles that are everyday words or quantities. The roster has players called Let and 10K, and "Let's be honest"
+# fired the player rule in 286 of 5,407 random stretches of the week's chat. The 10k line is Zikz's, from that week.
+@pytest.mark.parametrize("quote,lead_in", [
+    ("I haven't slept properly in weeks and honestly my whole routine is cooked.", "his sleep schedule"),
+    ("I envy people who can just switch off after work, I really do.", "switching off after work"),
+    ("Let's be honest, this year I spent way too much money on takeout. Home cooking is so much cheaper anyway.",
+     "on spending too much on takeout"),
+    ("How are we supposed to get 10k steps? 10k steps? Are you kidding me?", "on hitting 10k steps a day"),
+])
+def test_everyday_words_that_spell_a_map_or_a_team_do_not_count(quote, lead_in):
+    off, why = is_off_topic(quote, lead_in)
+    assert off, (quote, why)

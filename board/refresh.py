@@ -173,7 +173,8 @@ def valorant(cards: list[dict], deck_day: dt.date, built: dt.datetime | None = N
         rows.append({
             "n": c["n"], "id": c.get("id"), "speaker": c.get("speaker", ""), "text": c.get("text", ""),
             "at": c.get("at", 0), "vod": c.get("vod", ""), "vodSeconds": secs,
-            "voiceHold": bool(c.get("voiceHold")), "subjects": c.get("subjects", []),
+            "voiceHold": bool(c.get("voiceHold")), "standalone": c.get("standalone", ""),
+            "subjects": c.get("subjects", []),
             "about": c.get("about", ""), "shelf": c.get("shelf", ""), "chars": c.get("chars", 0),
             "notes": [(x.get("full") if isinstance(x, dict) else x) for x in c.get("notes") or []],
             "fit": c.get("fit", 0), "why": c.get("fitWhy", []), "alive": ok, "bare": [],

@@ -59,6 +59,10 @@ GUNS: tuple[str, ...] = (
     "classic", "shorty", "frenzy", "ghost", "sheriff", "stinger", "spectre",
     "bucky", "judge", "bulldog", "guardian", "phantom", "vandal", "marshal",
     "outlaw", "operator", "ares", "odin",
+    # The Warden: in none of the lists on 8 Dec 2026, when 8 of the week's
+    # balance takes about it ("I don't think they should touch the warden
+    # anymore") were still dropped as not about VALORANT.
+    "warden",
 )
 
 

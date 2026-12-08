@@ -668,6 +668,8 @@ async function mintLink(n) {
 
 // Deck order by default (14 Nov): 22 of George's 41 posted picks sat in the
 // desk's own top 10, against 16 under the speaker-interleaved fit sort.
+// Since 8 Dec deck order also takes turns by streamer (takeTurns below), and
+// each streamer keeps the deck's own order, which is what won on 14 Nov.
 const state = { who: "", sort: "order", group: "none", size: 340, q: "" };
 
 function visible() {
@@ -681,7 +683,9 @@ function visible() {
   const by = { fit: (a, b) => b.fit - a.fit || a.n - b.n,
                order: (a, b) => a.n - b.n,
                chars: (a, b) => b.chars - a.chars };
-  out = state.sort === "mix" ? interleave(out) : out.sort(by[state.sort]);
+  out = state.sort === "mix" ? interleave(out)
+      : state.sort === "order" && deskKey === "valorant" ? takeTurns(out.sort(by.order))
+      : out.sort(by[state.sort]);
   // A card whose speaker the desk could not confirm goes last, whatever the
   // sort says. It is not ready to post and it should not be the first thing on
   // the screen — but it is not deleted either, because the desk has been wrong
@@ -711,6 +715,35 @@ function interleave(rows) {
     if (!any) break;
   }
   return out;
+}
+
+// George, 8 Dec: one watch-party host had 47 of the deck's 61 cards, so the
+// first four screens were one voice. He chose a deck that rotates through every
+// streamer from the top with nothing dropped. Every streamer's first card, then
+// every streamer's second, each streamer's cards in deck order and the
+// streamers in the order of their best card. The worker ships the deck in this
+// order too (standalone.rotate_by_streamer); doing it here as well covers the
+// carried YouTube cards, and a rotated deck rotates to itself. A card the
+// worker judged a voice doubt stays below every postable card, as the deck
+// ships it; visible() then puts the held ones last. VALORANT only: the other
+// tabs keep their own order.
+function takeTurns(rows) {
+  const turns = (list) => {
+    const lanes = new Map();
+    for (const c of list) {
+      if (!lanes.has(c.speaker)) lanes.set(c.speaker, []);
+      lanes.get(c.speaker).push(c);
+    }
+    const out = [];
+    for (let i = 0; ; i++) {
+      let any = false;
+      for (const lane of lanes.values()) if (lane[i]) { out.push(lane[i]); any = true; }
+      if (!any) break;
+    }
+    return out;
+  };
+  const doubt = (c) => c.standalone === "voice_doubt";
+  return [...turns(rows.filter((c) => !doubt(c))), ...turns(rows.filter(doubt))];
 }
 
 function render() {
