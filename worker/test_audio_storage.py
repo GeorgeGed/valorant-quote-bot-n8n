@@ -186,6 +186,9 @@ def test_pressure_cannot_evict_cache_during_work_link_creation(
     cache.mkdir()
     url = "https://www.twitch.tv/videos/2867033974"
     monkeypatch.setattr(audio, "AUDIO_CACHE", cache)
+    # The cache hit is measured against the section asked for (worker/audio.py,
+    # 18 Dec 2026); these fixtures are bytes, not media, so the probe is faked.
+    monkeypatch.setattr(audio, "probe_duration", lambda *_a, **_k: 21600.0)
     cached = cache / f"{audio._cache_key(url, 1800, 21600)}.mp4"
     cached.write_bytes(b"audio" * 30_000)
 
@@ -247,6 +250,9 @@ def test_cache_hit_is_hard_linked_into_work_directory(tmp_path, monkeypatch):
     work = tmp_path / "work"
     cache.mkdir()
     monkeypatch.setattr(audio, "AUDIO_CACHE", cache)
+    # The cache hit is measured against the section asked for (worker/audio.py,
+    # 18 Dec 2026); these fixtures are bytes, not media, so the probe is faked.
+    monkeypatch.setattr(audio, "probe_duration", lambda *_a, **_k: 21600.0)
     url = "https://www.twitch.tv/videos/2867033974"
     key = audio._cache_key(url, 1800, 21600)
     cached = cache / f"{key}.mp4"

@@ -43,6 +43,50 @@ class AudioError(RuntimeError):
     """Download or transcode failure, already sanitized for logging."""
 
 
+# A SECTION DOWNLOAD CAN COME BACK SHORT AND STILL EXIT 0.
+#
+# 18 Dec 2026: 17 of Sliggy's 18 cards that morning were stamped three minutes off. yt-dlp's
+# --download-sections hands the job to ffmpeg and checks only its exit code, and ffmpeg's HLS
+# demuxer gives up on a segment it cannot open (seg_max_retry defaults to 0): the VOD's muted
+# runs, segments 756-773 and 2214-2231, were skipped, the file came out short, every word after
+# the gap moved earlier, and the short file was cached so each retry reused it. Reproduced: three
+# refused segments in a 40-segment playlist gave 369.99 s for 400 s asked, exit 0. A section is
+# now measured against what was asked for, both when it is downloaded and when it is reused.
+SECTION_SHORTFALL_SECONDS = 2.0
+
+
+def _section_want(section_start: float, section_duration: float | None,
+                  vod_seconds: float | None) -> float:
+    """Seconds a section download should hold: up to the VOD's own end, never past it."""
+    end = section_start + (section_duration if section_duration is not None else 600)
+    if vod_seconds:
+        end = min(end, vod_seconds)
+    return max(0.0, end - section_start)
+
+
+def _section_shortfall(path: Path, section_start: float, section_duration: float | None,
+                       vod_seconds: float | None) -> float:
+    """How many seconds the section file is missing (0.0 when it is whole)."""
+    return max(0.0, _section_want(section_start, section_duration, vod_seconds)
+               - probe_duration(path))
+
+
+def _vod_seconds_printed(stdout: str | None) -> float | None:
+    """The VOD length yt-dlp printed before downloading (--print before_dl:%(duration)s)."""
+    for line in reversed((stdout or "").splitlines()):
+        try:
+            value = float(line.strip())
+        except ValueError:
+            continue
+        return value if value > 0 else None
+    return None
+
+
+def _vod_seconds_path(cached: Path) -> Path:
+    """Where the VOD length is kept beside a cached section (its own name; never matched as audio)."""
+    return cached.with_name(cached.stem.split(".")[0] + ".vodseconds")
+
+
 @dataclass
 class Chunk:
     """One audio chunk plus its measured absolute offset in the VOD."""
@@ -106,23 +150,43 @@ def _cache_key(url: str, start: float | None, duration: float | None) -> str:
 
 
 def _cached_audio(url: str, start: float | None,
-                  duration: float | None) -> Path | None:
+                  duration: float | None, *, check_length: bool = False) -> Path | None:
     """The cached file for this exact request, or None.
 
     Matches ANY extension: skipping the MP3 transcode means the cached file is
     whatever container Twitch served (.mp4/.m4a), and a hardcoded .mp3 lookup
     would miss every time and re-download.
+
+    With check_length, a cached SECTION shorter than what was asked for is passed over, so a copy
+    cached before the short-download guard existed is downloaded again rather than reused. It is
+    never deleted: the cache lives in George's bucket, and a better copy simply replaces it.
     """
     key = _cache_key(url, start, duration)
     for path in sorted(AUDIO_CACHE.glob(f"{key}.*")):
-        if path.suffix.lower() == ".lock":
+        if path.suffix.lower() in (".lock", ".vodseconds"):
             continue
         try:
             size = path.stat().st_size
         except OSError:
             continue
-        if size > 100_000:
-            return path
+        if size <= 100_000:
+            continue
+        if check_length and start is not None:
+            try:
+                vod_seconds = float(_vod_seconds_path(path).read_text().strip())
+            except (OSError, ValueError):
+                vod_seconds = None
+            try:
+                short = _section_shortfall(path, float(start), duration, vod_seconds)
+            except AudioError as exc:
+                log.warning("cached audio %s could not be measured (%s); downloading again",
+                            path.name, exc)
+                continue
+            if short > SECTION_SHORTFALL_SECONDS:
+                log.warning("cached audio %s is %.0fs short of the section asked for; "
+                            "downloading again", path.name, short)
+                continue
+        return path
     return None
 
 
@@ -577,6 +641,14 @@ def download_audio(
         # differed by only 0.004s. This is audio-only and split_audio re-encodes
         # it to 16 kHz downstream anyway, so video keyframes buy nothing.
         cmd += ["--download-sections", f"*{float(section_start):.0f}-{float(end):.0f}"]
+        # The VOD's length, printed before the download starts, so a section that runs past
+        # the end of the VOD is not mistaken for a short download. --print implies --quiet only.
+        cmd += ["--print", "before_dl:%(duration)s", "--no-simulate"]
+        if VOD_URL_ALLOWLIST.match(url):
+            # A segment ffmpeg cannot open is skipped without a word unless it may retry.
+            # Retries cover a one-off network error; a muted run that never serves is still
+            # caught by the length check below.
+            cmd += ["--downloader-args", "ffmpeg_i:-seg_max_retry 3"]
 
     cmd.append(url)
 
@@ -584,7 +656,7 @@ def download_audio(
     # write to the same paths and both fail; this blocks the second until the
     # first finishes, and the re-check below then finds its output.
     with _download_lock(url, section_start, section_duration):
-        cached = _cached_audio(url, section_start, section_duration)
+        cached = _cached_audio(url, section_start, section_duration, check_length=True)
         if cached is not None:
             log.info("using cached audio for %s (%.1f MB)", url,
                      cached.stat().st_size / 1e6)
@@ -647,7 +719,20 @@ def download_audio(
                 raise AudioError("download produced no audio file")
 
             log.info("downloaded %.1f MB", audio.stat().st_size / 1e6)
+            vod_seconds = None
+            if section_start is not None:
+                vod_seconds = _vod_seconds_printed(stdout)
+                short = _section_shortfall(audio, float(section_start), section_duration,
+                                           vod_seconds)
+                if short > SECTION_SHORTFALL_SECONDS:
+                    # Never cached: the next attempt downloads again instead of reusing it.
+                    raise AudioError(
+                        f"download came out {short:.0f}s short: HLS segments were skipped")
             cached = _store_audio(url, section_start, section_duration, audio)
+            if cached and section_start is not None and vod_seconds:
+                with contextlib.suppress(OSError):
+                    (AUDIO_CACHE / f"{_cache_key(url, section_start, section_duration)}.vodseconds"
+                     ).write_text(f"{vod_seconds}")
             if require_cache and not cached:
                 raise AudioError("storage capacity held")
             return audio

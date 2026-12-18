@@ -182,6 +182,8 @@ def test_audio_sections_never_force_video_keyframes(tmp_path, monkeypatch):
             return self.returncode
 
     monkeypatch.setattr(audio.subprocess, "Popen", Done)
+    # The fake file is bytes, not media: the short-section guard measures it (18 Dec 2026).
+    monkeypatch.setattr(audio, "probe_duration", lambda *_a, **_k: 600.0)
     audio.download_audio(
         "https://www.twitch.tv/videos/2866720987", dest,
         section_start=1800, section_duration=600)
