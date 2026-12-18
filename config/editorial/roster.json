@@ -563,7 +563,7 @@
       "real_name": "Tyson Ngo",
       "nationality": "CA",
       "flag": "🇨🇦",
-      "team": "",
+      "team": "T1",
       "role": "streamer / former duelist",
       "verified": true,
       "flag_verified": true,
@@ -625,7 +625,7 @@
       "real_name": "Gustavo Rossi",
       "nationality": "BR",
       "flag": "🇧🇷",
-      "team": "",
+      "team": "T1",
       "role": "streamer / former initiator",
       "verified": true,
       "flag_verified": true,
@@ -858,7 +858,7 @@
       "flag_verified": true,
       "role": "assistant coach",
       "vlr_id": 27333,
-      "team": "BBL",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -870,7 +870,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 729,
-      "team": "C9",
+      "team": "SEN",
       "verified": true,
       "aliases": []
     },
@@ -896,7 +896,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 44842,
-      "team": "C9",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -908,7 +908,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 18796,
-      "team": "C9",
+      "team": "SEN",
       "verified": true,
       "aliases": []
     },
@@ -920,7 +920,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 17433,
-      "team": "C9",
+      "team": "NV",
       "verified": true,
       "aliases": [
         "vlc"
@@ -934,7 +934,7 @@
       "flag_verified": true,
       "role": "head coach",
       "vlr_id": 3877,
-      "team": "C9",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -958,7 +958,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 21438,
-      "team": "DFM",
+      "team": "",
       "verified": true,
       "aliases": [
         "ssee s"
@@ -972,7 +972,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 6672,
-      "team": "DFM",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -984,7 +984,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 29843,
-      "team": "DFM",
+      "team": "ZETA",
       "verified": true,
       "aliases": []
     },
@@ -996,7 +996,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 29841,
-      "team": "DFM",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -1008,7 +1008,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 13002,
-      "team": "DFM",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -1020,7 +1020,7 @@
       "flag_verified": true,
       "role": "head coach",
       "vlr_id": 19725,
-      "team": "DFM",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -1032,7 +1032,7 @@
       "flag_verified": true,
       "role": "coach",
       "vlr_id": 21437,
-      "team": "DFM",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -1044,7 +1044,7 @@
       "flag_verified": true,
       "role": "coach",
       "vlr_id": 27974,
-      "team": "DFM",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -1056,7 +1056,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 4678,
-      "team": "DRX",
+      "team": "",
       "verified": true,
       "aliases": [
         "be yn"
@@ -1070,7 +1070,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 4462,
-      "team": "DRX",
+      "team": "GEN",
       "verified": true,
       "aliases": [
         "ma ko"
@@ -1084,7 +1084,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 1916,
-      "team": "DRX",
+      "team": "",
       "verified": true,
       "aliases": [
         "freelng"
@@ -1098,7 +1098,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 28400,
-      "team": "DRX",
+      "team": "G2",
       "verified": true,
       "aliases": []
     },
@@ -1134,7 +1134,7 @@
       "flag_verified": true,
       "role": "head coach",
       "vlr_id": 775,
-      "team": "DRX",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -1158,7 +1158,7 @@
       "flag_verified": true,
       "role": "coach",
       "vlr_id": 776,
-      "team": "DRX",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -1170,7 +1170,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 40843,
-      "team": "EF",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -1218,7 +1218,7 @@
       "flag_verified": true,
       "role": "inactive",
       "vlr_id": 12670,
-      "team": "EF",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -1259,7 +1259,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 2164,
-      "team": "EG",
+      "team": "NV",
       "verified": true,
       "aliases": [
         "pain cakes",
@@ -1274,7 +1274,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 826,
-      "team": "EG",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -1286,7 +1286,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 34400,
-      "team": "EG",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -1298,7 +1298,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 8873,
-      "team": "EG",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -1310,7 +1310,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 14048,
-      "team": "EG",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -1322,7 +1322,7 @@
       "flag_verified": true,
       "role": "manager",
       "vlr_id": 761,
-      "team": "EG",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -1334,7 +1334,7 @@
       "flag_verified": true,
       "role": "head coach",
       "vlr_id": 3104,
-      "team": "EG",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -1346,7 +1346,7 @@
       "flag_verified": true,
       "role": "assistant coach",
       "vlr_id": 41776,
-      "team": "EG",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -1358,7 +1358,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 4,
-      "team": "FNC",
+      "team": "T1",
       "verified": true,
       "aliases": []
     },
@@ -1394,7 +1394,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 9810,
-      "team": "FNC",
+      "team": "M8",
       "verified": true,
       "aliases": [
         "al fajer",
@@ -1409,7 +1409,7 @@
       "flag_verified": true,
       "role": "inactive",
       "vlr_id": 12928,
-      "team": "FNC",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -1421,7 +1421,7 @@
       "flag_verified": true,
       "role": "inactive",
       "vlr_id": 438,
-      "team": "FNC",
+      "team": "M8",
       "verified": true,
       "aliases": [
         "boastr",
@@ -1448,7 +1448,7 @@
       "flag_verified": true,
       "role": "assistant coach",
       "vlr_id": 195,
-      "team": "FNC",
+      "team": "M8",
       "verified": true,
       "aliases": []
     },
@@ -1460,7 +1460,7 @@
       "flag_verified": true,
       "role": "performance coach",
       "vlr_id": 53027,
-      "team": "FNC",
+      "team": "VIT",
       "verified": true,
       "aliases": []
     },
@@ -1484,7 +1484,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 25255,
-      "team": "FS",
+      "team": "PRX",
       "verified": true,
       "aliases": []
     },
@@ -1524,7 +1524,7 @@
       "flag_verified": true,
       "role": "inactive",
       "vlr_id": 42901,
-      "team": "FS",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -1548,7 +1548,7 @@
       "flag_verified": true,
       "role": "head coach",
       "vlr_id": 8707,
-      "team": "FS",
+      "team": "",
       "verified": true,
       "aliases": [
         "fros t",
@@ -1575,7 +1575,7 @@
       "flag_verified": true,
       "role": "assistant coach",
       "vlr_id": 3342,
-      "team": "FS",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -1587,7 +1587,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 5957,
-      "team": "FUR",
+      "team": "LOUD",
       "verified": true,
       "aliases": []
     },
@@ -1599,7 +1599,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 37354,
-      "team": "FUR",
+      "team": "LOUD",
       "verified": true,
       "aliases": []
     },
@@ -1611,7 +1611,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 24007,
-      "team": "FUR",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -1623,7 +1623,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 619,
-      "team": "FUR",
+      "team": "",
       "verified": true,
       "aliases": [
         "c0 m",
@@ -1638,7 +1638,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 3722,
-      "team": "FUR",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -1650,7 +1650,7 @@
       "flag_verified": true,
       "role": "inactive",
       "vlr_id": 796,
-      "team": "FUR",
+      "team": "NRG",
       "verified": true,
       "aliases": []
     },
@@ -1662,7 +1662,7 @@
       "flag_verified": true,
       "role": "head coach",
       "vlr_id": 19156,
-      "team": "FUR",
+      "team": "",
       "verified": true,
       "aliases": [
         "sha w"
@@ -1676,7 +1676,7 @@
       "flag_verified": true,
       "role": "assistant coach",
       "vlr_id": 18932,
-      "team": "FUR",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -1688,7 +1688,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 5568,
-      "team": "FUT",
+      "team": "EF",
       "verified": true,
       "aliases": [
         "sociabl ee"
@@ -1702,7 +1702,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 39357,
-      "team": "FUT",
+      "team": "EF",
       "verified": true,
       "aliases": [
         "sopp"
@@ -1716,7 +1716,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 12793,
-      "team": "FUT",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -1740,7 +1740,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 15735,
-      "team": "FUT",
+      "team": "EF",
       "verified": true,
       "aliases": []
     },
@@ -1764,7 +1764,7 @@
       "flag_verified": true,
       "role": "head coach",
       "vlr_id": 19814,
-      "team": "FUT",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -1836,7 +1836,7 @@
       "flag_verified": true,
       "role": "inactive",
       "vlr_id": 3455,
-      "team": "FX",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -1860,7 +1860,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 3885,
-      "team": "G2",
+      "team": "FNC",
       "verified": true,
       "aliases": [
         "balin",
@@ -1877,7 +1877,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 3993,
-      "team": "G2",
+      "team": "VIT",
       "verified": true,
       "aliases": [
         "jag mao",
@@ -1895,7 +1895,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 2170,
-      "team": "G2",
+      "team": "",
       "verified": true,
       "aliases": [
         "baby bay"
@@ -1983,7 +1983,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 7754,
-      "team": "GE",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -1995,7 +1995,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 13744,
-      "team": "GE",
+      "team": "PRX",
       "verified": true,
       "aliases": [
         "pat men"
@@ -2009,7 +2009,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 4428,
-      "team": "GE",
+      "team": "NS",
       "verified": true,
       "aliases": [
         "udo tan"
@@ -2023,7 +2023,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 5796,
-      "team": "GE",
+      "team": "FS",
       "verified": true,
       "aliases": [
         "krlstal"
@@ -2037,7 +2037,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 872,
-      "team": "GE",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -2049,7 +2049,7 @@
       "flag_verified": true,
       "role": "manager",
       "vlr_id": 4032,
-      "team": "GE",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -2061,7 +2061,7 @@
       "flag_verified": true,
       "role": "head coach",
       "vlr_id": 54685,
-      "team": "GE",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -2073,7 +2073,7 @@
       "flag_verified": true,
       "role": "assistant coach",
       "vlr_id": 13058,
-      "team": "GE",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -2085,7 +2085,7 @@
       "flag_verified": true,
       "role": "analyst",
       "vlr_id": 7349,
-      "team": "GE",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -2097,7 +2097,7 @@
       "flag_verified": true,
       "role": "staff",
       "vlr_id": 38838,
-      "team": "GE",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -2121,7 +2121,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 25017,
-      "team": "GEN",
+      "team": "VARREL",
       "verified": true,
       "aliases": []
     },
@@ -2160,7 +2160,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 985,
-      "team": "GEN",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -2172,7 +2172,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 48925,
-      "team": "GEN",
+      "team": "VARREL",
       "verified": true,
       "aliases": []
     },
@@ -2220,7 +2220,7 @@
       "flag_verified": true,
       "role": "coach",
       "vlr_id": 4560,
-      "team": "GEN",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -2232,7 +2232,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 6959,
-      "team": "GX",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -2244,7 +2244,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 34684,
-      "team": "GX",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -2256,7 +2256,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 11332,
-      "team": "GX",
+      "team": "FS",
       "verified": true,
       "aliases": []
     },
@@ -2268,7 +2268,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 6582,
-      "team": "GX",
+      "team": "",
       "verified": true,
       "aliases": [
         "ne t"
@@ -2282,7 +2282,7 @@
       "flag_verified": true,
       "role": "inactive",
       "vlr_id": 19691,
-      "team": "GX",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -2306,7 +2306,7 @@
       "flag_verified": true,
       "role": "head coach",
       "vlr_id": 319,
-      "team": "GX",
+      "team": "",
       "verified": true,
       "aliases": [
         "pipso n"
@@ -2320,7 +2320,7 @@
       "flag_verified": true,
       "role": "assistant coach",
       "vlr_id": 8813,
-      "team": "GX",
+      "team": "",
       "verified": true,
       "aliases": [
         "way lander"
@@ -2334,7 +2334,7 @@
       "flag_verified": true,
       "role": "performance coach",
       "vlr_id": 50164,
-      "team": "GX",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -2414,7 +2414,7 @@
       "flag_verified": true,
       "role": "sub",
       "vlr_id": 48705,
-      "team": "KC",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -2477,7 +2477,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 8673,
-      "team": "KRU",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -2489,7 +2489,7 @@
       "flag_verified": true,
       "role": "inactive",
       "vlr_id": 727,
-      "team": "KRU",
+      "team": "",
       "verified": true,
       "aliases": [
         "sad hawk",
@@ -2504,7 +2504,7 @@
       "flag_verified": true,
       "role": "inactive",
       "vlr_id": 41135,
-      "team": "KRU",
+      "team": "",
       "verified": true,
       "aliases": [
         "dantedeus"
@@ -2518,7 +2518,7 @@
       "flag_verified": true,
       "role": "inactive",
       "vlr_id": 939,
-      "team": "KRU",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -2566,7 +2566,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 8549,
-      "team": "LEV",
+      "team": "G2",
       "verified": true,
       "aliases": [
         "ki ngg"
@@ -2616,7 +2616,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 21659,
-      "team": "LEV",
+      "team": "G2",
       "verified": true,
       "aliases": []
     },
@@ -2640,7 +2640,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 29242,
-      "team": "LOUD",
+      "team": "LEV",
       "verified": true,
       "aliases": []
     },
@@ -2652,7 +2652,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 28716,
-      "team": "LOUD",
+      "team": "LEV",
       "verified": true,
       "aliases": []
     },
@@ -2678,7 +2678,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 10557,
-      "team": "LOUD",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -2702,7 +2702,7 @@
       "flag_verified": true,
       "role": "manager",
       "vlr_id": 57335,
-      "team": "LOUD",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -2750,7 +2750,7 @@
       "flag_verified": true,
       "role": "analyst",
       "vlr_id": 51670,
-      "team": "LOUD",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -2762,7 +2762,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 10307,
-      "team": "M8",
+      "team": "FNC",
       "verified": true,
       "aliases": []
     },
@@ -2774,7 +2774,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 45494,
-      "team": "M8",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -2786,7 +2786,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 23169,
-      "team": "M8",
+      "team": "FNC",
       "verified": true,
       "aliases": []
     },
@@ -2798,7 +2798,7 @@
       "flag_verified": true,
       "role": "inactive",
       "vlr_id": 18400,
-      "team": "M8",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -2810,7 +2810,7 @@
       "flag_verified": true,
       "role": "inactive",
       "vlr_id": 565,
-      "team": "M8",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -2822,7 +2822,7 @@
       "flag_verified": true,
       "role": "manager",
       "vlr_id": 60065,
-      "team": "M8",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -2834,7 +2834,7 @@
       "flag_verified": true,
       "role": "head coach",
       "vlr_id": 1363,
-      "team": "M8",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -2846,7 +2846,7 @@
       "flag_verified": true,
       "role": "assistant coach",
       "vlr_id": 557,
-      "team": "M8",
+      "team": "FUT",
       "verified": true,
       "aliases": []
     },
@@ -2870,7 +2870,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 30470,
-      "team": "M80",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -2882,7 +2882,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 8422,
-      "team": "M80",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -2894,7 +2894,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 24553,
-      "team": "M80",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -2906,7 +2906,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 4828,
-      "team": "M80",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -2918,7 +2918,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 17770,
-      "team": "M80",
+      "team": "BLG",
       "verified": true,
       "aliases": []
     },
@@ -2930,7 +2930,7 @@
       "flag_verified": true,
       "role": "head coach",
       "vlr_id": 757,
-      "team": "M80",
+      "team": "M8",
       "verified": true,
       "aliases": []
     },
@@ -2942,7 +2942,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 4004,
-      "team": "MIBR",
+      "team": "NRG",
       "verified": true,
       "aliases": [
         "zeck in",
@@ -2982,7 +2982,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 8480,
-      "team": "MIBR",
+      "team": "FUT",
       "verified": true,
       "aliases": [
         "as pass",
@@ -2998,7 +2998,7 @@
       "flag_verified": true,
       "role": "inactive",
       "vlr_id": 1818,
-      "team": "MIBR",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -3022,7 +3022,7 @@
       "flag_verified": true,
       "role": "head coach",
       "vlr_id": 145,
-      "team": "MIBR",
+      "team": "",
       "verified": true,
       "aliases": [
         "f ro d"
@@ -3048,7 +3048,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 18677,
-      "team": "NAVI",
+      "team": "M8",
       "verified": true,
       "aliases": []
     },
@@ -3060,7 +3060,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 29867,
-      "team": "NAVI",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -3072,7 +3072,7 @@
       "flag_verified": false,
       "role": "inactive",
       "vlr_id": 384,
-      "team": "NAVI",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -3084,7 +3084,7 @@
       "flag_verified": true,
       "role": "inactive",
       "vlr_id": 4544,
-      "team": "NAVI",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -3096,7 +3096,7 @@
       "flag_verified": true,
       "role": "inactive",
       "vlr_id": 13258,
-      "team": "NAVI",
+      "team": "",
       "verified": true,
       "aliases": [
         "cyv oph"
@@ -3110,7 +3110,7 @@
       "flag_verified": true,
       "role": "inactive",
       "vlr_id": 11917,
-      "team": "NAVI",
+      "team": "",
       "verified": true,
       "aliases": [
         "exi t"
@@ -3124,7 +3124,7 @@
       "flag_verified": true,
       "role": "head coach",
       "vlr_id": 109,
-      "team": "NAVI",
+      "team": "FNC",
       "verified": true,
       "aliases": [
         "angel"
@@ -3138,7 +3138,7 @@
       "flag_verified": true,
       "role": "assistant coach",
       "vlr_id": 1548,
-      "team": "NAVI",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -3150,7 +3150,7 @@
       "flag_verified": true,
       "role": "performance coach",
       "vlr_id": 49829,
-      "team": "NAVI",
+      "team": "M8",
       "verified": true,
       "aliases": []
     },
@@ -3174,7 +3174,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 11494,
-      "team": "NRG",
+      "team": "SEN",
       "verified": true,
       "aliases": []
     },
@@ -3186,7 +3186,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 2172,
-      "team": "NRG",
+      "team": "SEN",
       "verified": true,
       "aliases": [
         "brock"
@@ -3226,7 +3226,7 @@
       "flag_verified": true,
       "role": "manager",
       "vlr_id": 47029,
-      "team": "NRG",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -3316,7 +3316,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 31827,
-      "team": "NS",
+      "team": "GEN",
       "verified": true,
       "aliases": []
     },
@@ -3354,7 +3354,7 @@
       "flag_verified": true,
       "role": "coach",
       "vlr_id": 25081,
-      "team": "NS",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -3366,7 +3366,7 @@
       "flag_verified": true,
       "role": "coach",
       "vlr_id": 35015,
-      "team": "NS",
+      "team": "T1",
       "verified": true,
       "aliases": []
     },
@@ -3378,7 +3378,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 35302,
-      "team": "NV",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -3402,7 +3402,7 @@
       "flag_verified": true,
       "role": "inactive",
       "vlr_id": 21778,
-      "team": "NV",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -3414,7 +3414,7 @@
       "flag_verified": true,
       "role": "inactive",
       "vlr_id": 1129,
-      "team": "NV",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -3426,7 +3426,7 @@
       "flag_verified": true,
       "role": "inactive",
       "vlr_id": 2462,
-      "team": "NV",
+      "team": "",
       "verified": true,
       "aliases": [
         "kane zer",
@@ -3442,7 +3442,7 @@
       "flag_verified": true,
       "role": "inactive",
       "vlr_id": 8286,
-      "team": "NV",
+      "team": "C9",
       "verified": true,
       "aliases": []
     },
@@ -3454,7 +3454,7 @@
       "flag_verified": true,
       "role": "inactive",
       "vlr_id": 26171,
-      "team": "NV",
+      "team": "",
       "verified": true,
       "aliases": [
         "demonl"
@@ -3468,7 +3468,7 @@
       "flag_verified": true,
       "role": "inactive",
       "vlr_id": 41798,
-      "team": "NV",
+      "team": "C9",
       "verified": true,
       "aliases": []
     },
@@ -3492,7 +3492,7 @@
       "flag_verified": true,
       "role": "coach",
       "vlr_id": 1296,
-      "team": "NV",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -3504,7 +3504,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 7105,
-      "team": "PCF",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -3516,7 +3516,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 8376,
-      "team": "PCF",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -3528,7 +3528,7 @@
       "flag_verified": true,
       "role": "analyst",
       "vlr_id": 8741,
-      "team": "PCF",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -3540,7 +3540,7 @@
       "flag_verified": true,
       "role": "assistant coach",
       "vlr_id": 29383,
-      "team": "PCF",
+      "team": "",
       "verified": true,
       "aliases": [
         "zae s"
@@ -3554,7 +3554,7 @@
       "flag_verified": true,
       "role": "head coach",
       "vlr_id": 8810,
-      "team": "PCF",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -3580,7 +3580,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 7378,
-      "team": "PRX",
+      "team": "AG",
       "verified": true,
       "aliases": [
         "jing",
@@ -3613,7 +3613,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 9803,
-      "team": "PRX",
+      "team": "XLG",
       "verified": true,
       "aliases": [
         "davai",
@@ -3670,7 +3670,7 @@
       "flag_verified": true,
       "role": "assistant coach",
       "vlr_id": 55829,
-      "team": "PRX",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -3694,7 +3694,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 1430,
-      "team": "RRQ",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -3742,7 +3742,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 4866,
-      "team": "RRQ",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -3766,7 +3766,7 @@
       "flag_verified": true,
       "role": "performance coach",
       "vlr_id": 50175,
-      "team": "RRQ",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -3790,7 +3790,7 @@
       "flag_verified": true,
       "role": "head coach",
       "vlr_id": 6570,
-      "team": "RRQ",
+      "team": "VARREL",
       "verified": true,
       "aliases": []
     },
@@ -3821,7 +3821,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 8419,
-      "team": "SEN",
+      "team": "",
       "verified": true,
       "aliases": [
         "redux"
@@ -3835,7 +3835,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 5395,
-      "team": "SEN",
+      "team": "LOUD",
       "verified": true,
       "aliases": []
     },
@@ -3847,7 +3847,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 4581,
-      "team": "SEN",
+      "team": "",
       "verified": true,
       "aliases": [
         "jon p",
@@ -3863,7 +3863,7 @@
       "flag_verified": true,
       "role": "inactive",
       "vlr_id": 34057,
-      "team": "SEN",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -3911,7 +3911,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 2489,
-      "team": "T1",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -3935,7 +3935,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 13039,
-      "team": "T1",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -3961,7 +3961,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 43057,
-      "team": "T1",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -3999,7 +3999,7 @@
       "flag_verified": true,
       "role": "head coach",
       "vlr_id": 37518,
-      "team": "T1",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -4011,7 +4011,7 @@
       "flag_verified": true,
       "role": "coach",
       "vlr_id": 37198,
-      "team": "T1",
+      "team": "",
       "verified": true,
       "aliases": [
         "cheong gak"
@@ -4025,7 +4025,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 21328,
-      "team": "TH",
+      "team": "FUT",
       "verified": true,
       "aliases": [
         "woot"
@@ -4178,7 +4178,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 2168,
-      "team": "TL",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -4190,7 +4190,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 11134,
-      "team": "TL",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -4202,7 +4202,7 @@
       "flag_verified": true,
       "role": "inactive",
       "vlr_id": 24628,
-      "team": "TL",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -4214,7 +4214,7 @@
       "flag_verified": true,
       "role": "inactive",
       "vlr_id": 18350,
-      "team": "TL",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -4226,7 +4226,7 @@
       "flag_verified": true,
       "role": "inactive",
       "vlr_id": 1885,
-      "team": "TL",
+      "team": "",
       "verified": true,
       "aliases": [
         "purpo"
@@ -4292,7 +4292,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 7049,
-      "team": "TS",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -4304,7 +4304,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 46135,
-      "team": "TS",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -4316,7 +4316,7 @@
       "flag_verified": true,
       "role": "inactive",
       "vlr_id": 11704,
-      "team": "TS",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -4328,7 +4328,7 @@
       "flag_verified": true,
       "role": "inactive",
       "vlr_id": 7437,
-      "team": "TS",
+      "team": "",
       "verified": true,
       "aliases": [
         "kelly s"
@@ -4342,7 +4342,7 @@
       "flag_verified": true,
       "role": "inactive",
       "vlr_id": 4056,
-      "team": "TS",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -4354,7 +4354,7 @@
       "flag_verified": true,
       "role": "manager",
       "vlr_id": 35828,
-      "team": "TS",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -4366,7 +4366,7 @@
       "flag_verified": true,
       "role": "analyst",
       "vlr_id": 7416,
-      "team": "TS",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -4378,7 +4378,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 2149,
-      "team": "VARREL",
+      "team": "",
       "verified": true,
       "aliases": [
         "c1nde r",
@@ -4405,7 +4405,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 4426,
-      "team": "VARREL",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -4431,7 +4431,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 34926,
-      "team": "VARREL",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -4443,7 +4443,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 37532,
-      "team": "VARREL",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -4467,7 +4467,7 @@
       "flag_verified": true,
       "role": "analyst",
       "vlr_id": 51241,
-      "team": "VARREL",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -4503,7 +4503,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 5022,
-      "team": "VIT",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -4551,7 +4551,7 @@
       "flag_verified": true,
       "role": "coach",
       "vlr_id": 30280,
-      "team": "VIT",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -4587,7 +4587,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 6668,
-      "team": "ZETA",
+      "team": "",
       "verified": true,
       "aliases": [
         "sugar z3ro",
@@ -4643,7 +4643,7 @@
       "flag_verified": true,
       "role": "inactive",
       "vlr_id": 25221,
-      "team": "ZETA",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -4655,7 +4655,7 @@
       "flag_verified": true,
       "role": "head coach",
       "vlr_id": 1030,
-      "team": "ZETA",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -4715,7 +4715,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 52101,
-      "team": "AG",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -4739,7 +4739,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 58959,
-      "team": "AG",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -4763,7 +4763,7 @@
       "flag_verified": true,
       "role": "head coach",
       "vlr_id": 40619,
-      "team": "AG",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -4895,7 +4895,7 @@
       "flag_verified": true,
       "role": "head coach",
       "vlr_id": 2331,
-      "team": "BLG",
+      "team": "TEC",
       "verified": true,
       "aliases": []
     },
@@ -4919,7 +4919,7 @@
       "flag_verified": true,
       "role": "coach",
       "vlr_id": 39525,
-      "team": "BLG",
+      "team": "JDG",
       "verified": true,
       "aliases": []
     },
@@ -4943,7 +4943,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 11524,
-      "team": "DRG",
+      "team": "TE",
       "verified": true,
       "aliases": []
     },
@@ -4979,7 +4979,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 3741,
-      "team": "DRG",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -5063,7 +5063,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 3017,
-      "team": "EDG",
+      "team": "TE",
       "verified": true,
       "aliases": []
     },
@@ -5075,7 +5075,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 3520,
-      "team": "EDG",
+      "team": "XLG",
       "verified": true,
       "aliases": []
     },
@@ -5087,7 +5087,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 15559,
-      "team": "EDG",
+      "team": "TE",
       "verified": true,
       "aliases": []
     },
@@ -5099,7 +5099,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 4742,
-      "team": "EDG",
+      "team": "BLG",
       "verified": true,
       "aliases": []
     },
@@ -5135,7 +5135,7 @@
       "flag_verified": true,
       "role": "sub",
       "vlr_id": 7135,
-      "team": "EDG",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -5183,7 +5183,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 19530,
-      "team": "FPX",
+      "team": "DRG",
       "verified": true,
       "aliases": []
     },
@@ -5243,7 +5243,7 @@
       "flag_verified": true,
       "role": "head coach",
       "vlr_id": 22782,
-      "team": "FPX",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -5255,7 +5255,7 @@
       "flag_verified": true,
       "role": "assistant coach",
       "vlr_id": 6021,
-      "team": "FPX",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -5495,7 +5495,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 51249,
-      "team": "TE",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -5567,7 +5567,7 @@
       "flag_verified": true,
       "role": "coach",
       "vlr_id": 38518,
-      "team": "TE",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -5603,7 +5603,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 4720,
-      "team": "TEC",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -5615,7 +5615,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 19677,
-      "team": "TEC",
+      "team": "DRG",
       "verified": true,
       "aliases": []
     },
@@ -5687,7 +5687,7 @@
       "flag_verified": true,
       "role": "head coach",
       "vlr_id": 8643,
-      "team": "TEC",
+      "team": "TE",
       "verified": true,
       "aliases": []
     },
@@ -5699,7 +5699,7 @@
       "flag_verified": true,
       "role": "coach",
       "vlr_id": 29401,
-      "team": "TEC",
+      "team": "TE",
       "verified": true,
       "aliases": []
     },
@@ -5711,7 +5711,7 @@
       "flag_verified": true,
       "role": "assistant coach",
       "vlr_id": 42154,
-      "team": "TEC",
+      "team": "TE",
       "verified": true,
       "aliases": []
     },
@@ -5771,7 +5771,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 39485,
-      "team": "TYL",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -5783,7 +5783,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 55085,
-      "team": "TYL",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -5843,7 +5843,7 @@
       "flag_verified": true,
       "role": "assistant coach",
       "vlr_id": 34214,
-      "team": "TYL",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -5879,7 +5879,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 49973,
-      "team": "WOL",
+      "team": "JDG",
       "verified": true,
       "aliases": []
     },
@@ -5903,7 +5903,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 14125,
-      "team": "WOL",
+      "team": "AG",
       "verified": true,
       "aliases": []
     },
@@ -5915,7 +5915,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 9152,
-      "team": "WOL",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -5927,7 +5927,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 14441,
-      "team": "WOL",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -5963,7 +5963,7 @@
       "flag_verified": true,
       "role": "head coach",
       "vlr_id": 1163,
-      "team": "WOL",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -6011,7 +6011,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 37489,
-      "team": "XLG",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -6035,7 +6035,7 @@
       "flag_verified": true,
       "role": "player",
       "vlr_id": 22047,
-      "team": "XLG",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -6071,7 +6071,7 @@
       "flag_verified": true,
       "role": "head coach",
       "vlr_id": 1348,
-      "team": "XLG",
+      "team": "",
       "verified": true,
       "aliases": []
     },
@@ -6095,7 +6095,7 @@
       "flag_verified": true,
       "role": "analyst",
       "vlr_id": 11216,
-      "team": "XLG",
+      "team": "AG",
       "verified": true,
       "aliases": []
     },
@@ -6108,6 +6108,678 @@
       "role": "staff",
       "vlr_id": 50163,
       "team": "XLG",
+      "verified": true,
+      "aliases": []
+    },
+    {
+      "handle": "canezerra",
+      "real_name": "Alex Banyasz",
+      "nationality": "US",
+      "flag": "🇺🇸",
+      "flag_verified": true,
+      "role": "player",
+      "vlr_id": 36560,
+      "team": "SEN",
+      "verified": true,
+      "aliases": []
+    },
+    {
+      "handle": "Kaimera",
+      "real_name": "Nathan McAdams",
+      "nationality": "US",
+      "flag": "🇺🇸",
+      "flag_verified": true,
+      "role": "analyst",
+      "vlr_id": 67333,
+      "team": "100T",
+      "verified": true,
+      "aliases": []
+    },
+    {
+      "handle": "alym",
+      "real_name": "Torogul Baidyldaev",
+      "nationality": "KG",
+      "flag": "🇰🇬",
+      "flag_verified": true,
+      "role": "player",
+      "vlr_id": 48025,
+      "team": "C9",
+      "verified": true,
+      "aliases": []
+    },
+    {
+      "handle": "Derrek",
+      "real_name": "Derrek Ha",
+      "nationality": "US",
+      "flag": "🇺🇸",
+      "flag_verified": true,
+      "role": "player",
+      "vlr_id": 1533,
+      "team": "C9",
+      "verified": true,
+      "aliases": []
+    },
+    {
+      "handle": "Jhein",
+      "real_name": "Cristian Camaño",
+      "nationality": "AR",
+      "flag": "🇦🇷",
+      "flag_verified": true,
+      "role": "assistant coach",
+      "vlr_id": 30972,
+      "team": "LEV",
+      "verified": true,
+      "aliases": []
+    },
+    {
+      "handle": "Xeppaa",
+      "real_name": "Erick Bach",
+      "nationality": "US",
+      "flag": "🇺🇸",
+      "flag_verified": true,
+      "role": "player",
+      "vlr_id": 7871,
+      "team": "NV",
+      "verified": true,
+      "aliases": []
+    },
+    {
+      "handle": "exa",
+      "real_name": "Kim Lee-hwan (김이환)",
+      "nationality": "KR",
+      "flag": "🇰🇷",
+      "flag_verified": true,
+      "role": "player",
+      "vlr_id": 30556,
+      "team": "NV",
+      "verified": true,
+      "aliases": []
+    },
+    {
+      "handle": "ShadoW",
+      "real_name": "Tobias Flodström",
+      "nationality": "SE",
+      "flag": "🇸🇪",
+      "flag_verified": true,
+      "role": "assistant coach",
+      "vlr_id": 451,
+      "team": "FNC",
+      "verified": true,
+      "aliases": []
+    },
+    {
+      "handle": "7Teen",
+      "real_name": "Tanner Curtis",
+      "nationality": "US",
+      "flag": "🇺🇸",
+      "flag_verified": true,
+      "role": "performance coach",
+      "vlr_id": 39,
+      "team": "TL",
+      "verified": true,
+      "aliases": []
+    },
+    {
+      "handle": "Youenn",
+      "real_name": "Youenn Rocaboy",
+      "nationality": "FR",
+      "flag": "🇫🇷",
+      "flag_verified": true,
+      "role": "performance coach",
+      "vlr_id": 73561,
+      "team": "KC",
+      "verified": true,
+      "aliases": []
+    },
+    {
+      "handle": "hezacoil",
+      "real_name": "Berkay Doğar",
+      "nationality": "TR",
+      "flag": "🇹🇷",
+      "flag_verified": true,
+      "role": "player",
+      "vlr_id": 55694,
+      "team": "FUT",
+      "verified": true,
+      "aliases": []
+    },
+    {
+      "handle": "batujnax",
+      "real_name": "Mehmet Batu Özaslan",
+      "nationality": "TR",
+      "flag": "🇹🇷",
+      "flag_verified": true,
+      "role": "player",
+      "vlr_id": 18615,
+      "team": "FUT",
+      "verified": true,
+      "aliases": []
+    },
+    {
+      "handle": "oroni",
+      "real_name": "Ömer Açar",
+      "nationality": "TR",
+      "flag": "🇹🇷",
+      "flag_verified": true,
+      "role": "player",
+      "vlr_id": 52965,
+      "team": "BBL",
+      "verified": true,
+      "aliases": []
+    },
+    {
+      "handle": "ComeBack",
+      "real_name": "Berkcan Şentürk",
+      "nationality": "TR",
+      "flag": "🇹🇷",
+      "flag_verified": true,
+      "role": "player",
+      "vlr_id": 40591,
+      "team": "BBL",
+      "verified": true,
+      "aliases": []
+    },
+    {
+      "handle": "Vitie",
+      "real_name": "Viktor Kukushkin",
+      "nationality": "RU",
+      "flag": "🇷🇺",
+      "flag_verified": true,
+      "role": "player",
+      "vlr_id": 22617,
+      "team": "GX",
+      "verified": true,
+      "aliases": []
+    },
+    {
+      "handle": "globeX",
+      "real_name": "Michail Kostylew",
+      "nationality": "GB",
+      "flag": "🇬🇧",
+      "flag_verified": true,
+      "role": "player",
+      "vlr_id": 40004,
+      "team": "GX",
+      "verified": true,
+      "aliases": []
+    },
+    {
+      "handle": "ZachKappa",
+      "real_name": "Zachary Neal",
+      "nationality": "GB",
+      "flag": "🇬🇧",
+      "flag_verified": true,
+      "role": "player",
+      "vlr_id": 38424,
+      "team": "GX",
+      "verified": true,
+      "aliases": []
+    },
+    {
+      "handle": "sickrey",
+      "real_name": "Nikolay Novozhilov",
+      "nationality": "RU",
+      "flag": "🇷🇺",
+      "flag_verified": true,
+      "role": "player",
+      "vlr_id": 5795,
+      "team": "GX",
+      "verified": true,
+      "aliases": []
+    },
+    {
+      "handle": "Aska",
+      "real_name": "Antonio Lozano",
+      "nationality": "ES",
+      "flag": "🇪🇸",
+      "flag_verified": true,
+      "role": "coach",
+      "vlr_id": 8663,
+      "team": "GX",
+      "verified": true,
+      "aliases": []
+    },
+    {
+      "handle": "jtay",
+      "real_name": "Josh Taylor",
+      "nationality": "GB",
+      "flag": "🇬🇧",
+      "flag_verified": true,
+      "role": "assistant coach",
+      "vlr_id": 32305,
+      "team": "GX",
+      "verified": true,
+      "aliases": []
+    },
+    {
+      "handle": "kozzy",
+      "real_name": "Denis Stefan Aionitoaei",
+      "nationality": "RO",
+      "flag": "🇷🇴",
+      "flag_verified": true,
+      "role": "player",
+      "vlr_id": 55681,
+      "team": "M8",
+      "verified": true,
+      "aliases": []
+    },
+    {
+      "handle": "MAGNUM",
+      "real_name": "Martin Penkov",
+      "nationality": "CZ",
+      "flag": "🇨🇿",
+      "flag_verified": true,
+      "role": "player",
+      "vlr_id": 2173,
+      "team": "M8",
+      "verified": true,
+      "aliases": []
+    },
+    {
+      "handle": "BadreX",
+      "real_name": "Emirhan Muzıroğlu",
+      "nationality": "TR",
+      "flag": "🇹🇷",
+      "flag_verified": true,
+      "role": "player",
+      "vlr_id": 55082,
+      "team": "EF",
+      "verified": true,
+      "aliases": []
+    },
+    {
+      "handle": "envex",
+      "real_name": "",
+      "nationality": "TR",
+      "flag": "🇹🇷",
+      "flag_verified": true,
+      "role": "player",
+      "vlr_id": 58780,
+      "team": "PCF",
+      "verified": true,
+      "aliases": []
+    },
+    {
+      "handle": "VdekJeNN",
+      "real_name": "Furkan Hacışerifoğlu",
+      "nationality": "TR",
+      "flag": "🇹🇷",
+      "flag_verified": true,
+      "role": "player",
+      "vlr_id": 55081,
+      "team": "PCF",
+      "verified": true,
+      "aliases": []
+    },
+    {
+      "handle": "Gloomy",
+      "real_name": "Mercan Özalp",
+      "nationality": "TR",
+      "flag": "🇹🇷",
+      "flag_verified": true,
+      "role": "player",
+      "vlr_id": 16483,
+      "team": "PCF",
+      "verified": true,
+      "aliases": []
+    },
+    {
+      "handle": "sh1ngo",
+      "real_name": "Serhat Ali Kalburan",
+      "nationality": "TR",
+      "flag": "🇹🇷",
+      "flag_verified": true,
+      "role": "player",
+      "vlr_id": 49342,
+      "team": "PCF",
+      "verified": true,
+      "aliases": []
+    },
+    {
+      "handle": "sh0ut",
+      "real_name": "Muhammet Sefa Altıntaş",
+      "nationality": "TR",
+      "flag": "🇹🇷",
+      "flag_verified": true,
+      "role": "player",
+      "vlr_id": 49341,
+      "team": "PCF",
+      "verified": true,
+      "aliases": []
+    },
+    {
+      "handle": "pedro7",
+      "real_name": "Yusuf Akkuş",
+      "nationality": "TR",
+      "flag": "🇹🇷",
+      "flag_verified": true,
+      "role": "coach",
+      "vlr_id": 57344,
+      "team": "PCF",
+      "verified": true,
+      "aliases": []
+    },
+    {
+      "handle": "XoNs",
+      "real_name": "Kang Min-seung (강민승)",
+      "nationality": "KR",
+      "flag": "🇰🇷",
+      "flag_verified": true,
+      "role": "player",
+      "vlr_id": 63154,
+      "team": "DRX",
+      "verified": true,
+      "aliases": []
+    },
+    {
+      "handle": "apeX",
+      "real_name": "Lee Chan-min (이찬민)",
+      "nationality": "KR",
+      "flag": "🇰🇷",
+      "flag_verified": true,
+      "role": "player",
+      "vlr_id": 34973,
+      "team": "DRX",
+      "verified": true,
+      "aliases": []
+    },
+    {
+      "handle": "NGen",
+      "real_name": "Lee Jae-hong (이재홍)",
+      "nationality": "KR",
+      "flag": "🇰🇷",
+      "flag_verified": true,
+      "role": "player",
+      "vlr_id": 40279,
+      "team": "DRX",
+      "verified": true,
+      "aliases": []
+    },
+    {
+      "handle": "xeta",
+      "real_name": "Son Seon-ho (손선호)",
+      "nationality": "KR",
+      "flag": "🇰🇷",
+      "flag_verified": true,
+      "role": "coach",
+      "vlr_id": 474,
+      "team": "DRX",
+      "verified": true,
+      "aliases": []
+    },
+    {
+      "handle": "Ray",
+      "real_name": "Oh Eun-hyuk (오은혁)",
+      "nationality": "KR",
+      "flag": "🇰🇷",
+      "flag_verified": true,
+      "role": "player",
+      "vlr_id": 60576,
+      "team": "GEN",
+      "verified": true,
+      "aliases": []
+    },
+    {
+      "handle": "Crws",
+      "real_name": "Thanamethk Mahatthananuyut",
+      "nationality": "TH",
+      "flag": "🇹🇭",
+      "flag_verified": true,
+      "role": "head coach",
+      "vlr_id": 3977,
+      "team": "FS",
+      "verified": true,
+      "aliases": []
+    },
+    {
+      "handle": "KEN",
+      "real_name": "Kim Yun-seung (김윤승)",
+      "nationality": "KR",
+      "flag": "🇰🇷",
+      "flag_verified": true,
+      "role": "player",
+      "vlr_id": 45962,
+      "team": "ZETA",
+      "verified": true,
+      "aliases": []
+    },
+    {
+      "handle": "Astell",
+      "real_name": "Moon Ji-won (문지원)",
+      "nationality": "KR",
+      "flag": "🇰🇷",
+      "flag_verified": true,
+      "role": "head coach",
+      "vlr_id": 10585,
+      "team": "ZETA",
+      "verified": true,
+      "aliases": []
+    },
+    {
+      "handle": "JUNiOR",
+      "real_name": "Sawada Yuya",
+      "nationality": "JP",
+      "flag": "🇯🇵",
+      "flag_verified": true,
+      "role": "coach",
+      "vlr_id": 1004,
+      "team": "ZETA",
+      "verified": true,
+      "aliases": []
+    },
+    {
+      "handle": "Persia",
+      "real_name": "Yang Zi-on (양지온)",
+      "nationality": "KR",
+      "flag": "🇰🇷",
+      "flag_verified": true,
+      "role": "coach",
+      "vlr_id": 4122,
+      "team": "NS",
+      "verified": true,
+      "aliases": []
+    },
+    {
+      "handle": "Minty",
+      "real_name": "Daiki Kato",
+      "nationality": "JP",
+      "flag": "🇯🇵",
+      "flag_verified": true,
+      "role": "player",
+      "vlr_id": 5476,
+      "team": "DFM",
+      "verified": true,
+      "aliases": []
+    },
+    {
+      "handle": "popogachi",
+      "real_name": "Souta Morita",
+      "nationality": "JP",
+      "flag": "🇯🇵",
+      "flag_verified": true,
+      "role": "player",
+      "vlr_id": 2671,
+      "team": "DFM",
+      "verified": true,
+      "aliases": []
+    },
+    {
+      "handle": "Suggest",
+      "real_name": "Seo Jae-young (서재영)",
+      "nationality": "KR",
+      "flag": "🇰🇷",
+      "flag_verified": true,
+      "role": "player",
+      "vlr_id": 4559,
+      "team": "DFM",
+      "verified": true,
+      "aliases": []
+    },
+    {
+      "handle": "Lakia",
+      "real_name": "Kim Jong-min (김종민)",
+      "nationality": "KR",
+      "flag": "🇰🇷",
+      "flag_verified": true,
+      "role": "player",
+      "vlr_id": 773,
+      "team": "DFM",
+      "verified": true,
+      "aliases": []
+    },
+    {
+      "handle": "gyen",
+      "real_name": "Koki Nakamura",
+      "nationality": "JP",
+      "flag": "🇯🇵",
+      "flag_verified": true,
+      "role": "player",
+      "vlr_id": 48577,
+      "team": "DFM",
+      "verified": true,
+      "aliases": []
+    },
+    {
+      "handle": "Enza",
+      "real_name": "",
+      "nationality": "JP",
+      "flag": "🇯🇵",
+      "flag_verified": true,
+      "role": "head coach",
+      "vlr_id": 76289,
+      "team": "DFM",
+      "verified": true,
+      "aliases": []
+    },
+    {
+      "handle": "Novady",
+      "real_name": "",
+      "nationality": "JP",
+      "flag": "🇯🇵",
+      "flag_verified": true,
+      "role": "assistant coach",
+      "vlr_id": 4178,
+      "team": "DFM",
+      "verified": true,
+      "aliases": []
+    },
+    {
+      "handle": "Mocchan",
+      "real_name": "",
+      "nationality": "JP",
+      "flag": "🇯🇵",
+      "flag_verified": true,
+      "role": "assistant coach",
+      "vlr_id": 76290,
+      "team": "DFM",
+      "verified": true,
+      "aliases": []
+    },
+    {
+      "handle": "Jinboong",
+      "real_name": "Kim Jin-won (김진원)",
+      "nationality": "KR",
+      "flag": "🇰🇷",
+      "flag_verified": true,
+      "role": "player",
+      "vlr_id": 4052,
+      "team": "VARREL",
+      "verified": true,
+      "aliases": []
+    },
+    {
+      "handle": "Itopata",
+      "real_name": "Dimitar Staev",
+      "nationality": "BG",
+      "flag": "🇧🇬",
+      "flag_verified": true,
+      "role": "head coach",
+      "vlr_id": 333,
+      "team": "BLG",
+      "verified": true,
+      "aliases": []
+    },
+    {
+      "handle": "77even",
+      "real_name": "Richard Venskevychius",
+      "nationality": "LT",
+      "flag": "🇱🇹",
+      "flag_verified": true,
+      "role": "player",
+      "vlr_id": 58290,
+      "team": "FPX",
+      "verified": true,
+      "aliases": []
+    },
+    {
+      "handle": "Ye",
+      "real_name": "Liu Bocai (刘博才)",
+      "nationality": "CN",
+      "flag": "🇨🇳",
+      "flag_verified": true,
+      "role": "player",
+      "vlr_id": 63004,
+      "team": "FPX",
+      "verified": true,
+      "aliases": []
+    },
+    {
+      "handle": "Ann",
+      "real_name": "Chen Jianan (陈建安)",
+      "nationality": "CN",
+      "flag": "🇨🇳",
+      "flag_verified": true,
+      "role": "head coach",
+      "vlr_id": 47630,
+      "team": "FPX",
+      "verified": true,
+      "aliases": []
+    },
+    {
+      "handle": "Yoze",
+      "real_name": "Zhou Bohan (周博晗)",
+      "nationality": "CN",
+      "flag": "🇨🇳",
+      "flag_verified": true,
+      "role": "player",
+      "vlr_id": 73562,
+      "team": "TEC",
+      "verified": true,
+      "aliases": []
+    },
+    {
+      "handle": "Septem7",
+      "real_name": "Liu Zhening (刘哲宁)",
+      "nationality": "CN",
+      "flag": "🇨🇳",
+      "flag_verified": true,
+      "role": "coach",
+      "vlr_id": 3031,
+      "team": "AG",
+      "verified": true,
+      "aliases": []
+    },
+    {
+      "handle": "ANXiOS",
+      "real_name": "Victor Troshkin",
+      "nationality": "RU",
+      "flag": "🇷🇺",
+      "flag_verified": true,
+      "role": "assistant coach",
+      "vlr_id": 29742,
+      "team": "AG",
+      "verified": true,
+      "aliases": []
+    },
+    {
+      "handle": "qck",
+      "real_name": "Gabriel Lima",
+      "nationality": "BR",
+      "flag": "🇧🇷",
+      "flag_verified": true,
+      "role": "player",
+      "vlr_id": 1575,
+      "team": "FX",
       "verified": true,
       "aliases": []
     }

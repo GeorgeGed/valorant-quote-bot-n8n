@@ -143,7 +143,7 @@
    "name": "Ardis Svarenieks",
    "flag": "🇱🇻",
    "flag_verified": true,
-   "team": "Natus Vincere",
+   "team": null,
    "aliases": [
     "ARDIIS",
     "Ardiis",
@@ -377,7 +377,7 @@
    "flag_verified": true,
    "role": "assistant coach",
    "aliases": [],
-   "team": null,
+   "team": "LEV",
    "verified": true,
    "note": "left a VCT roster before the 27 September 2026 sync; kept so a card about them still carries a flag",
    "source": "vlr.gg team page, read by refresh_roster.py before the 2026-09-27 sync"
@@ -649,7 +649,7 @@
    "real_name": "Anthony Gray",
    "nationality": "US",
    "flag": "🇺🇸",
-   "team": "100T",
+   "team": null,
    "role": "head coach",
    "flag_verified": true,
    "source": "vlr.gg/player/26482 — Anthony Gray, United States; 100 Thieves, previously Evil Geniuses and NRG",

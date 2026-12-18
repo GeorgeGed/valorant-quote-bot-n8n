@@ -37,7 +37,9 @@ def test_the_reference_offers_the_people_the_chunk_discusses():
     offered = {row["handle"] for row in rows}
     # Named outright.
     assert "Sato" in offered
-    assert "valyn" in offered
+    # On a team the chunk names: G2's HYUNMIN (valyn until he moved to
+    # FNATIC; vlr.gg, 7 Dec 2026).
+    assert "HYUNMIN" in offered
     # The answer to "king". Sato's team is never written in this sentence, so
     # keying only on team names withheld the one row that resolves it.
     assert "kiNgg" in offered

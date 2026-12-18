@@ -206,7 +206,9 @@ class TestASupplementEntryForSomeoneTheRosterAlreadyKnows:
         entry = next(p for p in editorial.load_roster()["players"]
                      if (p.get("handle") or "").lower() == "valyn")
         assert entry["handle"] == "valyn"
-        assert entry["team"] == "G2"
+        # vlr.gg, 7 Dec 2026: valyn moved G2 -> FNATIC. The supplement entry
+        # still says G2, so this now proves the supplement loses.
+        assert entry["team"] == "FNC"
         assert entry["vlr_id"] == 3885
         assert entry["real_name"] == "Jacob Batio"
 

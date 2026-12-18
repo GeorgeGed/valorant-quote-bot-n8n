@@ -170,6 +170,16 @@ AFFILIATIONS = {
     "cryocells": ["100 thieves"],
     "tenz": ["t1", "tenz"],
     "something": ["paper rex"],  # PRX; added with his Twitch channel, 7 Dec 2026
+    # Streamers watched since 28 Nov, team read off vlr.gg on 7 Dec 2026
+    # (roster.json still had OXY on C9, keiko on NRG and zekken on MIBR).
+    "canezerra": ["sentinels"],
+    "oxy": ["sentinels"],
+    "keiko": ["sentinels"],
+    "bang": ["100 thieves"],
+    "asuna": ["100 thieves"],
+    "n4rrate": ["karmine corp"],
+    "zekken": ["nrg"],
+    "sentinels": ["sentinels"],  # the team's own channel: its cards are bylined "sentinels"
 }
 # How a card writes a team, and how the market writes it.
 ALIASES = {

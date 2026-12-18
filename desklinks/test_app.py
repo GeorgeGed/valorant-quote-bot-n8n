@@ -153,3 +153,25 @@ def test_roster_news_offers_the_roster_line_first(news, monkeypatch):
     monkeypatch.setattr(app, "sent_story", lambda sid: {"id": str(sid), "kind": "LFT", "tweet":
                         "SOURCES 🚨: FULL SENSE 🇹🇭 have reportedly allowed FrosT 🇺🇸 to look for new opportunities.\n\n[@x]"})
     assert app.make_offer(77)["buttons"][0]["text"] == "Predict roster moves"
+
+
+# ── the 28 Nov streamers (7 Dec 2026): each card links its speaker's own team ──
+TEAM_WINS = ["Sentinels", "100 Thieves", "Karmine Corp", "NRG"]
+
+
+@pytest.mark.parametrize("byline, team", [
+    # canezerra, OXY, N4RRATE and the sentinels channel as the deck wrote them, 28 Nov - 7 Dec
+    ("🎙️ canezerra 🇺🇸 on when Killjoy becomes viable again:", "Sentinels"),
+    ("🎙️ OXY 🇺🇸 on Human and G2's ceiling:", "Sentinels"),
+    ("🎙️ keiko 🇬🇧 on his first week:", "Sentinels"),
+    ("🎙️ bang 🇺🇸 on his first week:", "100 Thieves"),
+    ("🎙️ Asuna 🇺🇸 on his first week:", "100 Thieves"),
+    ("🎙️ N4RRATE 🇺🇸 on nitro in an all-time five:", "Karmine Corp"),
+    ("🎙️ zekken 🇺🇸 on his first week:", "NRG"),
+    ("🎙️ sentinels on zekken most likely heading to NRG:", "Sentinels"),
+])
+def test_a_28_nov_streamer_links_his_own_team_and_no_other(byline, team):
+    card = f'{byline}\n\n"Ranked is cooked."'
+    wins = [t for t in TEAM_WINS
+            if app.tied("", card, {"title": f"Will {t} win a VALORANT international in 2027?", "outcomes": []})]
+    assert wins == [team]
