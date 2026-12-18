@@ -185,6 +185,9 @@ def publish_calls(steps: list[dict]) -> list[dict]:
 def print_prep(st: dict) -> None:
     print(f"PREP OK at {st['finished']}: deck {st['deck_date']}, {st['cards']} VALORANT cards, "
           f"{st['youtube']} from YouTube.")
+    if st.get("moved") or st.get("unsure"):
+        print(f"VOD times: {st.get('moved', 0)} card(s) moved after checking the stream audio, "
+              f"{st.get('unsure', 0)} not confirmed (their notes say why).")
     calls = publish_calls(st["steps"])
     print(f"\nPUBLISH: {len(calls)} publish_files call(s) to the Quote Desk, slug={SLUG}, in this order.")
     print("Before the first: get_artifact with that slug, and use its version as base_version. "
@@ -225,7 +228,9 @@ def cmd_prep() -> int:
         print(f"DECK NOT READY (latest is {latest.get('date')}). " + not_ready(latest.get("date"), latest.get("built_at", "")))
         return 0
     try:
-        r = subprocess.run([str(PY), str(REPO / "board" / "refresh.py")], cwd=REPO,
+        # refresh.py's VOD time check (board/vodcheck.py) fits itself inside this limit.
+        env = {**os.environ, "QUOTE_BOARD_REFRESH_DEADLINE": str(time.time() + REFRESH_LIMIT)}
+        r = subprocess.run([str(PY), str(REPO / "board" / "refresh.py")], cwd=REPO, env=env,
                            capture_output=True, text=True, timeout=REFRESH_LIMIT)
     except subprocess.TimeoutExpired:
         save_status(state="failed", started=started, error=f"refresh.py ran over {REFRESH_LIMIT}s")
@@ -244,6 +249,8 @@ def cmd_prep() -> int:
         "deck_date": json.loads((HOME / "latest.json").read_text()).get("date"),
         "cards": len(rows),
         "youtube": sum(1 for x in rows if "youtube" in x.get("vod", "")),
+        "moved": sum(1 for x in rows if x.get("atCheck") == "moved"),
+        "unsure": sum(1 for x in rows if x.get("atCheck") in ("unconfirmed", "unchecked")),
         "steps": publish_steps(plan),
     }
     if st["deck_date"] != today():

@@ -26,12 +26,22 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+try:
+    import vodcheck  # board/vodcheck.py: each Twitch card's time checked against the stream audio
+except Exception as exc:  # noqa: BLE001 - the desk is built without the check rather than not at all
+    vodcheck = None
+    print("VOD time check unavailable:", exc, file=sys.stderr)
+
 HOME = Path(os.environ.get("QUOTE_BOARD_HOME", str(Path.home() / "quote-board")))
 PUB = HOME / "pub"
 IMG = PUB / "img"
 POLITICS = Path(os.environ.get("POLITICS_DATA", str(Path.home() / "politics-data"))) / "out"
 LATEST = "https://storage.googleapis.com/polymarketval-decks/latest.json"
-MAX_FILES, MAX_BYTES = 230, 58 * 1000 * 1000  # per publish, page included; the cap is 64MB
+# Per publish, page included. The tool's cap is 64MiB, but the client refuses less, probably because
+# it encodes the files, which adds about a third. On 11 Dec a 51.5MB call (39.2MB of photos plus the
+# 12.3MB page of a 295-card deck) was refused with "The files could not be attached", while three
+# 42.3-42.6MB calls went through. So stay at what is proven.
+MAX_FILES, MAX_BYTES = 230, 42 * 1000 * 1000
 MAX_VERSION_FILES, MAX_PAGE_BYTES = 505, 15_500_000  # Artifact caps: 511 files a version, 16MB page
 # A version also holds at most 256MB. 22 Nov 2026: a 288-card Kickoff deck had 576 photos
 # (158MB) and 16.2MB of thumbnails, so every morning try stopped at OVER CAP. Photos now
@@ -148,11 +158,66 @@ def removed_speaker(card: dict) -> bool:
     return bool(names & REMOVED_SPEAKERS)
 
 
+# George, 18 Dec 2026: "why are you giving me these quotes in brazilian too". The cloud job transcribes a
+# stream in whatever language it is in, and lukxo (LOUD) streams in Portuguese, so his card reached the desk
+# word for word in Portuguese. The desk is English only: a card whose quote is mostly Portuguese or Spanish
+# function words is left off. On the 18 Dec deck lukxo's card scored 0.33 and every English card 0.00.
+NOT_ENGLISH_WORDS = frozenset("""
+    que não nao muito para como pero está estão você voce vocês obrigado obrigada gente então entao
+    porque pelo pela isso aqui agora sempre também tambem fazer tudo nós eles elas uma umas uns dos das
+    minha meu nossa nosso quando onde quem qual mais menos ainda já gracias porqué qué estoy estamos
+    nosotros ustedes eu ele tava tá pra pô mano cara tipo ser foi só esse essa esses essas jogar jogou
+    muy pues bueno equipo hermano tenemos jugar
+""".split())
+
+
+def not_english(card: dict) -> bool:
+    text = card.get("text") or ""
+    quoted = re.search(r'["“](.+)["”]', text, re.S)
+    body = quoted.group(1) if quoted else text.split("\n", 1)[-1]
+    words = [w.lower() for w in re.findall(r"[^\W\d_]+", body, re.UNICODE)]
+    hits = sum(1 for w in words if w in NOT_ENGLISH_WORDS)
+    return hits >= 4 and hits / len(words) >= 0.10
+
+
+# George, 18 Dec 2026: "find this clip too the vod link is wrong". 17 of Sliggy's cards that night opened
+# the VOD three minutes before the quote: the cloud job's download of his stream came out short. Each
+# Twitch card's time is now checked against the stream audio and moved when it is wrong (board/vodcheck.py).
+# morning.py stops this script after 540s and says when, in QUOTE_BOARD_REFRESH_DEADLINE; the check gets
+# what is left of that less VODCHECK_RESERVE for the steps after it, at most 10 minutes, and follow_ups
+# (which could take 330s on a slow bucket) now fits itself into what is left too.
+VODCHECK_RESERVE = 180
+
+
+def refresh_left() -> float:
+    """Seconds until morning.py stops this script; a day when it was started by hand."""
+    try:
+        return float(os.environ["QUOTE_BOARD_REFRESH_DEADLINE"]) - time.time()
+    except (KeyError, ValueError):
+        return 86400.0
+
+
+def check_vod_times(rows: list[dict]) -> None:
+    """Never fatal: a card the check cannot settle keeps the deck's time."""
+    if vodcheck is None or vodcheck.BUDGET <= 0:
+        return
+    try:
+        vodcheck.check(rows, cache=HOME / "vodcheck.json",
+                       budget=min(vodcheck.BUDGET, refresh_left() - VODCHECK_RESERVE))
+    except Exception as exc:  # noqa: BLE001
+        print(f"VOD time check failed ({type(exc).__name__}: {exc}); the cards keep the deck's times")
+
+
 def valorant(cards: list[dict], deck_day: dt.date, built: dt.datetime | None = None) -> list[dict]:
     dropped = [c for c in cards if removed_speaker(c)]
     if dropped:
         print(f"left off {len(dropped)} card(s) from removed speakers ({', '.join(sorted(REMOVED_SPEAKERS))})")
     cards = [c for c in cards if not removed_speaker(c)]
+    foreign = [c for c in cards if not_english(c)]
+    if foreign:
+        print(f"left off {len(foreign)} card(s) not in English: "
+              + ", ".join(f"#{c.get('n')} {c.get('speaker')}" for c in foreign))
+    cards = [c for c in cards if not not_english(c)]
     twitch = {m[1] for c in cards if (m := re.search(r"twitch\.tv/videos/(\d+)", c.get("vod") or ""))}
     alive = live_twitch(twitch)
     rows = []
@@ -182,6 +247,7 @@ def valorant(cards: list[dict], deck_day: dt.date, built: dt.datetime | None = N
             "uploaded": upload_day(c, deck_day, built),
             "thumbs": c.get("thumbs", []), "images": images,
         })
+    check_vod_times(rows)
     return rows
 
 
@@ -190,7 +256,7 @@ CARRY = HOME / "carry"
 # than a streamer streams, so a YouTube card stays on the desk for a few days instead of vanishing
 # with the next morning's deck. Counted from the upload date on the card, never from when we saw it:
 # a September interview is not news, and was dropped on purpose.
-YT_DAYS = int(os.environ.get("QUOTE_BOARD_YT_DAYS", "3"))
+YT_DAYS = int(os.environ.get("QUOTE_BOARD_YT_DAYS", "4"))  # 18 Dec: the cloud catches up 3 days after a sleep, plus today
 
 
 def is_youtube(row: dict) -> bool:
@@ -490,7 +556,7 @@ def _vod_key(vod: str) -> str:
 
 def _transcript_paths() -> dict[str, str]:
     out = subprocess.run(["gcloud", "storage", "ls", f"{STATE_WORK}/n-*.json"],
-                         capture_output=True, text=True, timeout=180).stdout
+                         capture_output=True, text=True, timeout=max(1.0, min(180, refresh_left() - 60))).stdout
     paths = {}
     for url in out.split():
         name = url.rsplit("/", 1)[-1][2:-5]            # n-<login>-<vod>.json, n-clip-<id>.json
@@ -533,6 +599,12 @@ def next_words(words: list[dict], text: str, at: float, stop_at: float | None = 
     return out[:stops[-1] + 1] if stops else (out + "…" if out else "")
 
 
+def _deck_at(row: dict) -> float:
+    """The card's time as the cloud transcript has it: vodcheck moves `at` to the stream's own clock
+    and keeps the deck's time in deckAt, and the transcripts are timed like the deck."""
+    return float(row.get("deckAt") if row.get("deckAt") is not None else row.get("at") or 0)
+
+
 def follow_ups(rows: list[dict]) -> int:
     """Attach row["after"]. Never fatal: a desk without it is the desk as it was."""
     try:
@@ -542,10 +614,11 @@ def follow_ups(rows: list[dict]) -> int:
     TRANSCRIPTS.mkdir(parents=True, exist_ok=True)
     cache: dict[str, list] = {}
     done = 0
-    deadline = time.monotonic() + 150   # a slow bucket costs the "next line" hints, never the desk
+    # a slow bucket costs the "next line" hints, never the desk
+    deadline = time.monotonic() + min(150, refresh_left() - 45)
     starts: dict[str, list[float]] = {}
     for row in rows:
-        starts.setdefault(_vod_key(row.get("vod", "")), []).append(float(row.get("at") or 0))
+        starts.setdefault(_vod_key(row.get("vod", "")), []).append(_deck_at(row))
     for row in rows:
         key = _vod_key(row.get("vod", ""))
         if key not in paths:
@@ -569,7 +642,7 @@ def follow_ups(rows: list[dict]) -> int:
                 cache[key] = json.loads(local.read_text()).get("words") or []
             except (OSError, ValueError):
                 cache[key] = []
-        at = float(row.get("at") or 0)
+        at = _deck_at(row)
         later = [t for t in starts.get(key, []) if t > at + 1]
         after = next_words(cache[key], row.get("text", ""), at, min(later) if later else None)
         if after:

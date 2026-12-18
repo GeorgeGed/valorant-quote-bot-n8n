@@ -441,9 +441,26 @@ function stamp(sec) {
   const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
   return h + ":" + String(m).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0");
 }
+// The morning build checks each Twitch card's time against the stream audio
+// (board/vodcheck.py, 18 Dec 2026: 17 of Sliggy's links opened three minutes
+// early). atCheck is ok / moved / unconfirmed / unchecked; deckAt is the time
+// the deck had before a move. A moved `at` already sits 2s before the first word
+// (whisper's word times ran up to 2s late), so with vodLink's own 2s its link
+// opens about 4s early: never on or after the first word. A time nobody heard
+// is dimmed like a dead link.
+function linkSure(c) {
+  return c.alive === true && c.atCheck !== "unconfirmed" && c.atCheck !== "unchecked";
+}
+function linkTitle(c) {
+  if (c.alive !== true) return "The desk could not confirm this source. Check the timestamp lands.";
+  if (c.atCheck === "unconfirmed") return "The desk could not hear this quote at this time in the stream audio. Check the timestamp lands.";
+  if (c.atCheck === "unchecked") return "The desk could not check this time against the stream audio. Check the timestamp lands.";
+  if (c.atCheck === "moved") return "Opens a few seconds before the quote. The desk moved this time after checking the stream audio (the deck said " + stamp(c.deckAt) + ").";
+  return "Opens 2s before the quote";
+}
 
 const STOP = /\\bACCUSATION\\b|\\bslur\\b|co-stream|voice unverified|UNVERIFIED SPEAKER|nothing in the audio proves|guest appearance|also in [a-z0-9_]+'s VOD|same audio/i;
-const DECIDE = /STITCHED FROM|asks a question|crosses a speaker turn|is not in roster\\.json|does not resolve|SUBJECT ONLY IN THE LEAD-IN|NEEDS SETUP TO POST|NAME THE SUBJECT|OVER the 280/i;
+const DECIDE = /STITCHED FROM|asks a question|crosses a speaker turn|is not in roster\\.json|does not resolve|SUBJECT ONLY IN THE LEAD-IN|NEEDS SETUP TO POST|NAME THE SUBJECT|OVER the 280|VOD time not confirmed/i;
 // A held card's band is driven by the FLAG, never by the prose of its note.
 // Deriving severity from wording is how the one genuinely unsafe card on the
 // 9 Nov deck banded as a fact and vanished from the held filter.
@@ -483,10 +500,9 @@ function card(c) {
              title="The quote starts at ${stamp(c.at)} but this video is only ${stamp(c.vodSeconds)} long — the stored source is not the one the audio came from"
              >WRONG SOURCE ${stamp(c.at)} of ${stamp(c.vodSeconds)}</span>`
         : `<span class="sep">·</span><a href="${esc(link)}" target="_blank" rel="noopener"
-             class="${c.alive === true ? "" : "unchecked"}"
-             title="${c.alive === true ? "Opens 2s before the quote"
-               : "The desk could not confirm this source. Check the timestamp lands."}"
-             >${c.link ? "Source" : "VOD"} ${stamp(c.at)}${c.alive === true ? "" : " ?"}</a>`}
+             class="${linkSure(c) ? "" : "unchecked"}"
+             title="${esc(linkTitle(c))}"
+             >${c.link ? "Source" : "VOD"} ${stamp(c.at)}${linkSure(c) ? "" : " ?"}</a>`}
     </div>
     <div class="body">
       ${shots ? `<div class="shots">${shots}</div>` : ""}

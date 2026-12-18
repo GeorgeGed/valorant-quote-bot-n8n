@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -25,6 +26,7 @@ def board(tmp_path, monkeypatch):
     monkeypatch.setattr(refresh, "CARRY", tmp_path / "carry")
     monkeypatch.setattr(refresh, "YT_DAYS", 3)
     monkeypatch.setattr(refresh, "live_twitch", lambda vods: set())
+    monkeypatch.setattr(refresh, "check_vod_times", lambda rows: None)
     (tmp_path / "pub" / "img").mkdir(parents=True)
     return tmp_path
 
@@ -325,3 +327,70 @@ def test_the_standalone_verdict_reaches_the_desk(board):
     cards = [{"n": 1, "text": '"words"', "vod": YT + "a" * 11, "standalone": "voice_doubt"},
              {"n": 2, "text": '"words"', "vod": YT + "b" * 11}]
     assert [r["standalone"] for r in refresh.valorant(cards, NOV(14))] == ["voice_doubt", ""]
+
+
+# ---------------------------------------------------------- English only (George, 18 Dec 2026)
+
+LUKXO = ('🎙️ lukxo 🇧🇷 on why NA orgs rate canezerra 🇺🇸:\n\n"Qual o sentido do canizeira 🇺🇸 ser player querido '
+         'por todas as orgs do NA?\n\nPorque eu fiquei sabendo que a G2 🇺🇸 tava ali por volta, a Sentinels 🇺🇸, '
+         'e a NRG 🇺🇸 tava, não, o ponto meu não é nem esse cancelamento dele, eu não sei o que aconteceu ou nada, '
+         'mas tipo assim, meu ponto não é esse."\n\n[lukxo Stream, Dec 17]')
+SLIGGY = ('🎙️ Sliggy 🇬🇧 on Team LIQUID\'s ceiling:\n\n"What do you think of the Team Liquid 🇳🇱 roster?\n\n'
+          'It\'s good, man.\n\nIt can get, like, top four out of Masters."\n\n[Sliggy Stream, Dec 17]')
+
+
+def test_a_portuguese_card_is_left_off_and_an_english_one_kept(board, capsys):
+    assert refresh.not_english({"text": LUKXO})
+    assert not refresh.not_english({"text": SLIGGY})
+    # an English quote that names a Brazilian team or player is still English
+    assert not refresh.not_english({"text": '🎙️ Tarik 🇺🇸 on LOUD:\n\n"LOUD with aspas and Less, man, that '
+                                            'team was unreal."\n\n[Tarik Stream, Dec 17]'})
+    cards = [{"n": 3, "speaker": "lukxo", "text": LUKXO}, {"n": 1, "speaker": "sliggytv", "text": SLIGGY}]
+    kept = [c for c in cards if not refresh.not_english(c)]
+    assert [c["n"] for c in kept] == [1]
+
+
+# ---------------------------------------------------------- VOD times (George, 18 Dec 2026)
+
+def test_valorant_checks_the_vod_times_of_its_rows(board, monkeypatch):
+    seen = []
+    monkeypatch.setattr(refresh, "check_vod_times", lambda rows: seen.append([r["n"] for r in rows]))
+    refresh.valorant([{"n": 1, "text": '"words"', "vod": YT + "a" * 11}], NOV(14))
+    assert seen == [[1]]
+
+
+def test_a_vod_check_that_breaks_never_stops_the_build(monkeypatch, capsys):
+    def boom(rows, **kw):
+        raise RuntimeError("whisper fell over")
+
+    monkeypatch.setattr(refresh.vodcheck, "check", boom)
+    refresh.check_vod_times([{"n": 1}])
+    assert "VOD time check failed (RuntimeError: whisper fell over)" in capsys.readouterr().out
+
+
+def test_the_vod_check_fits_inside_the_morning_limit(monkeypatch):
+    """morning.py stops refresh.py after 540s; the check leaves the steps after it 180s."""
+    got = {}
+    monkeypatch.setattr(refresh.vodcheck, "check", lambda rows, cache, budget: got.update(budget=budget))
+    monkeypatch.setenv("QUOTE_BOARD_REFRESH_DEADLINE", str(time.time() + 400))
+    refresh.check_vod_times([])
+    assert 210 <= got["budget"] <= 220
+    monkeypatch.delenv("QUOTE_BOARD_REFRESH_DEADLINE")
+    refresh.check_vod_times([])
+    assert got["budget"] == refresh.vodcheck.BUDGET
+
+
+def test_the_next_box_reads_the_cloud_transcript_at_the_decks_time(board, monkeypatch):
+    """A card the check moved keeps the deck's time in deckAt, and the cloud transcript is timed
+    like the deck, so the box is found there and not at the corrected time."""
+    said = ("Is this a tier 1 matchup? Not at the moment. The double pistol. "
+            "Which two teams are looking most likely to go to kick off?")
+    words = [{"text": t, "start": 100 + i, "end": 100.5 + i} for i, t in enumerate(said.split())]
+    (board / "transcripts").mkdir()
+    (board / "transcripts" / "n-sliggytv-123.json").write_text(json.dumps({"words": words}))
+    monkeypatch.setattr(refresh, "TRANSCRIPTS", board / "transcripts")
+    monkeypatch.setattr(refresh, "_transcript_paths", lambda: {"123": "gs://decks/n-sliggytv-123.json"})
+    row = {"n": 1, "vod": "https://www.twitch.tv/videos/123", "at": 278, "deckAt": 100,
+           "text": '🎙️ Sliggy on the level: "Is this a tier 1 matchup? Not at the moment. The double pistol."'}
+    assert refresh.follow_ups([row]) == 1
+    assert row["after"].startswith("Which two teams")
