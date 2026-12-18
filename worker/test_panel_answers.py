@@ -1,0 +1,173 @@
+"""Panels credited answer by answer, from the text alone.
+
+George, 18 Dec 2026: a line is credited only where the text says who is talking (the question
+that names the person, or the person naming himself), never by voice or looks, and a passage the
+text cannot tie to one person makes no card.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+WORKER = Path(__file__).parent
+sys.path.insert(0, str(WORKER))
+
+import panel_answers as pa  # noqa: E402
+
+ROSTER = {
+    "teams": {
+        "FNC": {"name": "FNATIC", "aliases": ["Fnatic"]},
+        "G2": {"name": "G2 Esports", "aliases": ["G2"]},
+    },
+    "players": [
+        {"handle": "marteen", "real_name": "Martin Patek", "team": "FNC", "flag": "🇨🇿",
+         "flag_verified": True, "role": "player"},
+        {"handle": "Boaster", "real_name": "Jake Howlett", "team": "FNC", "flag": "🇬🇧",
+         "flag_verified": True, "role": "player"},
+        {"handle": "valyn", "real_name": "Jacob Batio", "team": "G2", "flag": "🇺🇸",
+         "flag_verified": True, "role": "player"},
+    ],
+}
+
+
+def words_of(text: str, start: float = 0.0, step: float = 0.4) -> list[dict]:
+    out = []
+    for i, w in enumerate(text.split()):
+        t = start + i * step
+        out.append({"text": w, "start": round(t, 2), "end": round(t + step * 0.9, 2)})
+    return out
+
+
+QUESTION = "Martin, how did you go from Gentle Mates to Fnatic?"
+ANSWER = ("Well, I left because I didn't believe in the project, and the management was the "
+          "biggest reason I left. Honestly I'm happy here now and I think we can win it all.")
+HANDOVER = "What about you, Jake? Yeah, for me it's a different thing, I came back home."
+
+
+def proposal(**over) -> dict:
+    p = {"who": "marteen", "basis": "named question", "name_words": "Martin",
+         "question_quote": QUESTION,
+         "answer_first_words": "Well, I left because I didn't believe",
+         "answer_last_words": "for me it's a different thing, I came back home.",
+         "first_person_words": "I didn't believe in the project"}
+    p.update(over)
+    return p
+
+
+def test_a_team_panel_room_holds_that_team_only():
+    members = pa.room("alotalksesports", "The Entire FNATIC Roster reflects on their win over G2",
+                      "", roster=ROSTER, only_team="FNATIC")
+    assert {m.handle for m in members} == {"marteen", "Boaster"}
+
+
+def test_an_open_room_takes_every_team_the_title_names():
+    members = pa.room("Sentinels", "We Talk DRAMA with FNATIC and G2 Esports", "", roster=ROSTER)
+    assert {m.handle for m in members} == {"marteen", "Boaster", "valyn"}
+
+
+def test_a_named_question_credits_the_answer_and_a_handover_ends_it():
+    words = words_of(" ".join([QUESTION, ANSWER, HANDOVER]))
+    members = pa.room("x", "", "", roster=ROSTER, only_team="FNATIC")
+    labels = [None] * len(words)          # the cloud: no voice at all
+    spans, dropped = pa.verify([proposal()], words, members, labels)
+    assert not dropped, dropped
+    (span,) = spans
+    assert span["who"] == "marteen" and span["voice"] is None
+    said = " ".join(w["text"] for w in words[span["a"][0]:span["a"][1]])
+    assert said.startswith("Well, I left") and said.endswith("win it all.")
+    assert "Jake" not in said and "came back home" not in said
+
+
+def test_a_question_to_two_people_credits_nobody():
+    q = "Martin and Jake, how did you two go from Gentle Mates to Fnatic?"
+    words = words_of(" ".join([q, ANSWER]))
+    members = pa.room("x", "", "", roster=ROSTER, only_team="FNATIC")
+    spans, dropped = pa.verify([proposal(question_quote=q, answer_last_words="we can win it all.")],
+                               words, members, [None] * len(words))
+    assert not spans
+    assert dropped[0]["dropped"] == "the question names more than one person"
+
+
+def test_an_answer_that_names_him_is_somebody_else_talking():
+    answer = ANSWER.replace("Honestly I'm happy", "Honestly Martin is happy")
+    words = words_of(" ".join([QUESTION, answer]))
+    members = pa.room("x", "", "", roster=ROSTER, only_team="FNATIC")
+    spans, dropped = pa.verify([proposal(answer_last_words="we can win it all.")],
+                               words, members, [None] * len(words))
+    assert not spans
+    assert "so someone else is talking" in dropped[0]["dropped"]
+
+
+def test_an_opponent_is_not_in_a_team_panel_room():
+    q = "Valyn, how did you go from Gentle Mates to Fnatic?"
+    words = words_of(" ".join([q, ANSWER]))
+    members = pa.room("x", "", "", roster=ROSTER, only_team="FNATIC")
+    spans, dropped = pa.verify([proposal(who="valyn", question_quote=q,
+                                         answer_last_words="we can win it all.")],
+                               words, members, [None] * len(words))
+    assert not spans and dropped[0]["dropped"] == "not in the room roster"
+
+
+def test_handover_cut_leaves_an_answer_with_no_question_alone():
+    words = words_of(ANSWER)
+    members = pa.room("x", "", "", roster=ROSTER, only_team="FNATIC")
+    assert pa.handover_cut(words, 0, len(words), members, "marteen") == len(words)
+
+
+def test_a_question_naming_nobody_else_does_not_cut():
+    words = words_of("I think we can win. Why not, right? It is our year.")
+    members = pa.room("x", "", "", roster=ROSTER, only_team="FNATIC")
+    assert pa.handover_cut(words, 0, len(words), members, "marteen") == len(words)
+
+
+def test_run_resumes_without_cutting_an_answer_twice(tmp_path, monkeypatch):
+    words = words_of(" ".join([QUESTION, ANSWER]))
+    transcript = tmp_path / "n-clip-abc.json"
+    transcript.write_text(json.dumps({"vodUrl": "u", "words": words}))
+    monkeypatch.setattr(pa, "load_roster", lambda path=None: ROSTER)
+    proposals = tmp_path / "p-clip-abc.json"
+    proposals.write_text(json.dumps([proposal(answer_last_words="we can win it all.")]))
+    calls = []
+
+    def cut(span, words, url, title, transcript, work, env, stem, **kw):
+        calls.append(stem)
+        out = work / f"c-clip-{stem}.json"
+        out.write_text("{}")
+        return out, {"quotes": [{"verbatimQuote": "the management was the biggest reason I left",
+                                 "startSeconds": 10.0, "endSeconds": 14.0}]}
+
+    monkeypatch.setattr(pa, "cut_span", cut)
+    url = "https://www.youtube.com/watch?v=abc"
+    first = pa.run(url, transcript, "The Entire FNATIC Roster reflects", "alotalksesports",
+                   work=tmp_path, env={"OPENAI_API_KEY": "unused"}, team="FNATIC",
+                   proposals_path=proposals)
+    assert first["complete"] and first["cards"] == 1 and len(first["batches"]) == 1
+    batch = json.loads(Path(first["batches"][0]).read_text())
+    (q,) = batch["quotes"]
+    assert q["panelAnswer"]["named"].lower() == "martin"
+    assert q["clipChannel"] == "alotalksesports" and q["sourceKind"] == "clip"
+    again = pa.run(url, transcript, "The Entire FNATIC Roster reflects", "alotalksesports",
+                   work=tmp_path, env={"OPENAI_API_KEY": "unused"}, team="FNATIC",
+                   proposals_path=proposals)
+    assert calls == [calls[0]]            # not cut a second time
+    assert again["batches"] == [] and again["earlier"] == first["batches"]
+
+
+def test_run_stops_at_the_deadline_and_says_so(tmp_path, monkeypatch):
+    import time
+
+    words = words_of(" ".join([QUESTION, ANSWER]))
+    transcript = tmp_path / "n-clip-abc.json"
+    transcript.write_text(json.dumps({"vodUrl": "u", "words": words}))
+    monkeypatch.setattr(pa, "load_roster", lambda path=None: ROSTER)
+    proposals = tmp_path / "p-clip-abc.json"
+    proposals.write_text(json.dumps([proposal(answer_last_words="we can win it all.")]))
+    monkeypatch.setattr(pa, "cut_span", lambda *a, **k: pytest.fail("no time left to cut"))
+    result = pa.run("https://www.youtube.com/watch?v=abc", transcript, "t", "alotalksesports",
+                    work=tmp_path, env={"OPENAI_API_KEY": "unused"}, team="FNATIC",
+                    proposals_path=proposals, deadline=time.monotonic() + 10)
+    assert result["complete"] is False and result["batches"] == []

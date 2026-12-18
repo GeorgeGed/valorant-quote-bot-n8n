@@ -80,7 +80,18 @@ WORK_DIR = Path(os.environ.get("VQD_WORK_DIR", "/tmp"))
 # 4: clip_subject reads a speaker named later in the title ("... | Shanks REACTS to ...",
 # "... JohnQT Explains") and three more speaking verbs (leaks, makes fun of, reaction to). Skips
 # stamped 3 inside the window are judged again; one the new rules also refuse is re-stamped at 4.
-CLIP_POLICY_VERSION = 4
+#
+# 5: team panels are credited answer by answer (panel_answers: a question naming one person, or
+# the person naming himself; never voice), "The new FNATIC roster talks about..." reads as a team
+# panel, and the roster has Rob Moore. Skips stamped 4 inside the window are judged again.
+CLIP_POLICY_VERSION = 5
+
+# Per-answer attribution for panels (Sentinels' podcasts, press conferences, team interviews).
+# VQD_PANEL_ATTRIBUTION=0 parks them as before. One panel a pass, after the single-speaker clips,
+# because an hour-long podcast is about 20 minutes of work and $1.70 (18 Dec 2026).
+PANEL_ATTRIBUTION = os.environ.get("VQD_PANEL_ATTRIBUTION", "1") == "1"
+PANELS_PER_RUN = int(os.environ.get("VQD_PANELS_PER_RUN", "1"))
+PANEL_MIN_SECONDS = int(os.environ.get("VQD_PANEL_MIN_SECONDS", "480"))
 
 # Where clip state lives, so the same clip is never processed twice.
 SEEN_PATH = Path.home() / "vqd-data" / "clips_seen.json"
@@ -563,6 +574,53 @@ def process_clip(clip: dict, login: str, deadline: float,
     return True, len(payload.get("quotes", []))
 
 
+def process_panel(clip: dict, team: str, description: str, deadline: float
+                  ) -> tuple[bool, list[Path], int, dict]:
+    """Transcribe a panel and credit it answer by answer. Returns (finished, new batches, cards, summary).
+
+    Text alone names the speaker (panel_answers). Not finished means the budget ran out: the
+    transcript, the proposals and every answer already cut stay in WORK_DIR, so the next pass
+    picks up where this one stopped and pays for none of it again.
+    """
+    url = clip.get("url") or f"https://www.youtube.com/watch?v={clip['id']}"
+    if int(deadline - time.monotonic()) < PANEL_MIN_SECONDS:
+        return False, [], 0, {}
+    stage_inbox_audio(clip["id"], url)
+    transcript = WORK_DIR / f"n-clip-{clip['id']}.json"
+    env = os.environ.copy()
+    curated_title = curated_topic_title(clip["title"])
+    if not transcript.is_file():
+        cmd = [sys.executable, str(WORKER / "pipeline.py"), url,
+               "--streamer", clip["channel"], "--title", curated_title,
+               "--save-transcript", str(transcript)]
+        try:
+            proc = subprocess.run(cmd, cwd=str(REPO), capture_output=True, text=True,
+                                  env=env, check=False,
+                                  timeout=max(60, int(deadline - time.monotonic()) - 60))
+        except subprocess.TimeoutExpired:
+            log("    transcribe timed out")
+            transcript.unlink(missing_ok=True)
+            return False, [], 0, {}
+        if proc.returncode != 0 or not transcript.is_file():
+            tail = [l for l in (proc.stdout + proc.stderr).splitlines()
+                    if any(w in l.lower() for w in ("error", "failed", "exceed"))]
+            log(f"    transcribe failed: {' | '.join(tail[-2:]) or 'unknown'}")
+            return False, [], 0, {}
+    import panel_answers
+    import logging
+    logging.basicConfig(level=logging.INFO, format="[%(asctime)s] %(message)s", datefmt="%H:%M:%S")
+    result = panel_answers.run(
+        url, transcript, clip["title"], clip["channel"], description,
+        clip.get("uploadDate") or "", WORK_DIR, env, team=team,
+        second_pass=os.environ.get("VQD_CLIP_SECOND_PASS") == "1",
+        proposals_path=WORK_DIR / f"p-clip-{clip['id']}.json", deadline=deadline - 30)
+    speakers = sorted({s["who"] for s in result["verified"]})
+    summary = {"proposed": result["proposed"], "answers": len(result["verified"]),
+               "speakers": speakers, "earlierBatches": len(result["earlier"])}
+    return (bool(result["complete"]), [Path(b) for b in result["batches"]],
+            int(result["cards"]), summary)
+
+
 def merge_second_pass(first: list[dict], second: list[dict]) -> list[dict]:
     """First-pass quotes, plus second-pass quotes that share no audio with them."""
     kept = list(first)
@@ -619,6 +677,7 @@ def main() -> int:
     seen = load_seen()
     produced: list[Path] = []
     panels: list[dict] = []
+    panel_queue: list[dict] = []
     total_cards = 0
 
     # PHASE 1 — survey every channel and resolve who is speaking. Cheap: one
@@ -675,6 +734,18 @@ def main() -> int:
                 subject = clip_subject.Subject(
                     basis="panel-source", team=channel, is_panel=True,
                     evidence=" ".join((clip["title"] or "").split())[:140])
+
+            if subject.is_panel and PANEL_ATTRIBUTION:
+                # Several people answer in turn. Each answer is credited only where the text
+                # names who is answering (panel_answers); the rest makes no card.
+                panel_queue.append({
+                    "clip": clip,
+                    # A team panel's room is that team. A panel source's (Sentinels) is its team
+                    # plus whoever the title names, so guests can be credited.
+                    "team": subject.team if subject.basis == "press-conference" else "",
+                    "description": meta.get("description") or "",
+                })
+                continue
 
             if subject.is_panel:
                 # A press conference is several players answering in turn, and
@@ -770,13 +841,44 @@ def main() -> int:
         if cards:
             produced.append(WORK_DIR / f"c-clip-{clip['id']}.json")
 
+    # PHASE 3 — panels, with what the budget has left. Newest first.
+    panel_queue.sort(key=lambda e: (e["clip"].get("uploadDate") or "",
+                                    e["clip"].get("fetchedAt") or ""), reverse=True)
+    if panel_queue:
+        log(f"  {len(panel_queue)} panel(s) to credit answer by answer: "
+            + ", ".join(e["clip"]["title"][:40] for e in panel_queue[:3]))
+    for n, entry in enumerate(panel_queue):
+        clip = entry["clip"]
+        if n >= PANELS_PER_RUN:
+            log(f"  {len(panel_queue) - n} panel(s) wait for the next pass")
+            break
+        if deadline - time.monotonic() < PANEL_MIN_SECONDS:
+            log(f"  budget spent — {len(panel_queue) - n} panel(s) wait for the next pass")
+            break
+        log(f"  panel {clip['seconds']:>5}s  {clip['title'][:60]}")
+        if args.dry_run:
+            continue
+        done, batches, cards, summary = process_panel(
+            clip, entry["team"], entry["description"], deadline)
+        produced.extend(batches)
+        total_cards += cards
+        log(f"    {cards} card(s) from {len(batches)} answer(s)")
+        if not done:
+            log("    not finished; the answers cut so far are kept and the rest wait")
+            continue
+        seen[clip["id"]] = {"login": "panel", "speakers": summary.get("speakers", []),
+                            "cards": cards, "panel": summary,
+                            "at": datetime.now(timezone.utc).isoformat(),
+                            "policyVersion": CLIP_POLICY_VERSION}
+        save_seen(seen)
+
     if not args.dry_run:
         save_seen(seen)
     if panels:
         hours = sum(int(c.get("seconds") or 0) for c in panels) / 3600
         log(f"{len(panels)} press conference(s) parked, {hours:.1f} hours — "
             f"they need per-answer attribution, not a single byline")
-    log(f"{total_cards} card(s) from {len(produced)} clip(s)")
+    log(f"{total_cards} card(s) from {len(produced)} batch(es)")
     for path in produced:
         print(path)
     return 0 if produced else 1

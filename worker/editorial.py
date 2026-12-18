@@ -948,6 +948,10 @@ def annotate_identified_players(
     for spoken, canonical, flag in identifications:
         if canonical in flagged:
             continue
+        # A pronoun is not a name. 18 Dec 2026: the model identified valyn's "someone like
+        # myself" as valyn, and the card read "myself 🇺🇸".
+        if (spoken or "").strip().lower() in CLOSED_CLASS_WORDS:
+            continue
         pattern = re.compile(
             rf"(?<![\w*-]){re.escape(spoken)}(?![\w*-])"
             rf"(?!\s*['’]?s?\s*[\U0001F1E6-\U0001F1FF])",

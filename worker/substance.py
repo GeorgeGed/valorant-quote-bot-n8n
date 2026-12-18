@@ -2146,17 +2146,23 @@ UNRESOLVED_REFERENTS = re.compile(
 )
 
 
-def lead_in_overreaches(lead_in: str, quote: str) -> tuple[bool, str]:
+def lead_in_overreaches(lead_in: str, quote: str, support: str = "") -> tuple[bool, str]:
     """True when the lead-in asserts context the quote does not support.
 
     Content words in the lead-in must be traceable to the quote itself, to the
     speaker's name, or to ordinary framing vocabulary. Anything else is the
     card explaining something the reader is told the speaker said.
+
+    `support` is other transcript text the lead-in may lean on (the question a
+    panel answer was given to). It can support a word; it never decides whether
+    the quote needs checking. On 18 Dec 2026 the question "You left G2,
+    obviously" put "left" into the text being checked, and valyn's answer about
+    setting FNATIC's culture, which says nothing about leaving, was refused.
     """
     if not UNRESOLVED_REFERENTS.search(quote):
         return False, ""
 
-    quote_words = set(re.findall(r"[a-z0-9']+", quote.lower()))
+    quote_words = set(re.findall(r"[a-z0-9']+", f"{quote} {support}".lower()))
     framing = {
         "on", "his", "her", "their", "the", "a", "an", "of", "to", "for",
         "and", "or", "in", "at", "about", "why", "how", "what", "when",

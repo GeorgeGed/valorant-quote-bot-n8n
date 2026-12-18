@@ -1007,3 +1007,12 @@ def test_a_team_code_inside_a_longer_name_is_not_flagged_mid_word():
         "Oh boy, we have another one here between T1, GEN.G.")
     assert "GEN 🇰🇷.G" not in text
     assert "T1 🇰🇷" in text
+
+
+def test_a_pronoun_the_model_identified_gets_no_flag():
+    """18 Dec 2026: "someone like myself 🇺🇸" on valyn's card."""
+    text = "I think having someone like myself for a new team is really good."
+    out, flagged = ed.annotate_identified_players(text, [("myself", "valyn", "🇺🇸")])
+    assert out == text and not flagged
+    out, _ = ed.annotate_identified_players("Valyn is the leader.", [("Valyn", "valyn", "🇺🇸")])
+    assert out == "Valyn 🇺🇸 is the leader."

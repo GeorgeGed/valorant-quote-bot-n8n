@@ -934,3 +934,19 @@ def test_the_scene_can_be_a_subject():
     # and the card-about-nothing it exists to stop is still nothing
     assert not sub.NAMES_A_SUBJECT.search("the game is in a weird spot right now")
     assert not sub.NAMES_A_SUBJECT.search("the fans are not going to like this")
+
+
+def test_a_panel_question_supports_a_lead_in_but_never_triggers_the_check():
+    """18 Dec 2026: the question "You left G2, obviously" made valyn's answer about FNATIC's culture
+    look like it needed context it does not need, and the card was refused."""
+    question = "this question is specifically for you, Valen. You left G2, obviously, how has it been"
+    answer = ("I think having someone like myself for a new team is really good because I'm more "
+              "than just an in game leader. I know how to build the systems of the team.")
+    assert lead_in_overreaches("what he brings to new Fnatic", answer, support=question) == (False, "")
+    # When the answer itself needs the context, the question may still supply it.
+    left = "Honestly the management was the biggest reason I left, I didn't believe in it."
+    over, _ = lead_in_overreaches("on leaving Gentle Mates for Fnatic", left,
+                                  support="Martin, how did you go from Gentle Mates to Fnatic?")
+    assert not over
+    over, _ = lead_in_overreaches("on leaving Gentle Mates for Fnatic", left)
+    assert over

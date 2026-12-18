@@ -904,3 +904,79 @@ def test_an_unknown_upload_date_is_left_unknown(tmp_path, monkeypatch):
         "id": "T6lDRNq0qtJ", "title": "FNS Plans On Starting Online Coaching Soon",
         "channel": "AloneVal"})
     assert "clipUploaded" not in quote
+
+
+# ------------------------------------------- panels, credited answer by answer
+
+def _panel_clip():
+    return {"id": "panel123", "seconds": 561, "channel": "alotalksesports", "position": 0,
+            "title": "The new FNATIC roster talks about their offseason successes and goals"}
+
+
+def test_a_team_panel_is_credited_answer_by_answer_not_parked(tmp_path, monkeypatch, capsys):
+    import json
+
+    clip = _panel_clip()
+    batch = tmp_path / "c-clip-panel123-marteen-626.json"
+    batch.write_text("{}")
+    calls = []
+
+    def panel(item, team, description, deadline):
+        calls.append((item["id"], team))
+        return True, [batch], 2, {"proposed": 5, "answers": 1, "speakers": ["marteen"]}
+
+    monkeypatch.setattr(cc, "SEEN_PATH", tmp_path / "seen.json")
+    monkeypatch.setattr(cc, "recent_clips", lambda *a, **k: [clip])
+    monkeypatch.setattr(cc, "process_panel", panel)
+    monkeypatch.setattr(sys, "argv", ["clip_channels.py", "--channels", "alotalksesports"])
+
+    assert cc.main() == 0
+    assert calls == [("panel123", "FNATIC")]
+    seen = json.loads((tmp_path / "seen.json").read_text())
+    assert seen["panel123"]["login"] == "panel" and seen["panel123"]["cards"] == 2
+    assert "skipped" not in seen["panel123"]
+    assert str(batch) in capsys.readouterr().out.splitlines()
+
+
+def test_an_unfinished_panel_stays_unseen_and_keeps_its_answers(tmp_path, monkeypatch, capsys):
+    import json
+
+    clip = _panel_clip()
+    batch = tmp_path / "c-clip-panel123-marteen-626.json"
+    batch.write_text("{}")
+    monkeypatch.setattr(cc, "SEEN_PATH", tmp_path / "seen.json")
+    monkeypatch.setattr(cc, "recent_clips", lambda *a, **k: [clip])
+    monkeypatch.setattr(cc, "process_panel", lambda *a, **k: (False, [batch], 1, {}))
+    monkeypatch.setattr(sys, "argv", ["clip_channels.py", "--channels", "alotalksesports"])
+
+    assert cc.main() == 0
+    seen = json.loads((tmp_path / "seen.json").read_text())
+    assert "panel123" not in seen
+    assert str(batch) in capsys.readouterr().out.splitlines()
+
+
+def test_panels_are_parked_when_attribution_is_off(tmp_path, monkeypatch):
+    import json
+
+    monkeypatch.setattr(cc, "PANEL_ATTRIBUTION", False)
+    monkeypatch.setattr(cc, "SEEN_PATH", tmp_path / "seen.json")
+    monkeypatch.setattr(cc, "recent_clips", lambda *a, **k: [_panel_clip()])
+    monkeypatch.setattr(cc, "process_panel", lambda *a, **k: pytest.fail("attribution is off"))
+    monkeypatch.setattr(sys, "argv", ["clip_channels.py", "--channels", "alotalksesports"])
+
+    assert cc.main() == 1
+    seen = json.loads((tmp_path / "seen.json").read_text())
+    assert "held for per-answer attribution" in seen["panel123"]["skipped"]
+
+
+def test_one_panel_a_pass(tmp_path, monkeypatch):
+    clips = [dict(_panel_clip(), id=f"p{i}", uploadDate=f"2026121{i}") for i in range(3)]
+    done = []
+    monkeypatch.setattr(cc, "SEEN_PATH", tmp_path / "seen.json")
+    monkeypatch.setattr(cc, "recent_clips", lambda *a, **k: clips)
+    monkeypatch.setattr(cc, "process_panel",
+                        lambda item, *a, **k: done.append(item["id"]) or (True, [], 0, {}))
+    monkeypatch.setattr(sys, "argv", ["clip_channels.py", "--channels", "alotalksesports"])
+
+    cc.main()
+    assert done == ["p2"]                 # the newest upload first, and only one

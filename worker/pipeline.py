@@ -502,8 +502,8 @@ def extract_candidates(
                       proposal.get("lead_in", ""), rejected_samples)
                 continue
             over, over_why = lead_in_overreaches(
-                proposal["lead_in"],
-                f"{match.verbatim_quote} {panel_question(stream_title)}".strip())
+                proposal["lead_in"], match.verbatim_quote,
+                support=panel_question(stream_title))
             if over:
                 _note(rejections, "lead_in_overreaches", match.verbatim_quote,
                       proposal.get("lead_in", ""), rejected_samples)

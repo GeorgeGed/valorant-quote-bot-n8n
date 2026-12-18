@@ -14,12 +14,15 @@ question -> answer spans and proves each one in code before any quote is cut:
    entries for the teams the channel, title and description name, plus players
    they name. Anyone outside the roster cannot be carded (flags come only from
    the roster), so they are never proposed.
-3. Diarization, when there is one, labels turns with anonymous letters. It can
-   only shorten a span (cut where another voice takes over for good) or veto a
-   card (another voice inside the quote). It never names anybody.
+3. A question to somebody else inside the answer ends it there: the text ties
+   the words before it to him, not the words after.
 
-Voice and face never name a speaker. A span that does not pass every check is
-dropped, and the reason is kept so the funnel can be counted.
+Only text credits a line (George, 18 Dec 2026): the question that names him, or
+his naming himself. Never voice or looks. A passage the text cannot tie to one
+person makes no card. The cloud (clip_channels) runs exactly that. A local run
+may add --diarization, which can only shorten a span or drop a card, never name
+anybody. A span that does not pass every check is dropped, and the reason is
+kept so the funnel can be counted.
 
     python worker/panel_answers.py URL --transcript n-clip-ID.json \
         --title "..." --channel Sentinels --description-file d.txt \
@@ -35,6 +38,7 @@ import logging
 import os
 import re
 import subprocess
+import time
 import sys
 import unicodedata
 from dataclasses import dataclass, field
@@ -113,18 +117,42 @@ def _team_codes(text: str, teams: dict) -> set[str]:
     return found
 
 
-def room(channel: str, title: str, description: str, roster: dict | None = None) -> list[Member]:
+def team_code(name: str, teams: dict) -> str:
+    """The roster code for a team name, code or alias ("G2 Esports" -> "G2"), or ''."""
+    want = " ".join(tokens(name or ""))
+    if not want:
+        return ""
+    for code, info in teams.items():
+        names = {code}
+        if isinstance(info, dict):
+            names.add(str(info.get("name") or ""))
+            names.update(a for a in info.get("aliases") or [] if isinstance(a, str))
+        if any(" ".join(tokens(n)) == want for n in names if n):
+            return code
+    return ""
+
+
+def room(channel: str, title: str, description: str, roster: dict | None = None,
+         only_team: str = "") -> list[Member]:
     """Everyone the recording can be about: the named teams' roster, plus named players.
 
     Bounded on purpose. A name said in the room resolves only against these
     people, so "Martin" can mean marteen here without meaning every Martin in
     the game, and nobody outside the roster can be given a byline.
+
+    `only_team` is for a team panel (a press conference, "The new FNATIC roster talks about..."):
+    the people answering are that team, so an opponent the title or the questions name is not
+    in the room and cannot be handed an answer.
     """
     roster = roster or load_roster()
     teams = roster.get("teams") or {}
     text = " ".join([channel or "", title or "", description or ""])
     codes = _team_codes(text, teams)
     said = set(tokens(text))
+    if only_team:
+        code = team_code(only_team, teams)
+        codes = {code} if code else set()
+        said = set()
     out: list[Member] = []
     for p in roster.get("players") or []:
         handle = str(p.get("handle") or "")
@@ -455,6 +483,25 @@ def diar_text(diar_dir: Path | None, start: float, end: float) -> str:
     return " ".join(out)
 
 
+def handover_cut(words: list[dict], start: int, end: int, members: list[Member], him: str) -> int:
+    """Where a question to somebody else inside words[start:end] begins, or `end`.
+
+    "... so yeah, I'm excited. What about you, Martin?" hands the floor to Martin. Everything
+    after it may be Martin, and the text cannot say otherwise, so the answer ends there.
+    """
+    sentence, names_other = start, False
+    for i in range(start, end):
+        x = resolve_word(words[i]["text"], members)
+        if x is not None and x.handle != him:
+            names_other = True
+        text = words[i]["text"].rstrip("\"'\u201d\u2019)")
+        if text.endswith(("?", ".", "!")):
+            if text.endswith("?") and names_other:
+                return max(start, sentence)
+            sentence, names_other = i + 1, False
+    return end
+
+
 def verify(proposals: list[dict], words: list[dict], members: list[Member],
            labels: list[str | None], diar_dir: Path | None = None) -> tuple[list[dict], list[dict]]:
     """Proposals that pass every check, and the ones that did not with the reason."""
@@ -519,6 +566,7 @@ def verify(proposals: list[dict], words: list[dict], members: list[Member],
             while cut < a_end and words[cut]["end"] - words[a_start]["start"] <= MAX_ANSWER_SECONDS:
                 cut += 1
             a_end = cut
+        a_end = handover_cut(words, a_start, a_end, members, m.handle)
         if not find_phrase(words, p.get("first_person_words", ""), lo=a_start, hi=a_end):
             drop("no first-person words of his inside the answer")
             continue
@@ -701,12 +749,18 @@ def repunctuate(words: list[dict], api_key: str, model: str) -> int:
 # -------------------------------------------------------------- cutting
 
 def cut_span(span: dict, words: list[dict], url: str, title: str, transcript: dict,
-             work: Path, env: dict, stem: str, second_pass: bool = True) -> tuple[Path | None, dict]:
+             work: Path, env: dict, stem: str, second_pass: bool = True,
+             deadline: float | None = None) -> tuple[Path | None, dict]:
     """Run the normal quote selection on one verified answer, with its speaker as the streamer.
 
     One batch per answer, because a batch has ONE streamer: collect_batches
-    credits every quote in a file to the file's streamer.
+    credits every quote in a file to the file's streamer. `deadline` (a
+    time.monotonic() value) bounds every step, so a clip pass that runs this
+    never overruns the budget it was given.
     """
+    def left(cap: float) -> float:
+        return cap if deadline is None else min(cap, deadline - time.monotonic())
+
     a0, a1 = span["a"]
     span_words = [dict(w) for w in words[a0:a1]]
     # Whisper's word times are not always in order ("out" 2324.98 before "dropped," 2324.94), and
@@ -733,63 +787,69 @@ def cut_span(span: dict, words: list[dict], url: str, title: str, transcript: di
     title = f"{title} | asked {span['who']}: {span['question'][:220]}"
     cmd = [sys.executable, str(WORKER / "pipeline.py"), url, "--streamer", span["who"],
            "--title", title, "--dry-run", "--from-transcript", str(sub_path), "--output", str(out)]
+    budget = left(float(os.environ.get("VQD_PANEL_SELECT_TIMEOUT", "600")))
+    if budget < 60:
+        return None, {}
     try:
         # Bounded: one select call hung for 32 minutes on 18 Dec 2026 with no output.
         proc = subprocess.run(cmd, cwd=str(REPO), capture_output=True, text=True, env=env,
-                              check=False, timeout=float(os.environ.get("VQD_PANEL_SELECT_TIMEOUT", "600")))
+                              check=False, timeout=budget)
     except subprocess.TimeoutExpired:
         log.warning("select timed out for %s at %ss", span["who"], span["answerStart"])
+        out.unlink(missing_ok=True)
         return None, {}
     if proc.returncode != 0 or not out.is_file():
         log.warning("select failed for %s at %ss: %s", span["who"], span["answerStart"],
                     (proc.stderr or proc.stdout)[-300:])
+        out.unlink(missing_ok=True)
         return None, {}
     payload = json.loads(out.read_text())
-    if second_pass:
+    if second_pass and left(900) >= 60:
         try:
             from clip_channels import second_pass as dense_pass
             payload["quotes"] = dense_pass(payload.get("quotes", []), url, span["who"], title,
-                                           sub_path, env, 900)
+                                           sub_path, env, int(left(900)))
         except Exception as exc:  # noqa: BLE001 - the first pass ships as it was
             log.warning("second pass failed for %s: %s", span["who"], exc)
     return out, payload
 
 
-def main() -> int:
-    ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("url")
-    ap.add_argument("--transcript", required=True)
-    ap.add_argument("--title", required=True, help="the video's own title")
-    ap.add_argument("--channel", required=True, help="the inbox folder, e.g. Sentinels")
-    ap.add_argument("--description-file", default="")
-    ap.add_argument("--upload-date", default="", help="YYYYMMDD or YYYY-MM-DD")
-    ap.add_argument("--diarization", default="", help="folder of c<N>.json diarized chunks")
-    ap.add_argument("--out", required=True)
-    ap.add_argument("--report", default="")
-    ap.add_argument("--no-second-pass", action="store_true")
-    ap.add_argument("--proposals", default="", help="reuse proposals saved by an earlier run")
-    args = ap.parse_args()
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+def run(url: str, transcript_path: Path, title: str, channel: str, description: str = "",
+        upload_date: str = "", work: Path | None = None, env: dict | None = None, *,
+        team: str = "", diar: Path | None = None, second_pass: bool = True,
+        proposals_path: Path | None = None, deadline: float | None = None) -> dict:
+    """Credit a recording answer by answer and cut one batch per answer.
 
-    sys.path.insert(0, str(WORKER))
-    transcript = json.loads(Path(args.transcript).read_text())
+    `team` makes it a team panel: only that team is in the room. With no `diar` (the cloud), only
+    text credits a line. Proposals are saved to `proposals_path` and an answer whose batch is
+    already on disk is not cut again, so a run the deadline stops is finished by the next one
+    without paying twice.
+
+    Returns {"batches": new batch paths, "earlier": batches an earlier run wrote, "cards": cards in
+    the new batches, "proposed", "verified", "dropped", "vetoed", "complete"}.
+    """
+    env = dict(os.environ if env is None else env)
+    work = Path(work or Path(transcript_path).parent)
+    transcript = json.loads(Path(transcript_path).read_text())
     words = transcript["words"]
-    description = Path(args.description_file).read_text() if args.description_file else ""
-    members = room(args.channel, args.title, description)
+    members = room(channel, title, description, only_team=team)
     log.info("room: %d roster entries (%s)", len(members),
-             ", ".join(sorted({m.team for m in members if m.team})))
-    diar = Path(args.diarization) if args.diarization else None
+             ", ".join(sorted({m.team for m in members if m.team})) or "none")
+    result = {"batches": [], "earlier": [], "cards": 0, "proposed": 0, "verified": [],
+              "dropped": [], "vetoed": [], "complete": True}
+    if not members or not words:
+        return result
     labels = word_labels(words, diar)
 
-    model = os.environ.get("OPENAI_QUOTE_MODEL", "gpt-5.4")
-    if args.proposals and Path(args.proposals).is_file():
-        proposals = json.loads(Path(args.proposals).read_text())
+    model = env.get("OPENAI_QUOTE_MODEL", "gpt-5.4")
+    if proposals_path and Path(proposals_path).is_file():
+        proposals = json.loads(Path(proposals_path).read_text())
     else:
-        proposals = propose(words, members, args.title, args.channel,
-                            os.environ["OPENAI_API_KEY"], model)
-        if args.proposals:
-            Path(args.proposals).write_text(json.dumps(proposals, indent=1))
+        proposals = propose(words, members, title, channel, env["OPENAI_API_KEY"], model)
+        if proposals_path:
+            Path(proposals_path).write_text(json.dumps(proposals, indent=1))
     spans, dropped = verify(proposals, words, members, labels, diar)
+    result.update(proposed=len(proposals), verified=spans, dropped=dropped)
     log.info("answers: %d proposed, %d verified, %d dropped", len(proposals), len(spans), len(dropped))
     for d in dropped:
         log.info("  dropped %s: %s (%s)", d.get("who"), d.get("dropped"), (d.get("question_quote") or "")[:80])
@@ -798,27 +858,39 @@ def main() -> int:
     if fixed:
         log.info("punctuation: %d unpunctuated words took the second transcription's punctuation", fixed)
     from clip_channels import curated_topic_title, iso_upload_date
-    curated = curated_topic_title(args.title)
-    work = Path(args.out).parent
-    env = os.environ.copy()
-    env["MAX_PROPOSALS_PER_CHUNK"] = os.environ.get("VQD_CLIP_MAX_PROPOSALS", "30")
-    env["MAX_QUOTES_PER_VOD"] = os.environ.get("VQD_CLIP_MAX_QUOTES", "30")
-    uploaded = iso_upload_date(args.upload_date) if args.upload_date else ""
+    curated = curated_topic_title(title)
+    env["MAX_PROPOSALS_PER_CHUNK"] = env.get("VQD_CLIP_MAX_PROPOSALS", "30")
+    env["MAX_QUOTES_PER_VOD"] = env.get("VQD_CLIP_MAX_QUOTES", "30")
+    uploaded = iso_upload_date(upload_date) if upload_date else ""
     now = datetime.now(timezone.utc).isoformat()
-    video = re.sub(r"[^A-Za-z0-9_-]", "", args.url.rsplit("v=", 1)[-1])[:16] or "video"
-    batches, vetoed, total = [], [], 0
+    video = re.sub(r"[^A-Za-z0-9_-]", "", url.rsplit("v=", 1)[-1])[:16] or "video"
     for span in spans:
         stem = f"{video}-{span['who']}-{int(span['answerStart'])}"
-        path, payload = cut_span(span, words, args.url, curated, transcript, work, env, stem,
-                                 second_pass=not args.no_second_pass)
+        done = work / f"c-clip-{stem}.json"
+        try:
+            if json.loads(done.read_text()).get("panelDone"):
+                result["earlier"].append(str(done))
+                continue
+        except (OSError, ValueError):
+            pass
+        if deadline is not None and deadline - time.monotonic() < 90:
+            result["complete"] = False
+            log.info("  budget spent: %s %ss and later answers wait for the next run",
+                     span["who"], span["answerStart"])
+            break
+        path, payload = cut_span(span, words, url, curated, transcript, work, env, stem,
+                                 second_pass=second_pass, deadline=deadline)
         if path is None:
+            if deadline is not None and deadline - time.monotonic() < 90:
+                result["complete"] = False
+                break
             continue
         kept = []
         for q in payload.get("quotes", []):
             why = foreign_voice(labels, words, float(q.get("startSeconds") or 0),
                                 float(q.get("endSeconds") or 0), span["voice"])
             if why:
-                vetoed.append({"who": span["who"], "quote": q.get("verbatimQuote", ""), "why": why})
+                result["vetoed"].append({"who": span["who"], "quote": q.get("verbatimQuote", ""), "why": why})
                 continue
             q["panelAnswer"] = {"basis": span["basis"], "named": span["named"],
                                 "question": span["question"], "questionAt": span["questionAt"]}
@@ -826,27 +898,56 @@ def main() -> int:
                 f"several speakers: credited because the question at "
                 f"{int(span['questionAt'] // 60)}:{int(span['questionAt'] % 60):02d} names him "
                 f"(\"{span['question'][:90]}\")")
-            q["streamTitle"] = args.title
+            q["streamTitle"] = title
             q["sourceKind"] = "clip"
-            q["clipChannel"] = args.channel
-            q["clipTitle"] = args.title
-            q["clipUrl"] = args.url
+            q["clipChannel"] = channel
+            q["clipTitle"] = title
+            q["clipUrl"] = url
             q["cutAt"] = now
             if uploaded:
                 q["clipUploaded"] = uploaded
-            q["_warnings"].append(f"from a {args.channel} video — the credit line shows the upload date")
+            q["_warnings"].append(f"from a {channel} video — the credit line shows the upload date")
             kept.append(q)
         payload["quotes"] = kept
+        payload["panelDone"] = True
         path.write_text(json.dumps(payload, indent=1))
-        batches.append(str(path))
-        total += len(kept)
+        result["batches"].append(str(path))
+        result["cards"] += len(kept)
         log.info("  %s %s-%s: %d card(s)", span["who"], span["answerStart"], span["answerEnd"], len(kept))
-    Path(args.out).write_text(json.dumps({"vodUrl": args.url, "batches": batches, "cards": total}, indent=1))
+    log.info("wrote %d batch(es), %d card(s), %d vetoed", len(result["batches"]), result["cards"],
+             len(result["vetoed"]))
+    return result
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("url")
+    ap.add_argument("--transcript", required=True)
+    ap.add_argument("--title", required=True, help="the video's own title")
+    ap.add_argument("--channel", required=True, help="the inbox folder, e.g. Sentinels")
+    ap.add_argument("--team", default="", help="a team panel: only this team is in the room")
+    ap.add_argument("--description-file", default="")
+    ap.add_argument("--upload-date", default="", help="YYYYMMDD or YYYY-MM-DD")
+    ap.add_argument("--diarization", default="",
+                    help="folder of c<N>.json diarized chunks: can only shorten or drop, never credit")
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--report", default="")
+    ap.add_argument("--no-second-pass", action="store_true")
+    ap.add_argument("--proposals", default="", help="reuse proposals saved by an earlier run")
+    args = ap.parse_args()
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+
+    sys.path.insert(0, str(WORKER))
+    description = Path(args.description_file).read_text() if args.description_file else ""
+    result = run(args.url, Path(args.transcript), args.title, args.channel, description,
+                 args.upload_date, Path(args.out).parent, team=args.team,
+                 diar=Path(args.diarization) if args.diarization else None,
+                 second_pass=not args.no_second_pass,
+                 proposals_path=Path(args.proposals) if args.proposals else None)
+    Path(args.out).write_text(json.dumps({"vodUrl": args.url, "batches": result["batches"],
+                                          "cards": result["cards"]}, indent=1))
     if args.report:
-        Path(args.report).write_text(json.dumps(
-            {"proposed": len(proposals), "verified": spans, "dropped": dropped,
-             "vetoed": vetoed, "cards": total, "batches": batches}, indent=1, default=str))
-    log.info("wrote %d batch(es), %d card(s), %d vetoed for another voice", len(batches), total, len(vetoed))
+        Path(args.report).write_text(json.dumps(result, indent=1, default=str))
     return 0
 
 
