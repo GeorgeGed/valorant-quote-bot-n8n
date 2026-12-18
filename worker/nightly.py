@@ -49,6 +49,14 @@ DECK_PREFIX = os.environ.get("VQD_DECK_PREFIX", "decks")
 # so the morning message can tell the reader when the link dies.
 DECK_TTL_DAYS = int(os.environ.get("VQD_DECK_TTL_DAYS", "7"))
 # No new VOD starts after this London time, so the deck is built and published before the 09:00 link.
+# The job sets VQD_LAST_VOD_START=07:30.
+#
+# The last VOD still has to finish after that, then the deck is built, then the state is pushed, and all of
+# that can overrun the job's own 12300-second limit on a festival night. On 11 December four twelve-hour
+# watch parties ran 05:39-08:07, the deck build took 45 minutes for 287 cards, and the task was killed three
+# minutes into the render at 08:55. So the 05:30 scheduler (quote-deck-0530) asks for six hours in its
+# request body, {"overrides":{"timeout":"21600s"}}, which ends by 11:30, well before the 14:00 cycle. The
+# daytime cycles keep the job's 3h25m.
 LAST_VOD_START = os.environ.get("VQD_LAST_VOD_START", "07:45")
 
 
@@ -155,6 +163,61 @@ def push_state() -> None:
     home = Path(os.environ.get("HOME", "/data"))
     for name in STATE_FILES:
         _sync(home / name, STATE_MIRROR / name, label="save")
+
+
+# What the checkpoint saves: the slow part of a night, its transcripts and card batches (work) and the photo
+# cache. Never the records of what is done (desk.db, live_state.json, clips_seen.json, the rest of vqd-data).
+CHECKPOINT_FILES = ["work", PHOTO_CACHE]
+
+
+def checkpoint_state(since: datetime) -> dict:
+    """Save the night's transcripts, cards and photos before the deck build can lose them.
+
+    push_state runs once, at the very end, and copies all 7.6 GB back (about 22 minutes). On 11 December the
+    05:30 run transcribed four twelve-hour watch parties (05:39-08:07) and was killed during the deck build,
+    so none of it reached the bucket and every one of those VODs had to be transcribed again.
+
+    Only CHECKPOINT_FILES are copied, and only files modified since the run began. pull_state's copies keep
+    their original times, so that is exactly tonight's work, in seconds. The records of what is done stay as
+    they were. If the run then dies, the bucket still lists these VODs as to do: the next cycle does them
+    again, finds each transcript already there (run_batch skips transcription when one covers the VOD), cuts
+    the cards in minutes, and stamps them in time for the next morning's deck, as before. Saving the records
+    too would mark the VODs done at 06:00-08:00, before the next deck's 13:00 window, so their cards would
+    reach no deck at all. The full push still follows.
+    """
+    import shutil
+
+    if not STATE_MIRROR.is_dir():
+        return {"skipped": "no state mirror"}
+    home = Path(os.environ.get("HOME", "/data"))
+    # A second of slack: some filesystems keep whole-second times.
+    cutoff = since.timestamp() - 1
+    started = time.time()
+    files = size = failed = 0
+    for name in CHECKPOINT_FILES:
+        root = home / name
+        if not root.is_dir():
+            continue
+        for path in root.rglob("*"):
+            try:
+                if not path.is_file():
+                    continue
+                stat = path.stat()
+                if stat.st_mtime < cutoff:
+                    continue
+                target = STATE_MIRROR / name / path.relative_to(root)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(path, target)
+            except OSError as exc:
+                log.warning("checkpoint: could not save %s: %s", path, exc)
+                failed += 1
+                continue
+            files += 1
+            size += stat.st_size
+    log.info("checkpoint: saved %d file(s) changed since %s (%.1f MB) in %.0fs, %d failed",
+             files, since.astimezone(timezone.utc).strftime("%H:%M"), size / 1e6, time.time() - started,
+             failed)
+    return {"files": files, "mb": round(size / 1e6, 1), "failed": failed}
 
 
 def _bucket():
@@ -330,6 +393,13 @@ def run(publish_only: bool = False, deliver_only: bool = False) -> dict:
         summary["cycle"] = {k: (len(v) if isinstance(v, list) else v) for k, v in cycle.items()}
         summary["youtube"] = youtube_pass()
         summary["drain"] = drain_everything()
+        # The night's transcripts and cards go to the bucket before the deck build, which is the step that can
+        # run out the clock. A failed checkpoint must not cost the deck, so it only logs.
+        try:
+            summary["checkpoint"] = checkpoint_state(started)
+        except Exception as exc:  # noqa: BLE001 - the deck matters more than the early save
+            log.warning("checkpoint failed; the deck goes ahead and the final push still runs: %s", exc)
+            summary["checkpoint"] = {"error": f"{type(exc).__name__}: {exc}"}
         deck = lw.deliver(lw.load_state(), force=True)
 
     if not deck or not Path(deck).exists():
