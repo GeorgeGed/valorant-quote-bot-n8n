@@ -463,18 +463,18 @@
   {
    "handle": "Rob Moore",
    "real_name": "Rob Moore",
-   "nationality": "",
-   "flag": "",
-   "role": "owner",
-   "flag_verified": false,
+   "nationality": "US",
+   "flag": "🇺🇸",
+   "role": "ceo",
+   "flag_verified": true,
    "aliases": [
     "rob more",
     "robmoore"
    ],
-   "team": null,
+   "team": "SEN",
    "verified": true,
-   "note": "left a VCT roster before the 27 September 2026 sync; kept so a card about them still carries a flag",
-   "source": "vlr.gg team page, read by refresh_roster.py before the 2026-09-27 sync"
+   "note": "Sentinels co-owner and CEO (not a player). Added with his flag on 18 Dec 2026 for his AloneVal interviews.",
+   "source": "liquipedia.net/valorant/Sentinels, Organization: flag=us, Co-Owner & CEO (read 18 Dec 2026)"
   },
   {
    "handle": "Kyedae",

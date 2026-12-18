@@ -274,3 +274,36 @@ def test_two_people_named_later_in_a_title_is_still_a_refusal():
 def test_the_start_of_the_title_still_wins_over_a_later_piece():
     subject = cs.resolve("AloneVal", "Zikz Talks About T1 | Sliggy Reacts", "")
     assert subject.handle.lower() == "zikz"
+
+
+# 18 Dec 2026: alotalksesports posted seven team interviews between 11 and 15 Dec and all seven were
+# refused as naming no one speaker. They name a team, like a press conference, and are panels.
+@pytest.mark.parametrize("title,team", [
+    ("The Entire FNATIC Roster reflects on their dominant victory over G2 at RBHG", "FNATIC"),
+    ("The new ZETA DIVISION roster talks about expectations playing against Paper Rex",
+     "ZETA DIVISION"),
+    ("The new Sentinels Roster talks about recent practices with each other", "Sentinels"),
+    ("The new G2 Esports talks about expectations at RBHG 2026", "G2 Esports"),
+])
+def test_a_team_interview_is_a_panel_of_that_team(title, team):
+    subject = cs.resolve("alotalksesports", title, "")
+    assert subject.is_panel and subject.team == team and not subject.handle
+
+
+@pytest.mark.parametrize("title", [
+    "The new meta talks about itself",
+    "The new Sentinels coach Kaplan talks about the roster",
+])
+def test_a_the_new_title_without_a_whole_team_is_not_a_panel(title):
+    assert not cs.resolve("alotalksesports", title, "").is_panel
+
+
+@pytest.mark.parametrize("title", [
+    "SEN CEO Rob Moore Talks About Demon1",
+    "Rob Moore On Why They Replaced Reduxx With OXY",
+    "Sentinels Rob Moore: \"We wanted Demon1\"",
+])
+def test_a_two_word_roster_handle_is_read_whole(title):
+    """"Moore" alone is nobody and "Rob" alone is a Liquipedia player: the handle is both words."""
+    subject = cs.resolve("AloneVal", title, "")
+    assert subject.handle == "Rob Moore" and subject.verified

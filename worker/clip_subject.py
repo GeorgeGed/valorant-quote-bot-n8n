@@ -74,6 +74,7 @@ from __future__ import annotations
 import json
 import os
 import re
+from functools import lru_cache
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -221,7 +222,7 @@ _REACTS_TO_VIDEO = re.compile(r"\breacts?\s+to\s+(?:[\"\u201c].+[\"\u201d]|[^|]*
 # Role words that sit in front of a name and are not the name.
 _ROLE = re.compile(
     r"^(?:coach|head\s+coach|assistant\s+coach|igl|analyst|caster|"
-    r"manager|pro|player|former|ex|retired|streamer)$", re.I)
+    r"manager|pro|player|former|ex|retired|streamer|ceo|owner|co-owner|president|gm)$", re.I)
 
 
 @dataclass
@@ -375,6 +376,24 @@ def _leading_team(text: str) -> str:
     return ""
 
 
+@lru_cache(maxsize=1)
+def _two_word_handles() -> frozenset[str]:
+    """Hand-verified roster handles of two words, lower-cased ("rob moore").
+
+    A title can only offer one token per head, so "SEN CEO Rob Moore Talks About Demon1" offered
+    "Moore", which is nobody, and the clip was refused (18 Dec 2026). Two words are offered only
+    when they are exactly such a handle, and before the single word, so "Sentinels Rob Moore:" is
+    Rob Moore and not a Liquipedia player called Rob.
+    """
+    try:
+        from editorial import load_roster
+        players = load_roster().get("players", [])
+    except Exception:                                    # noqa: BLE001
+        return frozenset()
+    return frozenset(h.lower() for p in players if p.get("verified")
+                     and len((h := str(p.get("handle") or "")).split()) == 2)
+
+
 def title_candidates(title: str) -> list[tuple[str, str, str]]:
     """Every name the title could be saying is talking, best first.
 
@@ -410,7 +429,7 @@ def title_candidates(title: str) -> list[tuple[str, str, str]]:
         name = (name or "").strip(" -\u2013\u2014,:'\u2019\"\u201c\u201d")
         if not name or _ROLE.match(name):
             return
-        if not re.fullmatch(r"@?[\w\.\-]{2,24}", name):
+        if not re.fullmatch(r"@?[\w\.\-]{2,24}", name) and name.lower() not in _two_word_handles():
             return
         key = name.lower().lstrip("@")
         if key in seen:
@@ -425,6 +444,8 @@ def title_candidates(title: str) -> list[tuple[str, str, str]]:
             team = _leading_team(head)
             rest = (head[len(team):] if team else head).split()
             rest = [w for w in rest if not _ROLE.match(w)]
+            if len(rest) >= 2:
+                offer(" ".join(rest[-2:]), team, "title-verb")
             if rest:
                 offer(rest[-1], team, "title-verb")
 
@@ -441,6 +462,8 @@ def title_candidates(title: str) -> list[tuple[str, str, str]]:
             continue
         team = _leading_team(head)
         rest = [w for w in (head[len(team):] if team else head).split() if not _ROLE.match(w)]
+        if len(rest) >= 2:
+            offer(" ".join(rest[-2:]), team, "title-segment")
         if rest:
             offer(rest[-1], team, "title-segment")
 
@@ -451,6 +474,8 @@ def title_candidates(title: str) -> list[tuple[str, str, str]]:
             team = _leading_team(head)
             words = [w for w in (head[len(team):] if team else head).split()
                      if not _ROLE.match(w)]
+            if len(words) >= 2:
+                offer(" ".join(words[:2]), team, "title-colon")
             if words:
                 offer(words[0], team, "title-colon")
                 if len(words) > 1:
@@ -486,9 +511,37 @@ def channel_owner(channel: str) -> str:
     return next((v for k, v in owners.items() if k.lower() == want), "")
 
 
+# A whole team in front of one microphone: "The new FNATIC roster talks about their offseason",
+# "The Entire FNATIC Roster reflects on their dominant victory over G2", "The new G2 Esports talks
+# about expectations". alotalksesports posted seven of these between 11 and 15 Dec 2026 and every one
+# was refused as naming no one speaker, which is true: it names a team, like a press conference.
+_TEAM_PANEL = re.compile(
+    r"^\W*the\s+(?:new\s+|entire\s+|whole\s+|full\s+)?(?P<team>[^:|\n]{2,40}?)\s+"
+    r"(?:(?:roster|team|squad|lineup|line-up|players)\s+)?"
+    r"(?:talks?|reflects?|discuss(?:es)?|speaks?|opens?\s+up|breaks?\s+down|explains?|reacts?)\b",
+    re.I,
+)
+
+
+def team_panel_team(title: str) -> str:
+    """The team a "The new <team> roster talks about ..." title names, or '' when it is not one.
+
+    Only a title that starts with a team counts, so "The new meta talks about itself" is not a panel.
+    """
+    m = _TEAM_PANEL.search(title or "")
+    if not m:
+        return ""
+    head = m.group("team").strip()
+    team = _leading_team(head)
+    # The whole head must be the team ("FNATIC", "G2 Esports"), not a team plus a person.
+    if not team or len(team.split()) != len(re.sub(r"\s+(?:roster|team|squad)$", "", head, flags=re.I).split()):
+        return ""
+    return team
+
+
 def is_press_conference(title: str) -> bool:
     """A panel, not a person. Attributed per answer, never as a whole."""
-    return bool(_PRESSER.search(title or ""))
+    return bool(_PRESSER.search(title or "")) or bool(team_panel_team(title))
 
 
 def resolve(channel: str, title: str, description: str = "",
@@ -544,7 +597,8 @@ def resolve(channel: str, title: str, description: str = "",
     # A real presser title — "100 Thieves Post-Match Press Conference (100T vs
     # NS)" — names a team and no person, so nothing resolves and it still parks.
     if is_press_conference(title) and not named:
-        return Subject(basis="press-conference", team=_leading_team(title or ""),
+        return Subject(basis="press-conference",
+                       team=team_panel_team(title) or _leading_team(title or ""),
                        is_panel=True,
                        evidence=" ".join((title or "").split())[:140])
 
