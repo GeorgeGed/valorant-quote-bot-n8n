@@ -1,0 +1,72 @@
+# One-off: the quote-core image with every Python package pinned to the versions in the live image
+# (build cdf99868, digest 2490957c), so the only change in this image is the code.
+steps:
+  - name: gcr.io/cloud-builders/docker
+    entrypoint: bash
+    args:
+      - -c
+      - |
+        set -euo pipefail
+        cat > live-constraints.txt <<'PINS'
+        Pillow==12.3.0
+        annotated-types==0.8.0
+        anthropic==0.125.0
+        anyio==4.16.0
+        asn1crypto==1.5.1
+        brotli==1.2.1
+        certifi==2026.11.20
+        cffi==2.1.1
+        charset_normalizer==3.5.3
+        cryptography==51.0.1
+        distro==1.9.0
+        docstring-parser==0.18.0
+        google-api-core==2.46.1
+        google-auth==2.63.5
+        google-cloud-core==2.9.1
+        google-cloud-storage==3.18.1
+        google-crc32c==1.9.1
+        google-resumable-media==2.11.0
+        googleapis-common-protos==1.76.0
+        h11==0.16.0
+        httpcore==1.0.9
+        httpx==0.29.0
+        idna==3.22
+        jiter==0.19.0
+        mutagen==1.48.1
+        numpy==2.4.6
+        openai==2.54.0
+        opencv-python-headless==4.14.0.94
+        opentelemetry-api==1.46.1
+        pg8000==1.31.8
+        proto-plus==1.29.0
+        protobuf==7.37.0
+        pyasn1==0.6.5
+        pyasn1-modules==0.4.2
+        pycparser==3.12
+        pycryptodomex==3.24.2
+        pydantic==2.14.4
+        pydantic-core==2.50.5
+        python-dateutil==4.0.0
+        python-dotenv==1.2.4
+        requests==2.34.2
+        scramp==1.5.0
+        sniffio==1.3.1
+        tqdm==4.70.1
+        typing-extensions==4.16.0
+        typing-inspection==0.4.5
+        tzdata==2026.6
+        urllib3==2.8.0
+        websockets==17.4
+        yt-dlp==2026.12.6
+        yt-dlp-ejs==0.9.0
+        PINS
+        sed -e 's#^COPY worker/requirements.txt /app/requirements.txt#COPY worker/requirements.txt /app/requirements.txt\nCOPY live-constraints.txt /app/live-constraints.txt#' \
+            -e 's#^RUN pip install --no-cache-dir -r /app/requirements.txt#RUN pip install --no-cache-dir -r /app/requirements.txt -c /app/live-constraints.txt#' \
+            docker/core.Dockerfile > core-pinned.Dockerfile
+        grep -n "constraints" core-pinned.Dockerfile
+        docker build -f core-pinned.Dockerfile -t europe-west2-docker.pkg.dev/valbot-desk/valbot/quote-core:latest .
+images:
+  - europe-west2-docker.pkg.dev/valbot-desk/valbot/quote-core:latest
+options:
+  machineType: E2_HIGHCPU_8
+timeout: 1800s
