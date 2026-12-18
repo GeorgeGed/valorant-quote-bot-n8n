@@ -53,6 +53,9 @@ INTERVIEW_SHOWS = {
     "pedroromero1": "Pedro Romero interview",
     "alotalksesports": "ALO Talks interview",
     "alo talks": "ALO Talks interview",
+    # A team's own show (18 Dec 2026): the guests are the speakers, the show is
+    # the source George names on the card.
+    "sentinels": "Sentinels Podcast",
 }
 
 # Channels that re-upload other people's streams. The streamer gets the credit.

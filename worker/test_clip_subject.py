@@ -246,3 +246,31 @@ def test_coach_mini_is_not_the_turkish_player_mini():
     import clip_subject as cs
     s = cs.resolve("valtalk5299", "Coach mini explains Why PRX made Roster moves", "")
     assert s.handle == "Coach Mini", s
+
+
+# ---------------------------------------------------- speaker named later in the title (18 Dec 2026)
+
+@pytest.mark.parametrize("channel, title, speaker", [
+    ("AloneVal", "Phantom or Vandal: Which Is Better? JohnQT Explains", "johnqt"),
+    ("champjoy", "T1 TenZ's FIRST GAME BACK in Pro Play! Shanks Reacts to T1 vs G2", "shanks"),
+    ("champjoy", "PRIME TENZ IS BACK IN PRO! 34 KILLS on Omen | Shanks REACTS to T1 vs YFP (Red Bull 2026)",
+     "shanks"),
+    ("AloneVal", "Zikz Leaks The New Masterclass Roster", "zikz"),
+    ("AloneVal", "Sliggy Makes Fun of Mini", "sliggy"),
+    ("champjoy", 'Sliggy Reaction to VCT Pacific and EMEA Kick OFF DRAW "Thats Rigged"', "sliggy"),
+])
+def test_the_week_of_18_december_refusals_now_name_their_speaker(channel, title, speaker):
+    subject = cs.resolve(channel, title, "")
+    assert subject and not subject.is_panel, subject.refusal
+    assert subject.handle.lower() == speaker
+
+
+def test_two_people_named_later_in_a_title_is_still_a_refusal():
+    subject = cs.resolve("champjoy", "WILD GAME! Sliggy Reacts | Zikz Talks About It", "")
+    assert not subject
+    assert "names one identified speaker" in subject.refusal
+
+
+def test_the_start_of_the_title_still_wins_over_a_later_piece():
+    subject = cs.resolve("AloneVal", "Zikz Talks About T1 | Sliggy Reacts", "")
+    assert subject.handle.lower() == "zikz"

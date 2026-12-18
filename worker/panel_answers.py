@@ -1,0 +1,854 @@
+"""Per-answer attribution for recordings with several speakers.
+
+A podcast or a press conference has no single speaker, so its title cannot name
+the byline, and the clip pass parked every one of them ("several speakers, held
+for per-answer attribution"). What CAN name the speaker is the conversation
+itself: someone asks "Martin, how did you go from Gentle Mates to Fnatic?" and a
+first-person answer follows, or a speaker names himself. This module finds those
+question -> answer spans and proves each one in code before any quote is cut:
+
+1. A model reads the transcript and proposes spans, copying the naming words,
+   the first words of the answer and its last words exactly as transcribed.
+2. Code finds every copied phrase in the transcript. The naming words must sit
+   in the question and resolve to exactly ONE person in the ROOM: the roster
+   entries for the teams the channel, title and description name, plus players
+   they name. Anyone outside the roster cannot be carded (flags come only from
+   the roster), so they are never proposed.
+3. Diarization, when there is one, labels turns with anonymous letters. It can
+   only shorten a span (cut where another voice takes over for good) or veto a
+   card (another voice inside the quote). It never names anybody.
+
+Voice and face never name a speaker. A span that does not pass every check is
+dropped, and the reason is kept so the funnel can be counted.
+
+    python worker/panel_answers.py URL --transcript n-clip-ID.json \
+        --title "..." --channel Sentinels --description-file d.txt \
+        [--diarization DIR] --out panel-ID.json   # lists the c-panel-* batches
+"""
+
+from __future__ import annotations
+
+import argparse
+import difflib
+import json
+import logging
+import os
+import re
+import subprocess
+import sys
+import unicodedata
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+
+log = logging.getLogger("vqd.panel")
+
+WORKER = Path(__file__).resolve().parent
+REPO = WORKER.parent
+ROSTER = Path(os.environ.get("EDITORIAL_CONFIG_DIR", str(REPO / "config" / "editorial"))) / "roster.json"
+
+# An answer must start this soon after the question that names its speaker,
+# and may run at most this long. Longer is not more quotes, it is more risk
+# that the floor changed hands without anyone being named.
+MAX_GAP_SECONDS = float(os.environ.get("VQD_PANEL_MAX_GAP", "45"))
+MAX_ANSWER_SECONDS = float(os.environ.get("VQD_PANEL_MAX_ANSWER", "300"))
+# Diarization: a different anonymous voice for this many words in a row ends the answer.
+TAKEOVER_WORDS = int(os.environ.get("VQD_PANEL_TAKEOVER_WORDS", "12"))
+# A card whose words are more than this share another voice is vetoed.
+FOREIGN_SHARE = float(os.environ.get("VQD_PANEL_FOREIGN_SHARE", "0.2"))
+FOREIGN_RUN = int(os.environ.get("VQD_PANEL_FOREIGN_RUN", "5"))
+
+
+def norm(token: str) -> str:
+    token = unicodedata.normalize("NFKD", token)
+    token = "".join(c for c in token if not unicodedata.combining(c))
+    return re.sub(r"[^a-z0-9]", "", token.lower())
+
+
+def tokens(text: str) -> list[str]:
+    return [t for t in (norm(x) for x in re.split(r"[\s\u2014\u2013/-]+", text)) if t]
+
+
+def resolve_word(text: str, members: list["Member"]) -> "Member | None":
+    """The room member one transcript word names ("all—I" is two words, neither a name)."""
+    hits = {m.handle: m for m in (resolve(t, members) for t in tokens(text)) if m is not None}
+    return next(iter(hits.values())) if len(hits) == 1 else None
+
+
+# ---------------------------------------------------------------- the room
+
+@dataclass
+class Member:
+    handle: str
+    team: str
+    flag: str
+    flag_verified: bool
+    role: str
+    keys: set[str] = field(default_factory=set)      # exact spoken forms
+    fuzzy: set[str] = field(default_factory=set)     # forms a near-miss may match
+
+
+def load_roster(path: Path = ROSTER) -> dict:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _team_codes(text: str, teams: dict) -> set[str]:
+    """Team codes whose code or name appears as words in the text."""
+    words = " " + " ".join(tokens(text)) + " "
+    found = set()
+    for code, info in teams.items():
+        names = {code}
+        if isinstance(info, dict):
+            for k in ("name", "full_name", "short", "aliases"):
+                v = info.get(k)
+                if isinstance(v, str):
+                    names.add(v)
+                elif isinstance(v, list):
+                    names.update(x for x in v if isinstance(x, str))
+        for name in names:
+            key = " ".join(tokens(name))
+            if len(key.replace(" ", "")) >= 3 and f" {key} " in words:
+                found.add(code)
+                break
+    return found
+
+
+def room(channel: str, title: str, description: str, roster: dict | None = None) -> list[Member]:
+    """Everyone the recording can be about: the named teams' roster, plus named players.
+
+    Bounded on purpose. A name said in the room resolves only against these
+    people, so "Martin" can mean marteen here without meaning every Martin in
+    the game, and nobody outside the roster can be given a byline.
+    """
+    roster = roster or load_roster()
+    teams = roster.get("teams") or {}
+    text = " ".join([channel or "", title or "", description or ""])
+    codes = _team_codes(text, teams)
+    said = set(tokens(text))
+    out: list[Member] = []
+    for p in roster.get("players") or []:
+        handle = str(p.get("handle") or "")
+        if not handle:
+            continue
+        named = norm(handle) in said
+        if p.get("team") not in codes and not named:
+            continue
+        m = Member(handle=handle, team=str(p.get("team") or ""), flag=str(p.get("flag") or ""),
+                   flag_verified=bool(p.get("flag_verified")), role=str(p.get("role") or ""))
+        m.keys.add(norm(handle))
+        m.fuzzy.add(norm(handle))
+        for alias in p.get("aliases") or []:
+            parts = tokens(alias)
+            if not parts:
+                continue
+            if len(parts) == 1:
+                m.keys.add(parts[0])
+                m.fuzzy.add(parts[0])
+            else:
+                m.keys.add("".join(parts))
+                # "john qt" is said "John": inside the room the first word is enough.
+                if len(parts[0]) >= 3:
+                    m.keys.add(parts[0])
+        real = [x for x in tokens(str(p.get("real_name") or "")) if x not in PARTICLES]
+        for i, part in enumerate(real):
+            if len(part) >= 3:
+                m.keys.add(part)
+                if i == 0:
+                    m.fuzzy.add(part)
+        out.append(m)
+    return out
+
+
+# Name particles are not names: "van" and "der" from "Van Der Walt" are words people say.
+PARTICLES = {"van", "der", "den", "de", "da", "das", "dos", "del", "la", "le", "el", "al", "bin", "von", "ter"}
+
+
+def _english() -> set[str]:
+    """Lower-case dictionary words. A near-miss of a name that is also a word ("valid"
+    for valin) is the word. Proper nouns in the list are capitalised and so excluded."""
+    for path in ("/usr/share/dict/words", "/usr/share/dict/american-english"):
+        try:
+            return {w.strip() for w in open(path, encoding="utf-8", errors="ignore") if w[:1].islower()}
+        except OSError:
+            continue
+    return set()
+
+
+ENGLISH = _english()
+
+
+def resolve(token: str, members: list[Member]) -> Member | None:
+    """The one room member a spoken token names, or None when none or several do."""
+    t = norm(token)
+    if len(t) < 3 or t in PARTICLES:
+        return None
+    exact = [m for m in members if t in m.keys]
+    if len({m.handle for m in exact}) == 1:
+        return exact[0]
+    if exact:
+        return None
+    if len(t) < 4 or t in ENGLISH:
+        return None
+    near = [m for m in members
+            if any(k[:1] == t[:1] and difflib.SequenceMatcher(None, t, k).ratio() >= 0.8
+                   for k in m.fuzzy if len(k) >= 4)]
+    if len({m.handle for m in near}) == 1:
+        return near[0]
+    return None
+
+
+# ---------------------------------------------------------- finding phrases
+
+def find_phrase(words: list[dict], phrase: str, lo: int = 0, hi: int | None = None,
+                floor: float = 0.8) -> tuple[int, int] | None:
+    """Word index range [i, j) of the best fuzzy match for `phrase` in words[lo:hi]."""
+    want = tokens(phrase)
+    if not want:
+        return None
+    hi = len(words) if hi is None else min(hi, len(words))
+    have = [norm(w["text"]) for w in words]
+    n = len(want)
+    best, best_at = 0.0, None
+    for i in range(max(0, lo), max(lo, hi - n + 1)):
+        window = [x for x in have[i:i + n] if x]
+        if not window or window[0][:1] != want[0][:1] and window[-1][:1] != want[-1][:1]:
+            continue
+        r = difflib.SequenceMatcher(None, " ".join(want), " ".join(window)).ratio()
+        if r > best:
+            best, best_at = r, i
+            if r >= 0.999:
+                break
+    if best_at is None or best < floor:
+        return None
+    return best_at, best_at + n
+
+
+# ------------------------------------------------------------ diarization
+
+def word_labels(words: list[dict], diar_dir: Path | None, step: float = 450.0) -> list[str | None]:
+    """An anonymous voice label per word, aligned across diarization chunks.
+
+    Chunk i covers [i*step, i*step + step + overlap). Labels are only
+    consistent inside one chunk, so a chunk's labels are joined to the previous
+    chunk's through the words both chunks heard. Unmatched labels stay their own.
+    """
+    if not diar_dir or not Path(diar_dir).is_dir():
+        return [None] * len(words)
+    chunks = []
+    for path in sorted(Path(diar_dir).glob("c*.json"), key=lambda p: int(re.sub(r"\D", "", p.stem) or 0)):
+        data = json.loads(path.read_text())
+        chunks.append((int(data["chunk"]), data["segments"]))
+    chunks.sort()
+
+    def label_in(segs: list[dict], t: float) -> str | None:
+        for s in segs:
+            if s["start"] - 0.05 <= t <= s["end"] + 0.05:
+                return s["speaker"]
+        return None
+
+    seg_by_chunk = dict(chunks)
+    parent: dict[str, str] = {}
+
+    def find(x: str) -> str:
+        while parent.get(x, x) != x:
+            x = parent[x]
+        return x
+
+    for i, _ in chunks:
+        if i + 1 not in seg_by_chunk:
+            continue
+        lo, hi = (i + 1) * step, (i + 1) * step + 15.0
+        votes: dict[tuple[str, str], int] = {}
+        for w in words:
+            mid = (w["start"] + w["end"]) / 2
+            if lo <= mid < hi:
+                a, b = label_in(seg_by_chunk[i], mid), label_in(seg_by_chunk[i + 1], mid)
+                if a and b:
+                    votes[(a, b)] = votes.get((a, b), 0) + 1
+        taken = set()
+        for (a, b), n in sorted(votes.items(), key=lambda kv: -kv[1]):
+            if n >= 3 and b not in taken and a not in taken:
+                parent[find(b)] = find(a)
+                taken.update((a, b))
+
+    out: list[str | None] = []
+    for w in words:
+        mid = (w["start"] + w["end"]) / 2
+        i = int(mid // step)
+        segs = seg_by_chunk.get(i) or seg_by_chunk.get(i - 1) or []
+        lab = label_in(segs, mid)
+        out.append(find(lab) if lab else None)
+    return out
+
+
+def majority(labels: list[str | None]) -> str | None:
+    counts: dict[str, int] = {}
+    for lab in labels:
+        if lab:
+            counts[lab] = counts.get(lab, 0) + 1
+    return max(counts, key=counts.get) if counts else None
+
+
+def trim_at_takeover(labels: list[str | None], start: int, end: int, mine: str | None = None) -> int:
+    """New end index: where another voice holds the floor for TAKEOVER_WORDS words.
+
+    Only once he has said something: a host's "go ahead" straight after the
+    question is an interjection inside the answer, not the end of it.
+    """
+    mine = mine or majority(labels[start:end])
+    if not mine:
+        return end
+    spoken = run = 0
+    for i in range(start, end):
+        lab = labels[i]
+        if lab == mine:
+            spoken += 1
+            run = 0
+        elif lab:
+            run += 1
+            if run >= TAKEOVER_WORDS and spoken >= 15:
+                return i - run + 1
+    return end
+
+
+def foreign_voice(labels: list[str | None], words: list[dict], start: float, end: float,
+                  answerer: str | None) -> str:
+    """Why a card's words are not all the answerer's voice, or '' when they are."""
+    if not answerer:
+        return ""
+    idx = [i for i, w in enumerate(words) if w["start"] >= start - 0.05 and w["end"] <= end + 0.05]
+    labs = [labels[i] for i in idx if labels[i]]
+    if len(labs) < 3:
+        return ""
+    other = sum(1 for x in labs if x != answerer)
+    run = best = 0
+    for x in labs:
+        run = run + 1 if x != answerer else 0
+        best = max(best, run)
+    if other / len(labs) > FOREIGN_SHARE or best >= FOREIGN_RUN:
+        return f"{other} of {len(labs)} words in another voice (longest run {best})"
+    return ""
+
+
+# ------------------------------------------------------------- proposals
+
+SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["answers"],
+    "properties": {"answers": {"type": "array", "items": {
+        "type": "object", "additionalProperties": False,
+        "required": ["who", "basis", "name_words", "question_quote",
+                     "answer_first_words", "answer_last_words", "first_person_words"],
+        "properties": {
+            "who": {"type": "string"},
+            "basis": {"type": "string", "enum": ["named question", "self-named"]},
+            "name_words": {"type": "string"},
+            "question_quote": {"type": "string"},
+            "answer_first_words": {"type": "string"},
+            "answer_last_words": {"type": "string"},
+            "first_person_words": {"type": "string"},
+        }}}},
+}
+
+PROMPT = """This is the transcript of "{title}", from the {channel} YouTube channel. Several people talk in it.
+
+The people it can be about (handle, team, how the name may be said or transcribed):
+{people}
+
+Find every ANSWER where the conversation itself says who is answering. Only two kinds count:
+- "named question": a question or hand-over names the person it is for ("Martin, how did you...", "question for Kiko", "so for you, Valyn, I'll guess...", "the next person would be Martin"), and that person's own first-person answer follows.
+- "self-named": the speaker names himself ("I'm Rob", "me, Valyn, I think...").
+
+Never use anything else. Not who usually talks, not tone, not what a person would likely say, not facts about their career, not a name said later. A question to "both of you" or "you guys" names nobody: skip its answers. If the person answering is not in the list above, skip it. If another person might have answered instead, skip it.
+
+For each answer copy, EXACTLY as transcribed (misspellings included):
+- name_words: the word(s) that name him, e.g. "Valen" or "Kiko"
+- question_quote: 6 to 20 consecutive words of the question that include name_words
+- answer_first_words: the first 6 to 12 words of his answer
+- answer_last_words: the last 6 to 12 words of his answer, before anyone else takes over. When you are unsure where it ends, end it earlier.
+- first_person_words: 4 to 10 words from inside his answer where he speaks for himself ("I left", "for me it's a seven")
+who is the handle from the list.
+
+The answer starts where HE starts talking. Others often chip in first ("I'd give you a nine", "Oh shit"): those words are not his answer, start after them. If the question is handed on to someone else ("Martin, you got an answer? Jake?"), the answer belongs to the last person named, or skip it.
+
+TRANSCRIPT ({minutes} minutes, a time mark every ~15 seconds):
+{transcript}
+"""
+
+
+def timed_text(words: list[dict], every: float = 15.0) -> str:
+    lines, cur, mark = [], [], None
+    for w in words:
+        if mark is None or w["start"] - mark >= every:
+            if cur:
+                lines.append(cur)
+            mark = w["start"]
+            cur = [f"[{int(mark // 60):02d}:{int(mark % 60):02d}]"]
+        cur.append(w["text"])
+    if cur:
+        lines.append(cur)
+    return "\n".join(" ".join(x) for x in lines)
+
+
+def people_lines(members: list[Member]) -> str:
+    rows = []
+    for m in members:
+        said = sorted(k for k in m.keys if k != norm(m.handle))
+        rows.append(f"- {m.handle} ({m.team or 'no team'}, {m.role or 'player'})"
+                    + (f": said {', '.join(said)}" if said else ""))
+    return "\n".join(rows)
+
+
+WINDOW_SECONDS = float(os.environ.get("VQD_PANEL_WINDOW", "600"))
+WINDOW_OVERLAP = 120.0
+
+
+def propose(words: list[dict], members: list[Member], title: str, channel: str,
+            api_key: str, model: str) -> list[dict]:
+    """Proposals from overlapping ten-minute windows.
+
+    One pass over an hour missed about a third of the named questions (measured
+    on the 17 Dec 2026 Sentinels podcast: 16 proposals where a read found 22).
+    A window keeps the model's attention on a few minutes at a time.
+    """
+    from openai import OpenAI
+
+    client = OpenAI(api_key=api_key)
+    end = words[-1]["end"] if words else 0.0
+    out: list[dict] = []
+    start = 0.0
+    while start < end:
+        chunk = [w for w in words if start <= w["start"] < start + WINDOW_SECONDS]
+        start += WINDOW_SECONDS - WINDOW_OVERLAP
+        if len(chunk) < 30:
+            continue
+        prompt = PROMPT.format(title=title, channel=channel, people=people_lines(members),
+                               minutes=int((chunk[-1]["end"] - chunk[0]["start"]) // 60) + 1,
+                               transcript=timed_text(chunk))
+        response = client.chat.completions.create(
+            model=model,
+            messages=[{"role": "user", "content": prompt}],
+            response_format={"type": "json_schema",
+                             "json_schema": {"name": "panel_answers", "strict": True, "schema": SCHEMA}},
+        )
+        usage = getattr(response, "usage", None)
+        try:
+            from quotes import _record_usage
+            _record_usage(model, getattr(usage, "prompt_tokens", 0), getattr(usage, "completion_tokens", 0))
+        except Exception as exc:  # noqa: BLE001 - spend logging must not lose the proposals
+            log.warning("could not record panel spend: %s", exc)
+        out.extend(json.loads(response.choices[0].message.content or "{}").get("answers", []))
+    return out
+
+
+# ------------------------------------------------------------ verification
+
+def diar_text(diar_dir: Path | None, start: float, end: float) -> str:
+    if not diar_dir or not Path(diar_dir).is_dir():
+        return ""
+    out = []
+    for path in Path(diar_dir).glob("c*.json"):
+        for s in json.loads(path.read_text())["segments"]:
+            if s["end"] >= start and s["start"] <= end:
+                out.append(s["text"])
+    return " ".join(out)
+
+
+def verify(proposals: list[dict], words: list[dict], members: list[Member],
+           labels: list[str | None], diar_dir: Path | None = None) -> tuple[list[dict], list[dict]]:
+    """Proposals that pass every check, and the ones that did not with the reason."""
+    by_handle = {m.handle.lower(): m for m in members}
+    kept, dropped = [], []
+    for p in proposals:
+        def drop(why: str) -> None:
+            dropped.append({**p, "dropped": why})
+
+        m = by_handle.get(str(p.get("who") or "").lower())
+        if not m:
+            drop("not in the room roster")
+            continue
+        if not m.flag_verified or not m.flag:
+            drop("roster flag not verified")
+            continue
+        q = find_phrase(words, p.get("question_quote", ""))
+        if not q:
+            drop("question words not found in the transcript")
+            continue
+        qs, qe = q
+        # The naming words must be IN the question, and must resolve to him alone.
+        named = None
+        asked_words = [t for w in words[max(0, qs - 2):qe + 2] for t in tokens(w["text"])]
+        for t in asked_words:
+            hit = resolve(t, members)
+            if hit is not None and hit.handle == m.handle:
+                named = t
+                break
+        if named is None:
+            # The speech model mangled the name ("for your violin" for "for you, Valyn").
+            # A second transcription of the same seconds may have heard it: that reads
+            # the word that was said, it does not identify a voice.
+            other = tokens(diar_text(diar_dir, words[qs]["start"] - 3, words[qe - 1]["end"] + 3))
+            named = next((t for t in other if (hit := resolve(t, members)) is not None
+                          and hit.handle == m.handle), None)
+            if named is None:
+                drop("the question does not name him in either transcription")
+                continue
+        # One person per question: "for you two, John and Valen" names nobody in particular.
+        others = {x.handle for w in words[qs:qe] if (x := resolve_word(w["text"], members)) is not None}
+        if others - {m.handle}:
+            drop("the question names more than one person")
+            continue
+        # Nobody else named between the question and the answer.
+        a = find_phrase(words, p.get("answer_first_words", ""), lo=max(0, qe - 3), hi=qe + 160)
+        if not a or words[a[0]]["start"] - words[qe - 1]["end"] > MAX_GAP_SECONDS:
+            drop("answer start not found soon after the question")
+            continue
+        a_start = a[0]
+        between = [resolve_word(w["text"], members) for w in words[qe:a_start]]
+        if any(x is not None and x.handle != m.handle for x in between):
+            drop("someone else is named between the question and the answer")
+            continue
+        b = find_phrase(words, p.get("answer_last_words", ""), lo=a_start, hi=a_start + 900)
+        if not b:
+            drop("answer end not found")
+            continue
+        a_end = b[1]
+        if words[a_end - 1]["end"] - words[a_start]["start"] > MAX_ANSWER_SECONDS:
+            cut = a_start
+            while cut < a_end and words[cut]["end"] - words[a_start]["start"] <= MAX_ANSWER_SECONDS:
+                cut += 1
+            a_end = cut
+        if not find_phrase(words, p.get("first_person_words", ""), lo=a_start, hi=a_end):
+            drop("no first-person words of his inside the answer")
+            continue
+        # His own answer does not talk about him in the third person: "like Martine,
+        # I just let him say whatever" is somebody else answering a question put to Martin.
+        own = [i for i in range(a_start + 3, a_end)
+               if (x := resolve_word(words[i]["text"], members)) is not None and x.handle == m.handle]
+        if own:
+            drop(f"the answer names him at {int(words[own[0]]['start'] // 60)}:{int(words[own[0]]['start'] % 60):02d}, "
+                 "so someone else is talking")
+            continue
+        voice = None
+        if any(labels):
+            # Diarization never names anyone. It can show that the "answer" is
+            # still the questioner talking, and where another voice takes over.
+            asked = majority(labels[qs:qe])
+            voice = majority(labels[a_start:a_end])
+            if voice is None or voice == asked:
+                drop("the answer is in the questioner's voice")
+                continue
+            share = sum(1 for x in labels[a_start:a_end] if x == voice) / max(1, sum(1 for x in labels[a_start:a_end] if x))
+            if share < 0.6:
+                drop(f"no one voice holds the answer ({share:.0%})")
+                continue
+            while a_start < a_end and labels[a_start] not in (voice, None):
+                a_start += 1
+            a_end = trim_at_takeover(labels, a_start, a_end, voice)
+        if a_end - a_start < 12:
+            drop("answer too short once another voice takes over")
+            continue
+        kept.append({"who": m.handle, "team": m.team, "flag": m.flag, "basis": p.get("basis"),
+                     "named": named, "q": (qs, qe), "a": (a_start, a_end),
+                     "question": " ".join(w["text"] for w in words[qs:qe]),
+                     "questionAt": round(words[qs]["start"], 2),
+                     "answerStart": round(words[a_start]["start"], 2),
+                     "answerEnd": round(words[a_end - 1]["end"], 2),
+                     "voice": voice})
+    # The same question proposed twice (overlapping windows) is one answer: keep the longer.
+    kept.sort(key=lambda s: (s["q"][0], -(s["a"][1] - s["a"][0])))
+    unique: list[dict] = []
+    for s in kept:
+        if unique and (s["q"][0] < unique[-1]["q"][1] or abs(s["a"][0] - unique[-1]["a"][0]) <= 3):
+            dropped.append({"who": s["who"], "question_quote": s["question"],
+                            "dropped": "overlaps an earlier answer"})
+            continue
+        unique.append(s)
+    # A later question ends an earlier answer.
+    for prev, nxt in zip(unique, unique[1:]):
+        if prev["a"][1] > nxt["q"][0]:
+            prev["a"] = (prev["a"][0], max(prev["a"][0] + 1, nxt["q"][0]))
+            prev["answerEnd"] = round(words[prev["a"][1] - 1]["end"], 2)
+    short = [s for s in unique if s["a"][1] - s["a"][0] < 12]
+    for s in short:
+        dropped.append({"who": s["who"], "question_quote": s["question"], "dropped": "answer too short"})
+    unique = [s for s in unique if s["a"][1] - s["a"][0] >= 12]
+    return unique, dropped
+
+
+# ------------------------------------------------------ punctuation
+
+def diar_tokens(diar_dir: Path | None, step: float = 450.0) -> list[tuple[float, float, str]]:
+    """(segment start, segment end, surface word) from the diarized text, primary chunk only."""
+    if not diar_dir or not Path(diar_dir).is_dir():
+        return []
+    out = []
+    for path in Path(diar_dir).glob("c*.json"):
+        data = json.loads(path.read_text())
+        lo = int(data["chunk"]) * step
+        for seg in data["segments"]:
+            if not (lo <= seg["start"] < lo + step):
+                continue
+            for word in seg["text"].split():
+                out.append((seg["start"], seg["end"], word))
+    out.sort(key=lambda x: x[0])
+    return out
+
+
+def punctuate(words: list[dict], diar: list[tuple[float, float, str]]) -> int:
+    """Copy punctuation onto unpunctuated transcript words from a second transcription.
+
+    Whisper sometimes returns a whole chunk lower-case with no full stops
+    (21:00-38:30 of the 17 Dec Sentinels podcast), and an unpunctuated passage
+    can never render as the three lines a card needs, so the one-liner rail
+    rejected keiko's whole NRG answer. The diarized transcription of the same
+    seconds kept its punctuation. Only words that are the SAME word in both
+    (compared without case and punctuation) take the other's surface form, so
+    no word is ever changed, added or dropped. Returns how many words changed.
+    """
+    if not diar or not words:
+        return 0
+    changed = 0
+    have = [norm(w["text"]) for w in words]
+    i = 0
+    while i < len(words):
+        # Work in one-minute windows so the alignment stays local.
+        t0 = words[i]["start"]
+        j = i
+        while j < len(words) and words[j]["start"] < t0 + 60:
+            j += 1
+        theirs = [d for d in diar if t0 - 8 <= d[0] <= words[j - 1]["end"] + 8]
+        ours = have[i:j]
+        sm = difflib.SequenceMatcher(None, ours, [norm(d[2]) for d in theirs], autojunk=False)
+        for block in sm.get_matching_blocks():
+            for k in range(block.size):
+                w = words[i + block.a + k]
+                surface = theirs[block.b + k][2]
+                if norm(surface) != norm(w["text"]) or not norm(surface):
+                    continue
+                if re.search(r"[.!?,;:]$", w["text"]) or w["text"][:1].isupper():
+                    continue
+                new = surface.strip()
+                if new != w["text"]:
+                    w["text"] = new
+                    changed += 1
+        i = j
+    return changed
+
+
+PUNCT_SCHEMA = {"type": "object", "additionalProperties": False, "required": ["text"],
+                "properties": {"text": {"type": "string"}}}
+
+PUNCT_PROMPT = """Add punctuation and capital letters to this transcript of one person talking. Change NOTHING else: keep every word, in order, spelt exactly as it is, including "like", "you know", "um" and repeated words. Do not add, remove, merge, split or correct any word. Only add . , ? ! and capitals.
+
+{text}"""
+
+
+def needs_punctuation(words: list[dict]) -> bool:
+    """Fewer than one sentence end per 25 words: whisper dropped the punctuation here."""
+    ends = sum(1 for w in words if re.search(r"[.!?]$", w["text"]))
+    return len(words) >= 25 and ends * 25 < len(words)
+
+
+def repunctuate(words: list[dict], api_key: str, model: str) -> int:
+    """Punctuate an unpunctuated answer in place, words unchanged. Returns words changed.
+
+    The model only adds marks; code checks the result is the same word sequence
+    (case and punctuation aside) and gives up otherwise, so the card is still
+    the speaker's words exactly. An unpunctuated answer can never render as the
+    three lines a card needs: the one-liner rail rejected keiko's 88-second NRG
+    answer for it (17 Dec 2026), and the timings there were flat, so pauses
+    could not stand in for full stops.
+    """
+    from openai import OpenAI
+
+    original = [w["text"] for w in words]
+    client = OpenAI(api_key=api_key)
+    try:
+        response = client.chat.completions.create(
+            model=model,
+            messages=[{"role": "user", "content": PUNCT_PROMPT.format(text=" ".join(original))}],
+            response_format={"type": "json_schema",
+                             "json_schema": {"name": "punctuated", "strict": True, "schema": PUNCT_SCHEMA}},
+        )
+        usage = getattr(response, "usage", None)
+        try:
+            from quotes import _record_usage
+            _record_usage(model, getattr(usage, "prompt_tokens", 0), getattr(usage, "completion_tokens", 0))
+        except Exception:  # noqa: BLE001
+            pass
+        out = json.loads(response.choices[0].message.content or "{}").get("text", "").split()
+    except Exception as exc:  # noqa: BLE001 - an unpunctuated answer is still an answer
+        log.warning("punctuation call failed: %s", exc)
+        return 0
+    if [norm(x) for x in out if norm(x)] != [norm(x) for x in original if norm(x)]:
+        log.info("punctuation rejected: the model changed the words")
+        return 0
+    k = changed = 0
+    for w in words:
+        if not norm(w["text"]):
+            continue
+        while k < len(out) and not norm(out[k]):
+            k += 1
+        if k < len(out) and out[k] != w["text"]:
+            w["text"] = out[k]
+            changed += 1
+        k += 1
+    return changed
+
+
+# -------------------------------------------------------------- cutting
+
+def cut_span(span: dict, words: list[dict], url: str, title: str, transcript: dict,
+             work: Path, env: dict, stem: str, second_pass: bool = True) -> tuple[Path | None, dict]:
+    """Run the normal quote selection on one verified answer, with its speaker as the streamer.
+
+    One batch per answer, because a batch has ONE streamer: collect_batches
+    credits every quote in a file to the file's streamer.
+    """
+    a0, a1 = span["a"]
+    span_words = [dict(w) for w in words[a0:a1]]
+    # Whisper's word times are not always in order ("out" 2324.98 before "dropped," 2324.94), and
+    # the auditor reads words by time, so keiko's NRG card failed as "not the transcript's words".
+    for prev, w in zip(span_words, span_words[1:]):
+        if w["start"] < prev["start"]:
+            w["start"] = prev["start"]
+            w["end"] = max(w["end"], w["start"])
+    if needs_punctuation(span_words) and env.get("OPENAI_API_KEY"):
+        n = repunctuate(span_words, env["OPENAI_API_KEY"], env.get("OPENAI_QUOTE_MODEL", "gpt-5.4"))
+        log.info("  %s %ss: punctuated %d word(s)", span["who"], span["answerStart"], n)
+    sub = {**{k: v for k, v in transcript.items() if k not in ("words", "segments")},
+           "words": span_words, "segments": [],
+           "panelAnswer": {k: span[k] for k in ("who", "basis", "named", "question", "questionAt")}}
+    # n-clip-/c-clip- names: the deck pairs a batch with its transcript by name
+    # (c-X with n-X), and the dense second pass writes its scratch file as x-clip-.
+    sub_path = work / f"n-clip-{stem}.json"
+    out = work / f"c-clip-{stem}.json"
+    sub_path.write_text(json.dumps(sub))
+    # The answer alone does not say what it answers: "the management was the
+    # biggest reason I left" names no team, so the substance rail and the picker
+    # both passed over marteen's Gentle Mates answer. The question rides in the
+    # title, where the picker reads the topic; it is never part of the quote.
+    title = f"{title} | asked {span['who']}: {span['question'][:220]}"
+    cmd = [sys.executable, str(WORKER / "pipeline.py"), url, "--streamer", span["who"],
+           "--title", title, "--dry-run", "--from-transcript", str(sub_path), "--output", str(out)]
+    try:
+        # Bounded: one select call hung for 32 minutes on 18 Dec 2026 with no output.
+        proc = subprocess.run(cmd, cwd=str(REPO), capture_output=True, text=True, env=env,
+                              check=False, timeout=float(os.environ.get("VQD_PANEL_SELECT_TIMEOUT", "600")))
+    except subprocess.TimeoutExpired:
+        log.warning("select timed out for %s at %ss", span["who"], span["answerStart"])
+        return None, {}
+    if proc.returncode != 0 or not out.is_file():
+        log.warning("select failed for %s at %ss: %s", span["who"], span["answerStart"],
+                    (proc.stderr or proc.stdout)[-300:])
+        return None, {}
+    payload = json.loads(out.read_text())
+    if second_pass:
+        try:
+            from clip_channels import second_pass as dense_pass
+            payload["quotes"] = dense_pass(payload.get("quotes", []), url, span["who"], title,
+                                           sub_path, env, 900)
+        except Exception as exc:  # noqa: BLE001 - the first pass ships as it was
+            log.warning("second pass failed for %s: %s", span["who"], exc)
+    return out, payload
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("url")
+    ap.add_argument("--transcript", required=True)
+    ap.add_argument("--title", required=True, help="the video's own title")
+    ap.add_argument("--channel", required=True, help="the inbox folder, e.g. Sentinels")
+    ap.add_argument("--description-file", default="")
+    ap.add_argument("--upload-date", default="", help="YYYYMMDD or YYYY-MM-DD")
+    ap.add_argument("--diarization", default="", help="folder of c<N>.json diarized chunks")
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--report", default="")
+    ap.add_argument("--no-second-pass", action="store_true")
+    ap.add_argument("--proposals", default="", help="reuse proposals saved by an earlier run")
+    args = ap.parse_args()
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+
+    sys.path.insert(0, str(WORKER))
+    transcript = json.loads(Path(args.transcript).read_text())
+    words = transcript["words"]
+    description = Path(args.description_file).read_text() if args.description_file else ""
+    members = room(args.channel, args.title, description)
+    log.info("room: %d roster entries (%s)", len(members),
+             ", ".join(sorted({m.team for m in members if m.team})))
+    diar = Path(args.diarization) if args.diarization else None
+    labels = word_labels(words, diar)
+
+    model = os.environ.get("OPENAI_QUOTE_MODEL", "gpt-5.4")
+    if args.proposals and Path(args.proposals).is_file():
+        proposals = json.loads(Path(args.proposals).read_text())
+    else:
+        proposals = propose(words, members, args.title, args.channel,
+                            os.environ["OPENAI_API_KEY"], model)
+        if args.proposals:
+            Path(args.proposals).write_text(json.dumps(proposals, indent=1))
+    spans, dropped = verify(proposals, words, members, labels, diar)
+    log.info("answers: %d proposed, %d verified, %d dropped", len(proposals), len(spans), len(dropped))
+    for d in dropped:
+        log.info("  dropped %s: %s (%s)", d.get("who"), d.get("dropped"), (d.get("question_quote") or "")[:80])
+
+    fixed = punctuate(words, diar_tokens(diar))
+    if fixed:
+        log.info("punctuation: %d unpunctuated words took the second transcription's punctuation", fixed)
+    from clip_channels import curated_topic_title, iso_upload_date
+    curated = curated_topic_title(args.title)
+    work = Path(args.out).parent
+    env = os.environ.copy()
+    env["MAX_PROPOSALS_PER_CHUNK"] = os.environ.get("VQD_CLIP_MAX_PROPOSALS", "30")
+    env["MAX_QUOTES_PER_VOD"] = os.environ.get("VQD_CLIP_MAX_QUOTES", "30")
+    uploaded = iso_upload_date(args.upload_date) if args.upload_date else ""
+    now = datetime.now(timezone.utc).isoformat()
+    video = re.sub(r"[^A-Za-z0-9_-]", "", args.url.rsplit("v=", 1)[-1])[:16] or "video"
+    batches, vetoed, total = [], [], 0
+    for span in spans:
+        stem = f"{video}-{span['who']}-{int(span['answerStart'])}"
+        path, payload = cut_span(span, words, args.url, curated, transcript, work, env, stem,
+                                 second_pass=not args.no_second_pass)
+        if path is None:
+            continue
+        kept = []
+        for q in payload.get("quotes", []):
+            why = foreign_voice(labels, words, float(q.get("startSeconds") or 0),
+                                float(q.get("endSeconds") or 0), span["voice"])
+            if why:
+                vetoed.append({"who": span["who"], "quote": q.get("verbatimQuote", ""), "why": why})
+                continue
+            q["panelAnswer"] = {"basis": span["basis"], "named": span["named"],
+                                "question": span["question"], "questionAt": span["questionAt"]}
+            q.setdefault("_warnings", []).append(
+                f"several speakers: credited because the question at "
+                f"{int(span['questionAt'] // 60)}:{int(span['questionAt'] % 60):02d} names him "
+                f"(\"{span['question'][:90]}\")")
+            q["streamTitle"] = args.title
+            q["sourceKind"] = "clip"
+            q["clipChannel"] = args.channel
+            q["clipTitle"] = args.title
+            q["clipUrl"] = args.url
+            q["cutAt"] = now
+            if uploaded:
+                q["clipUploaded"] = uploaded
+            q["_warnings"].append(f"from a {args.channel} video — the credit line shows the upload date")
+            kept.append(q)
+        payload["quotes"] = kept
+        path.write_text(json.dumps(payload, indent=1))
+        batches.append(str(path))
+        total += len(kept)
+        log.info("  %s %s-%s: %d card(s)", span["who"], span["answerStart"], span["answerEnd"], len(kept))
+    Path(args.out).write_text(json.dumps({"vodUrl": args.url, "batches": batches, "cards": total}, indent=1))
+    if args.report:
+        Path(args.report).write_text(json.dumps(
+            {"proposed": len(proposals), "verified": spans, "dropped": dropped,
+             "vetoed": vetoed, "cards": total, "batches": batches}, indent=1, default=str))
+    log.info("wrote %d batch(es), %d card(s), %d vetoed for another voice", len(batches), total, len(vetoed))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -993,8 +993,10 @@ def annotate_teams_with_flags(
         canonical = _canonical_spelling_of(form)
         if not canonical or canonical in seen:
             continue
+        # "(?![.\-]\w)": a team code inside a longer name is not the team. Whisper writes
+        # "GEN.G", the code "GEN" matched inside it, and the card read "GEN 🇰🇷.G" (18 Dec 2026).
         pattern = re.compile(
-            rf"\b{re.escape(canonical)}\b(?:\s+(?:Esports|Esport|Gaming|Team))?"
+            rf"\b{re.escape(canonical)}\b(?![.\-]\w)(?:\s+(?:Esports|Esport|Gaming|Team))?"
             rf"(?!\s*[\U0001F1E6-\U0001F1FF])"
         )
         match = pattern.search(out)
@@ -2007,6 +2009,12 @@ def strip_filler(text: str) -> str:
     exactly what was said, in the order it was said."""
     out = text
 
+    # A tag question ends a statement: "we made the first Masters for them even, you know? And
+    # they..." Dropping "you know" left its question mark, and the comma clean-up downstream made
+    # that "for them even?", a statement printed as a question (two lines of marteen's 18 Dec card).
+    # The mark belongs to the tag, so the sentence ends with a full stop instead.
+    for phrase in FILLER_PHRASES:
+        out = re.sub(rf",\s*\b{re.escape(phrase)}\?", ".", out, flags=re.I)
     for phrase in FILLER_PHRASES:
         out = re.sub(rf"\b{re.escape(phrase)}\b,?\s*", "", out, flags=re.I)
 

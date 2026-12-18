@@ -12,6 +12,7 @@
     {"platform": "youtube", "handle": "r1venVAL", "why": "FNS, s0m, Zellsis takes"},
     {"platform": "youtube", "handle": "champjoy", "why": "Boaster, tarik quote clips"},
     {"platform": "youtube", "handle": "newsval"},
-    {"platform": "youtube", "handle": "alotalksesports"}
+    {"platform": "youtube", "handle": "alotalksesports"},
+    {"platform": "youtube", "handle": "Sentinels", "panel": true, "why": "George 18 Dec 2026: the Sentinels Podcast (team channel, guests from other teams). Several voices, so cards come only from answers whose question names the speaker (worker/panel_answers.py); no owner"}
   ]
 }

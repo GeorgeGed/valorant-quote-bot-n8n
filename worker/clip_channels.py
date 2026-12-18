@@ -76,7 +76,11 @@ WORK_DIR = Path(os.environ.get("VQD_WORK_DIR", "/tmp"))
 # would have looked like it did nothing. Re-admission is bounded by
 # VQD_CLIP_MAX_AGE_DAYS, so only clips still inside the window are re-judged,
 # and a clip the new code also refuses is simply re-stamped at 3.
-CLIP_POLICY_VERSION = 3
+#
+# 4: clip_subject reads a speaker named later in the title ("... | Shanks REACTS to ...",
+# "... JohnQT Explains") and three more speaking verbs (leaks, makes fun of, reaction to). Skips
+# stamped 3 inside the window are judged again; one the new rules also refuse is re-stamped at 4.
+CLIP_POLICY_VERSION = 4
 
 # Where clip state lives, so the same clip is never processed twice.
 SEEN_PATH = Path.home() / "vqd-data" / "clips_seen.json"
@@ -665,6 +669,12 @@ def main() -> int:
                 continue
             subject = clip_subject.resolve(
                 channel, clip["title"], meta.get("description") or "")
+            if channel in video_sources.panels():
+                # A team podcast: several people on every upload, so a title naming one of them
+                # ("Zellsis Talks About...") is the topic, not the only voice. Held like a presser.
+                subject = clip_subject.Subject(
+                    basis="panel-source", team=channel, is_panel=True,
+                    evidence=" ".join((clip["title"] or "").split())[:140])
 
             if subject.is_panel:
                 # A press conference is several players answering in turn, and
@@ -676,6 +686,9 @@ def main() -> int:
                 # attribution is the next build; see clip_subject.
                 reason = (f"press conference ({subject.team or 'team'}) — "
                           f"several speakers, held for per-answer attribution")
+                if subject.basis == "panel-source":
+                    reason = (f"{channel} is a panel source — several speakers on every "
+                              f"upload, held for per-answer attribution")
                 log(f"  park ({reason}) {clip['title'][:40]}")
                 panels.append(clip)
                 seen[clip["id"]] = {

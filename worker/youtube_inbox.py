@@ -36,12 +36,19 @@ PREFIX = "youtube"
 # a source cannot be fetched and never read, or read and never fetched). PedroRomero1 left it on
 # 9 November 2026. The bucket prefix stays "youtube/" for every platform: the job mounts it as is.
 SOURCES = video_sources.load()
-PER_CHANNEL = int(os.environ.get("VQD_INBOX_PER_CHANNEL", "15"))
+# 30, not 15: after a night asleep a busy channel (AloneVal posts four or five a day) has more
+# new uploads than a 15-item listing shows. The flat listing is one cheap request either way.
+PER_CHANNEL = int(os.environ.get("VQD_INBOX_PER_CHANNEL", "30"))
 MIN_SECONDS = 45
 MAX_SECONDS = int(os.environ.get("VQD_MAX_CLIP_SECONDS", "5400"))
-# Two days here, one day in the cloud filter: a clip uploaded late last night is still eligible at 05:30,
-# and nothing older is downloaded at all.
+# The window is "since this channel was last listed", not a fixed two days (18 Dec 2026). The Mac
+# sleeps with the lid shut, and a fixed window silently dropped whatever went up while it slept if the
+# sleep ran past the window. MAX_AGE_DAYS is the floor; the ceiling is the cloud's own window
+# (VQD_CLIP_MAX_AGE_DAYS=3 on the job, clip_channels.inbox_entries): an older upload would be fetched
+# only for the desk to ignore it, and the board drops YouTube cards three days after upload anyway.
 MAX_AGE_DAYS = int(os.environ.get("VQD_INBOX_MAX_AGE_DAYS", "2"))
+MAX_CATCHUP_DAYS = int(os.environ.get("VQD_INBOX_MAX_CATCHUP_DAYS", "3"))
+STATE = Path(os.environ.get("VQD_INBOX_STATE", str(Path.home() / "vqd-data" / "youtube_inbox_state.json")))
 # Homebrew's yt-dlp fell behind YouTube and got 403s on 15 September. uvx runs the current release
 # with its bundled challenge solver, which Deno executes.
 YTDLP = ["uvx", "--quiet", "--from", "yt-dlp[default]", "yt-dlp",
@@ -50,6 +57,34 @@ YTDLP = ["uvx", "--quiet", "--from", "yt-dlp[default]", "yt-dlp",
 
 def log(msg: str) -> None:
     print(f"[{datetime.now():%Y-%m-%d %H:%M:%S}] {msg}", flush=True)
+
+
+def load_state() -> dict:
+    try:
+        return json.loads(STATE.read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def save_state(state: dict) -> None:
+    try:
+        STATE.parent.mkdir(parents=True, exist_ok=True)
+        tmp = STATE.with_suffix(".tmp")
+        tmp.write_text(json.dumps(state, indent=1))
+        tmp.replace(STATE)
+    except OSError as exc:
+        log(f"could not save {STATE}: {exc}")
+
+
+def window_days(last_listed: str, now: datetime | None = None) -> int:
+    """Days to look back for one channel: since it was last listed, plus a day, within the bounds."""
+    now = now or datetime.now(timezone.utc)
+    try:
+        then = datetime.fromisoformat(last_listed)
+    except (TypeError, ValueError):
+        return MAX_CATCHUP_DAYS          # never listed (a new source): take what the desk can still use
+    gap = (now - then).total_seconds() / 86400
+    return int(min(MAX_CATCHUP_DAYS, max(MAX_AGE_DAYS, int(gap) + 1 + (gap % 1 > 0))))
 
 
 def run(cmd: list[str], timeout: int = 600) -> str:
@@ -108,7 +143,7 @@ def already_uploaded(channel: str) -> set[str]:
     return {Path(line.strip()).stem for line in proc.stdout.splitlines() if line.strip().endswith(".json")}
 
 
-def fetch(channel: str, clip: dict, workdir: Path) -> dict:
+def fetch(channel: str, clip: dict, workdir: Path, days: int = MAX_AGE_DAYS) -> dict:
     url = clip.get("url") or f"https://www.youtube.com/watch?v={clip['id']}"
     # Audio when the site offers it separately (YouTube); otherwise the smallest file that has
     # sound (a Twitch clip or a TikTok is one muxed video).
@@ -116,7 +151,7 @@ def fetch(channel: str, clip: dict, workdir: Path) -> dict:
                        "-f", "bestaudio/worst[acodec!=none]/best",
                        "-o", str(workdir / f"{clip['id']}.%(ext)s"), url], timeout=1800)
     info = json.loads(out.strip().splitlines()[-1])
-    cutoff = (datetime.now(timezone.utc) - timedelta(days=MAX_AGE_DAYS)).strftime("%Y%m%d")
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y%m%d")
     upload = info.get("upload_date") or ""
     audio = next((p for p in workdir.glob(f"{clip['id']}.*")
                   if p.suffix not in (".json", ".part", ".ytdl")), None)
@@ -170,12 +205,16 @@ def main() -> int:
     sources = [s for s in SOURCES if not args.channels or s["folder"] in args.channels]
     if not args.dry_run:
         publish_source_list()
-    cutoff = (datetime.now(timezone.utc) - timedelta(days=MAX_AGE_DAYS)).strftime("%Y%m%d")
+    state = load_state()
+    listed = state.setdefault("listedAt", {})
     fetched = failed = 0
     with tempfile.TemporaryDirectory(prefix="yt-inbox-") as tmp:
         workdir = Path(tmp)
         for source in sources:
             channel = source["folder"]
+            started = datetime.now(timezone.utc)
+            days = window_days(listed.get(channel, ""), started)
+            cutoff = (started - timedelta(days=days)).strftime("%Y%m%d")
             try:
                 clips = uploads(source)
                 have = already_uploaded(channel)
@@ -188,7 +227,8 @@ def main() -> int:
             # One day of slack: YouTube's listing date is approximate. fetch() checks the exact date.
             slack = (datetime.strptime(cutoff, "%Y%m%d") - timedelta(days=1)).strftime("%Y%m%d")
             fresh = [c for c in new if not c["date"] or c["date"] >= slack]
-            log(f"{channel}: {len(clips)} recent, {len(new)} new, {len(fresh)} inside {MAX_AGE_DAYS} days")
+            log(f"{channel}: {len(clips)} recent, {len(new)} new, {len(fresh)} inside {days} days")
+            channel_failed = False
             for clip in fresh:
                 if args.limit and fetched >= args.limit:
                     break
@@ -196,15 +236,21 @@ def main() -> int:
                     log(f"  would fetch {clip['id']} {clip['seconds']}s {clip['date'] or '?'} {clip['title'][:60]}")
                     continue
                 try:
-                    meta = fetch(channel, clip, workdir)
+                    meta = fetch(channel, clip, workdir, days)
                     if meta is None:
-                        log(f"  skipped {clip['id']}: uploaded more than {MAX_AGE_DAYS} days ago")
+                        log(f"  skipped {clip['id']}: uploaded more than {days} days ago")
                         continue
                     fetched += 1
                     log(f"  saved {clip['id']} {meta['seconds']}s {meta['title'][:60]}")
                 except Exception as exc:  # noqa: BLE001 - try the next clip
                     failed += 1
+                    channel_failed = True
                     log(f"  failed {clip['id']}: {str(exc)[:200]}")
+            # Only a channel whose every upload was fetched moves its watermark, so a failed or
+            # interrupted fetch is retried next time with the window still reaching back to it.
+            if not args.dry_run and not channel_failed and not args.limit:
+                listed[channel] = started.isoformat(timespec="seconds")
+                save_state(state)
     log(f"done: {fetched} fetched, {failed} failed")
     return 0 if failed == 0 else 1
 

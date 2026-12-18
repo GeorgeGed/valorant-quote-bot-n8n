@@ -44,3 +44,16 @@ def test_the_cloud_reads_the_list_the_mac_uploaded(tmp_path, monkeypatch):
     monkeypatch.delenv("VQD_CLIP_CHANNELS", raising=False)
     monkeypatch.setenv("VQD_YOUTUBE_INBOX", str(tmp_path))
     assert vs.folders() == ["FromTheMac"]
+
+
+def test_a_panel_source_is_listed_as_one(tmp_path, monkeypatch):
+    """Sentinels, 18 Dec 2026: a team podcast is never attributed from its titles."""
+    import json
+    import video_sources
+    cfg = tmp_path / "sources.json"
+    cfg.write_text(json.dumps({"sources": [
+        {"platform": "youtube", "handle": "AloneVal"},
+        {"platform": "youtube", "handle": "Sentinels", "panel": True}]}))
+    monkeypatch.setenv("VQD_VIDEO_SOURCES_FILE", str(cfg))
+    assert video_sources.panels() == {"Sentinels"}
+    assert video_sources.folders() == ["AloneVal", "Sentinels"]

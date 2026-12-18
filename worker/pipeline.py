@@ -145,6 +145,19 @@ def clip_gates_relaxed(stream_title: str | None) -> bool:
             and (stream_title or "").startswith("CURATED CLIP TOPIC:"))
 
 
+def panel_question(stream_title: str | None) -> str:
+    """The question a panel answer was given to (panel_answers.py puts it in the title), or ''.
+
+    It is transcript text, checked to name the speaker, so a lead-in may lean
+    on it: "on leaving Gentle Mates" is supported by "How did you go from
+    Gentlemates to Fnatic?" even when the answer only says "the management".
+    """
+    title = stream_title or ""
+    if not title.startswith("CURATED CLIP TOPIC:") or " | asked " not in title:
+        return ""
+    return title.split(" | asked ", 1)[1].split(":", 1)[-1].strip()
+
+
 def _note(rejections: dict[str, int], reason: str, quote: str = "",
           lead_in: str = "", samples: list | None = None) -> None:
     rejections[reason] = rejections.get(reason, 0) + 1
@@ -488,7 +501,9 @@ def extract_candidates(
                 _note(rejections, f"no_substance:{thin_why.split('(')[0].strip()}", match.verbatim_quote,
                       proposal.get("lead_in", ""), rejected_samples)
                 continue
-            over, over_why = lead_in_overreaches(proposal["lead_in"], match.verbatim_quote)
+            over, over_why = lead_in_overreaches(
+                proposal["lead_in"],
+                f"{match.verbatim_quote} {panel_question(stream_title)}".strip())
             if over:
                 _note(rejections, "lead_in_overreaches", match.verbatim_quote,
                       proposal.get("lead_in", ""), rejected_samples)

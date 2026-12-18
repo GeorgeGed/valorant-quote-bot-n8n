@@ -171,7 +171,11 @@ _VERB = (r"(?:on\b|talks?\b|talking\b|explains?\b|shares?\b|reveals?\b|"
          r"mentions?\b|claims?\b|confirms?\b|denies\b|jokes?\b|"
          r"clarifies\b|hints?\b|teases?\b|defends?\b|warns?\b|"
          r"doubles?\s+down\b|weighs?\s+in\b|questions?\b|"
-         r"predictions?\b|message\b|thoughts\b)")
+         r"predictions?\b|message\b|thoughts\b|"
+         # 18 Dec 2026, from that week's refusals: "Zikz Leaks The New Masterclass Roster",
+         # "Sliggy Makes Fun of Mini", "Sliggy Reaction to VCT Pacific and EMEA Kick OFF DRAW".
+         # Each is the named man talking on his own stream.
+         r"leaks?\b|makes?\s+fun\s+of\b|reactions?\s+to\b)")
 # The name is the token immediately before the verb, not whatever word happens
 # to sit there. A lazy ".{1,100}?" head read "ohnePixel Gives His Honest
 # Opinion on the NEW Champions Bundle" as a speaker called "Opinion", because
@@ -180,6 +184,15 @@ _VERB = (r"(?:on\b|talks?\b|talking\b|explains?\b|shares?\b|reveals?\b|"
 _TITLE_VERB = re.compile(
     r"^\s*(?:🚨\s*)?(?P<head>(?:[\w\.\-]+\s+){0,3}?"
     r"[@\w\.\-]{2,24})\s+" + _VERB, re.I)
+
+# THE SPEAKER IS NOT ALWAYS THE FIRST NAME IN THE TITLE.
+#
+# 18 Dec 2026: "Phantom or Vandal: Which Is Better? JohnQT Explains", "T1 TenZ's FIRST GAME BACK in
+# Pro Play! Shanks Reacts to T1 vs G2" and "PRIME TENZ IS BACK IN PRO! 34 KILLS on Omen | Shanks
+# REACTS to T1 vs YFP" were refused as naming nobody, because the verb rule only reads from the start
+# of the title. Each later piece of the title is read the same way, after the start has had its turn,
+# and two different people found that way is a refusal, not a choice.
+_SEGMENT = re.compile(r"\s*(?:[|!?:]+|\s[-\u2013\u2014]\s)\s*")
 
 # A compilation names more than one voice and cannot be attributed to one.
 #
@@ -419,6 +432,18 @@ def title_candidates(title: str) -> list[tuple[str, str, str]]:
     if trailing:
         offer(trailing.group("head"), "", "title-trailing")
 
+    for segment in _SEGMENT.split(text)[1:]:
+        later = _TITLE_VERB.match(segment)
+        if not later:
+            continue
+        head = later.group("head").strip()
+        if re.search(r"(?:&|\band\b)", head, re.I):
+            continue
+        team = _leading_team(head)
+        rest = [w for w in (head[len(team):] if team else head).split() if not _ROLE.match(w)]
+        if rest:
+            offer(rest[-1], team, "title-segment")
+
     colon = _TITLE_COLON.search(text)
     if colon:
         head = colon.group("head").strip()
@@ -576,10 +601,18 @@ def _best_title_subject(title: str) -> tuple[str, str, str]:
             return person.handle, "", "title-role-name"
 
     candidates = title_candidates(title)
+    resolved = []
     for name, team, basis in candidates:
         bare = name.lstrip("@")
-        if find_person(_canonical(bare)) or find_person(bare):
-            return bare, team, basis
+        person = find_person(_canonical(bare)) or find_person(bare)
+        if person:
+            resolved.append((person.handle.lower(), bare, team, basis))
+    if resolved:
+        handle, bare, team, basis = resolved[0]
+        later = {who for who, _b, _t, how in resolved if how == "title-segment"}
+        if basis == "title-segment" and len(later) > 1:
+            return "", "", ""  # two speakers named later in the title: no telling which
+        return bare, team, basis
     for name, team, basis in candidates:
         if name.startswith("@"):
             return name.lstrip("@"), team, basis

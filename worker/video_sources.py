@@ -19,6 +19,9 @@ owner     the ONE roster person who speaks on this source (their own channel).
           credits name the speaker (worker/clip_subject.py).
 folder    the bucket folder under youtube/ (derived; YouTube keeps the bare
           handle so the folders already in the bucket still match)
+panel     true for a source where several people talk on every upload (a team
+          podcast). Its titles are never read for a speaker: the upload is held
+          for per-answer attribution (worker/panel_answers.py), like a presser.
 
 VQD_CLIP_CHANNELS, when set, still overrides the folder list on either side.
 """
@@ -81,6 +84,11 @@ def folders() -> list[str]:
     if env:
         return [c.strip() for c in env.split(",") if c.strip()]
     return [s["folder"] for s in load()]
+
+
+def panels() -> set[str]:
+    """Folders whose every upload is several people talking (never attributed from the title)."""
+    return {s["folder"] for s in load() if s.get("panel")}
 
 
 def owners() -> dict[str, str]:

@@ -202,6 +202,17 @@ def test_mirrored_filler_phrases_are_still_stripped():
     assert "i mean" not in ed.strip_filler("i mean they played well").lower()
 
 
+def test_a_dropped_tag_question_leaves_a_statement_not_a_question():
+    """marteen, 18 Dec 2026: "we made the first Masters for them even, you know?" printed as
+    "for them even?". The question mark was the tag's; the sentence is a statement."""
+    out = ed.strip_filler("we made the first Masters for them even, you know? And they just left")
+    assert out == "we made the first Masters for them even. And they just left"
+    assert ed.strip_filler("they don't respect the players at all, you know?") == (
+        "they don't respect the players at all.")
+    # A comma-less "you know" is not a tag and keeps the old behaviour.
+    assert "?" not in ed.strip_filler("it was close, you know, really close")
+
+
 def test_meaningful_repetition_is_not_a_stutter():
     """'had had' and deliberate repeats must survive — this is verbatim text."""
     out = ed.strip_filler("we win this we win the series")
@@ -988,3 +999,11 @@ def test_scuba_needs_corroboration_because_it_is_a_real_word():
     out, _ = ed.repair_player_names(
         "scuba was popping off", "scuba was popping off and skuba is underrated")
     assert "skuba" in out
+
+
+def test_a_team_code_inside_a_longer_name_is_not_flagged_mid_word():
+    """18 Dec 2026: whisper's "GEN.G" came out as "GEN 🇰🇷.G" on a Sliggy card."""
+    text, _notes, _flagged = ed.annotate_teams_with_flags(
+        "Oh boy, we have another one here between T1, GEN.G.")
+    assert "GEN 🇰🇷.G" not in text
+    assert "T1 🇰🇷" in text
