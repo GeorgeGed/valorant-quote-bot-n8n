@@ -980,3 +980,38 @@ def test_one_panel_a_pass(tmp_path, monkeypatch):
 
     cc.main()
     assert done == ["p2"]                 # the newest upload first, and only one
+
+
+def test_a_failing_panel_does_not_lose_the_passs_other_cards(tmp_path, monkeypatch, capsys):
+    import json
+
+    single = {"id": "single1", "seconds": 120, "title": "FNS Plans Online Coaching",
+              "channel": "AloneVal", "position": 0}
+    batch = tmp_path / "c-clip-single1.json"
+    batch.write_text("{}")
+    monkeypatch.setattr(cc, "SEEN_PATH", tmp_path / "seen.json")
+    monkeypatch.setattr(cc, "WORK_DIR", tmp_path)
+    monkeypatch.setattr(cc, "recent_clips",
+                        lambda channel, *a, **k: [single] if channel == "AloneVal" else [_panel_clip()])
+    monkeypatch.setattr(cc.lw, "watched_logins", lambda: ["gofns"])
+    monkeypatch.setattr(cc, "process_clip", lambda *a, **k: (True, 3))
+
+    def boom(*a, **k):
+        raise RuntimeError("model unavailable")
+
+    monkeypatch.setattr(cc, "process_panel", boom)
+    monkeypatch.setattr(sys, "argv", ["clip_channels.py", "--channels", "AloneVal", "alotalksesports"])
+
+    assert cc.main() == 0
+    assert str(batch) in capsys.readouterr().out.splitlines()
+    seen = json.loads((tmp_path / "seen.json").read_text())
+    assert "panel123" not in seen and seen["single1"]["cards"] == 3
+
+
+def test_a_long_panel_is_not_started_without_time_to_transcribe_it(tmp_path, monkeypatch):
+    import time
+
+    monkeypatch.setattr(cc, "WORK_DIR", tmp_path)
+    monkeypatch.setattr(cc, "stage_inbox_audio", lambda *a: pytest.fail("not enough time"))
+    podcast = dict(_panel_clip(), seconds=3846)
+    assert cc.process_panel(podcast, "", "", time.monotonic() + 600) == (False, [], 0, {})

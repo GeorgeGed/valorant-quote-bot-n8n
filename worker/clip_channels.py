@@ -583,10 +583,14 @@ def process_panel(clip: dict, team: str, description: str, deadline: float
     picks up where this one stopped and pays for none of it again.
     """
     url = clip.get("url") or f"https://www.youtube.com/watch?v={clip['id']}"
-    if int(deadline - time.monotonic()) < PANEL_MIN_SECONDS:
+    transcript = WORK_DIR / f"n-clip-{clip['id']}.json"
+    # A transcription the deadline cuts off is paid for and thrown away, so one is only started
+    # with time to finish it: about a minute per eight minutes of audio (an hour took 5 min).
+    need = PANEL_MIN_SECONDS if transcript.is_file() else max(
+        PANEL_MIN_SECONDS, int(clip.get("seconds") or 0) // 8 + 240)
+    if int(deadline - time.monotonic()) < need:
         return False, [], 0, {}
     stage_inbox_audio(clip["id"], url)
-    transcript = WORK_DIR / f"n-clip-{clip['id']}.json"
     env = os.environ.copy()
     curated_title = curated_topic_title(clip["title"])
     if not transcript.is_file():
@@ -858,8 +862,12 @@ def main() -> int:
         log(f"  panel {clip['seconds']:>5}s  {clip['title'][:60]}")
         if args.dry_run:
             continue
-        done, batches, cards, summary = process_panel(
-            clip, entry["team"], entry["description"], deadline)
+        try:
+            done, batches, cards, summary = process_panel(
+                clip, entry["team"], entry["description"], deadline)
+        except Exception as exc:  # noqa: BLE001 - one panel must not lose this pass's other cards
+            log(f"    panel failed: {' '.join(str(exc).split())[:160]}; it waits for the next pass")
+            continue
         produced.extend(batches)
         total_cards += cards
         log(f"    {cards} card(s) from {len(batches)} answer(s)")
