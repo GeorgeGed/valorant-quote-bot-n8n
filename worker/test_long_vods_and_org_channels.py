@@ -351,7 +351,15 @@ def test_process_passes_the_shorter_section_to_run_batch(desk, monkeypatch):
 
     monkeypatch.setattr(live_watch.subprocess, "Popen", Done)
     assert live_watch.process("2962363715", "zikzlol") == (True, "")
-    assert seen["command"][-2:] == ["--section-duration", "18400"]
+    assert seen["command"][-4:] == ["--section-duration", "18400", "--timeout", "3600"]
+
+
+def test_step_time_limit_grows_with_the_section(monkeypatch):
+    monkeypatch.setenv("VQD_SECTION_SECONDS", "43200")
+    assert live_watch.step_timeout_seconds() == 7200      # a 12 h section: two hours a step
+    assert live_watch.step_timeout_seconds(11160) == 3600  # never under the old hour
+    monkeypatch.setenv("VQD_SECTION_SECONDS", "23400")
+    assert live_watch.step_timeout_seconds() == 3900
 
 
 def test_the_morning_deadline_is_today_in_london_and_only_before_it():

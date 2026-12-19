@@ -710,6 +710,18 @@ def section_seconds_before_deadline(now: datetime | None = None) -> int | None:
     return max(1800, fits)
 
 
+def step_timeout_seconds(section: int | None = None) -> int:
+    """run_batch's limit for each step (transcribe, then select), sized to the section.
+
+    It was a flat hour, which was enough for the 6.5 h sections every VOD used to stop at. A 12 h
+    section is not: on 19 Dec 2026 Zikz's 11.9 h stream (104,658 words) timed out in selection after
+    3600 s, and each retry cost another hour. Selection ran about 5 minutes a VOD hour and
+    transcription 4.4, so ten minutes an hour leaves twice the room.
+    """
+    seconds = section if section is not None else int(os.environ.get("VQD_SECTION_SECONDS", "23400"))
+    return max(3600, int(seconds / 3600 * 600))
+
+
 def process(vod_id: str, login: str) -> tuple[bool, str]:
     """Run the pipeline for one finished stream.
 
@@ -743,6 +755,7 @@ def process(vod_id: str, login: str) -> tuple[bool, str]:
         command += ["--section-duration", str(section)]
         log.info("%s VOD %s: reading at most %.1f h of it before the morning deadline; any rest waits "
                  "for the daytime cycle", login, vod_id, section / 3600)
+    command += ["--timeout", str(step_timeout_seconds(section))]
     proc = subprocess.Popen(
         command,
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
