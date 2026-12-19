@@ -58,6 +58,15 @@ DECK_TTL_DAYS = int(os.environ.get("VQD_DECK_TTL_DAYS", "7"))
 # request body, {"overrides":{"timeout":"21600s"}}, which ends by 11:30, well before the 14:00 cycle. The
 # daytime cycles keep the job's 3h25m.
 LAST_VOD_START = os.environ.get("VQD_LAST_VOD_START", "07:45")
+# The morning run used to look at Twitch once, at about 05:40, and build the deck from what had finished
+# by then: a stream that ended at 06:10 waited for the 14:00 cycle and the next day's deck. George, 19 Dec
+# 2026: "finish it at 7am GMT and then make sure it's ready by 9am". So the run looks again every this
+# many minutes and keeps working until LAST_VOD_START (07:00 in the job), then builds the deck. 0 turns
+# the loop off (a midday rebuild, which should not wait for a morning that has passed).
+MORNING_POLL_MINUTES = float(os.environ.get("VQD_MORNING_POLL_MINUTES", "10"))
+# After the loop, the YouTube pass runs again for uploads since the first one, unless the last VOD has
+# already run this far past LAST_VOD_START: the deck comes first.
+SECOND_YOUTUBE_PASS_LATEST_MINUTES = 20
 
 
 # The job's disk dies with the execution, so the desk's memory lives on a mounted bucket and is
@@ -324,6 +333,44 @@ def drain_everything(until: datetime | None = None) -> dict:
             "still_queued": len(left.get("queue", [])), "failed": len(left.get("failed", []))}
 
 
+def keep_polling(client) -> dict:
+    """Look for streams that have just ended and work them, until LAST_VOD_START (London).
+
+    One look at 05:40 missed every stream that ended between then and the deck. A poll is a catch-up
+    (VODs that finished unseen, and the unread rest of long ones) and a live check (who went offline);
+    whatever it queues is drained at once. With nothing to do it sleeps MORNING_POLL_MINUTES. No VOD
+    starts after LAST_VOD_START, so the deck follows the last one.
+    """
+    london = ZoneInfo("Europe/London")
+    hour, minute = (int(part) for part in LAST_VOD_START.split(":"))
+    polls = processed = 0
+    if MORNING_POLL_MINUTES <= 0:
+        return {"polls": 0, "processed": 0, "off": True}
+    worked = True
+    while True:
+        now = datetime.now(london)
+        cutoff = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+        if now >= cutoff:
+            break
+        if not worked:
+            time.sleep(min(MORNING_POLL_MINUTES * 60, (cutoff - now).total_seconds()))
+            if datetime.now(london) >= cutoff:
+                break
+        state = lw.load_state()
+        try:
+            lw.catch_up(client, state)
+            lw.tick(client, state, 0)
+        except Exception as exc:  # noqa: BLE001 - one failed look must not cost the deck
+            log.warning("morning poll failed: %s", exc)
+        polls += 1
+        drained = drain_everything()
+        processed += int(drained.get("processed") or 0)
+        worked = bool(drained.get("processed"))
+    log.info("morning polling: %d look(s), %d VOD(s) processed, stopped at %s London",
+             polls, processed, LAST_VOD_START)
+    return {"polls": polls, "processed": processed}
+
+
 def youtube_pass() -> dict:
     """Clips from the YouTube channels, cut from audio the Mac fetched.
 
@@ -393,6 +440,13 @@ def run(publish_only: bool = False, deliver_only: bool = False) -> dict:
         summary["cycle"] = {k: (len(v) if isinstance(v, list) else v) for k, v in cycle.items()}
         summary["youtube"] = youtube_pass()
         summary["drain"] = drain_everything()
+        summary["morning"] = keep_polling(client)
+        if summary["morning"].get("polls"):
+            hour, minute = (int(part) for part in LAST_VOD_START.split(":"))
+            now = datetime.now(ZoneInfo("Europe/London"))
+            latest = now.replace(hour=hour, minute=minute, second=0, microsecond=0) + timedelta(
+                minutes=SECOND_YOUTUBE_PASS_LATEST_MINUTES)
+            summary["youtube_again"] = youtube_pass() if now < latest else {"skipped": "deck first"}
         # The night's transcripts and cards go to the bucket before the deck build, which is the step that can
         # run out the clock. A failed checkpoint must not cost the deck, so it only logs.
         try:

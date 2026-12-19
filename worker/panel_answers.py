@@ -814,6 +814,18 @@ def cut_span(span: dict, words: list[dict], url: str, title: str, transcript: di
     return out, payload
 
 
+def video_stem(url: str) -> str:
+    """The recording's part of a batch name: the YouTube id, or "tw" + the Twitch VOD id.
+
+    A Twitch VOD has no "v=". Without its own branch every Twitch VOD's answers shared the stem
+    "httpswwwtwitchtv", so one VOD's answer could pass for another's already-cut batch.
+    """
+    twitch = re.search(r"twitch\.tv/videos/(\d+)", url or "")
+    if twitch:
+        return f"tw{twitch.group(1)}"
+    return re.sub(r"[^A-Za-z0-9_-]", "", (url or "").rsplit("v=", 1)[-1])[:16] or "video"
+
+
 def run(url: str, transcript_path: Path, title: str, channel: str, description: str = "",
         upload_date: str = "", work: Path | None = None, env: dict | None = None, *,
         team: str = "", diar: Path | None = None, second_pass: bool = True,
@@ -863,7 +875,7 @@ def run(url: str, transcript_path: Path, title: str, channel: str, description: 
     env["MAX_QUOTES_PER_VOD"] = env.get("VQD_CLIP_MAX_QUOTES", "30")
     uploaded = iso_upload_date(upload_date) if upload_date else ""
     now = datetime.now(timezone.utc).isoformat()
-    video = re.sub(r"[^A-Za-z0-9_-]", "", url.rsplit("v=", 1)[-1])[:16] or "video"
+    video = video_stem(url)
     for span in spans:
         stem = f"{video}-{span['who']}-{int(span['answerStart'])}"
         done = work / f"c-clip-{stem}.json"

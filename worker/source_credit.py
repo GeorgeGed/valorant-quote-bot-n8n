@@ -56,6 +56,8 @@ INTERVIEW_SHOWS = {
     # A team's own show (18 Dec 2026): the guests are the speakers, the show is
     # the source George names on the card.
     "sentinels": "Sentinels Podcast",
+    # twitch.tv/sentinels (19 Dec 2026): the org's own broadcast, credited by text like the podcast.
+    "sentinels twitch": "Sentinels Stream",
 }
 
 # Channels that re-upload other people's streams. The streamer gets the credit.

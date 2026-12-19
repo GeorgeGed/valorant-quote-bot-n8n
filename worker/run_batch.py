@@ -135,12 +135,21 @@ class Job:
         return f"https://www.twitch.tv/videos/{self.vod_id}"
 
     @property
+    def section_tag(self) -> str:
+        """"-s23400" for a later section of a long VOD, "" for the opening one.
+
+        A VOD longer than one section is read as several jobs. Each needs its own transcript, cards and
+        lock: with one name per VOD, the second section's cards overwrote the first's.
+        """
+        return f"-s{int(self.section_start)}" if int(self.section_start or 0) > 0 else ""
+
+    @property
     def transcript(self) -> Path:
-        return WORK_DIR / f"n-{self.login}-{self.vod_id}.json"
+        return WORK_DIR / f"n-{self.login}-{self.vod_id}{self.section_tag}.json"
 
     @property
     def cards(self) -> Path:
-        return WORK_DIR / f"c-{self.login}-{self.vod_id}.json"
+        return WORK_DIR / f"c-{self.login}-{self.vod_id}{self.section_tag}.json"
 
     @property
     def lock_path(self) -> Path:
@@ -157,7 +166,7 @@ class Job:
         """
         lock_dir = Path.home() / "vqd-data" / "locks"
         lock_dir.mkdir(parents=True, exist_ok=True)
-        return lock_dir / f"job-{self.login}-{self.vod_id}.lock"
+        return lock_dir / f"job-{self.login}-{self.vod_id}{self.section_tag}.lock"
 
 
 def run_step(args: list[str], label: str, timeout: int) -> tuple[bool, str]:
@@ -197,6 +206,10 @@ def prefetch_audio(job: Job, timeout_seconds: int) -> tuple[bool, str]:
     from audio import AudioError, _cached_audio, download_audio
 
     url = job.url
+    # A transcript that already covers the window needs no audio: process() skips straight to
+    # selection. Fetching it anyway spent bandwidth and memory-backed disk on nothing.
+    if transcript_covers_window(job.transcript, job):
+        return True, "transcript already saved"
     if _cached_audio(url, job.section_start, job.section_duration):
         return True, "cached"
     import tempfile
@@ -242,9 +255,12 @@ def transcript_covers_window(path: Path, job: Job) -> bool:
     # A requested interval is not proof that every chunk inside it succeeded.
     # In particular, accepting a full-duration metadata record whose first
     # words begin at the old 30-minute boundary recreates the johnqt miss.
-    if ("chunkFailures" not in data
-            or not isinstance(data.get("chunkFailures"), list)
-            or data["chunkFailures"]):
+    # pipeline.py writes the failure COUNT (an int); an older format wrote a list. Either way only zero
+    # failures is proof. Accepting only the list meant no transcript ever counted as cached: a VOD whose
+    # selection step failed was downloaded and transcribed again from scratch.
+    failures = data.get("chunkFailures")
+    if ("chunkFailures" not in data or isinstance(failures, bool)
+            or not isinstance(failures, (int, list)) or failures):
         return False
     words = data.get("words")
     if not isinstance(words, list):
@@ -467,6 +483,12 @@ def main() -> int:
     signal.signal(signal.SIGTERM, _shutdown)
     signal.signal(signal.SIGINT, _shutdown)
     atexit.register(_shutdown)
+    args = parse_args()
+    jobs = jobs_from_args(args)
+    return _run(args, jobs)
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--hours", type=float, default=30)
     parser.add_argument("--limit", type=int, default=0, help="max VODs")
@@ -487,25 +509,37 @@ def main() -> int:
                         help="download audio into the shared cache, then exit; "
                              "never loads MLX")
     parser.add_argument("--vods", nargs="*", default=[],
-                        help="explicit login:vod_id pairs instead of a scan")
+                        help="explicit login:vod_id pairs instead of a scan; login:vod_id@seconds "
+                             "starts that VOD's section at that second")
     parser.add_argument("--section-start", type=int, default=0)
-    parser.add_argument("--section-duration", type=int, default=23400,
+    # The default is the job's VQD_SECTION_SECONDS, like Job's own. A fixed 23400 here overrode it for
+    # every VOD the watcher sent (it passes no duration), so the job's 12 hours never applied and every
+    # stream stopped at 6.5 h: on 19 Dec 2026 7.4 h of Sliggy's 13.9 h watch party was never read.
+    parser.add_argument("--section-duration", type=int,
+                        default=int(os.environ.get("VQD_SECTION_SECONDS", "23400")),
                         help="seconds of audio to transcribe per VOD "
-                             "(default 6.5h — opening through a full watchparty)")
-    args = parser.parse_args()
+                             "(default VQD_SECTION_SECONDS, else 6.5h)")
+    return parser.parse_args(argv)
 
+
+def jobs_from_args(args: argparse.Namespace) -> list[Job]:
     if args.vods:
         jobs = []
         for spec in args.vods:
             login, _, vod = spec.partition(":")
+            vod, _, at = vod.partition("@")
+            start = int(at) if at.isdigit() else args.section_start
             if login and vod:
-                jobs.append(Job(login, vod, args.section_start, args.section_duration))
+                jobs.append(Job(login, vod, start, args.section_duration))
     else:
         jobs = jobs_from_scan(args.hours, args.limit, args.per_streamer)
         for job in jobs:
             job.section_start = args.section_start
             job.section_duration = args.section_duration
+    return jobs
 
+
+def _run(args: argparse.Namespace, jobs: list[Job]) -> int:
     if not jobs:
         print("nothing to process")
         return 0

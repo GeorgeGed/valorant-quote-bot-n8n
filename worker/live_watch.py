@@ -81,6 +81,19 @@ SETTLE_MINUTES = 10
 # not send me anything that is over 36 hours old", so this is the outer edge of what may ship.
 CATCH_UP_HOURS = int(os.environ.get("VQD_CATCH_UP_HOURS", "30"))
 
+# ORG CHANNELS: several people talk on them, so the channel never makes the speaker.
+#
+# George, 19 Dec 2026: add twitch.tv/sentinels, "an org channel where several people talk". Its VODs
+# (the SEN City Classic broadcast: casters, hosts, players) are credited answer by answer from text
+# alone, as the team panels are (panel_answers): a name said to or by the speaker, resolving to one
+# player in the room the title names. Never by voice or looks; a passage nobody is named in makes no
+# card. A player's channel that relays the same broadcast is skipped, not read as his own stream.
+ORG_CHANNELS = frozenset(
+    c.strip().lower() for c in os.environ.get("VQD_ORG_CHANNELS", "sentinels").split(",") if c.strip())
+ORG_PANEL_MINUTES = float(os.environ.get("VQD_ORG_PANEL_MINUTES", "120"))
+# A relay starts within this many seconds of the org broadcast and ends with it (or carries its title).
+RELAY_SLACK_SECONDS = 180
+
 # A transient download failure should not lose a night, but retrying forever
 # would burn the budget on a VOD Twitch has deleted.
 MAX_ATTEMPTS = 3
@@ -689,6 +702,13 @@ def process(vod_id: str, login: str) -> tuple[bool, str]:
     so two downloads of s0m's stream ran at once and the run failed. This is
     the same shape as the orphaned-ffmpeg bug in audio.py, in a second place.
     """
+    if login.lower() in ORG_CHANNELS:
+        return process_org_vod(vod_id, login)
+    relay = org_relay(vod_id, login)
+    if relay:
+        log.info("%s VOD %s is a %s — skipped: that broadcast is credited by text on its own channel",
+                 login, vod_id, relay)
+        return False, relay
     log.info("processing %s (%s)", login, vod_id)
     proc = subprocess.Popen(
         [sys.executable, str(WORKER / "run_batch.py"),
@@ -752,9 +772,175 @@ def process(vod_id: str, login: str) -> tuple[bool, str]:
     return False, "transient"
 
 
+def org_relay(vod_id: str, login: str) -> str:
+    """"relay of sentinels 2962593692" when this VOD carries an org channel's broadcast, else "".
+
+    On 19 Dec 2026 zellsis's channel carried the SEN City Classic with the same title, the same start
+    second and the same length as twitch.tv/sentinels. Read as his own stream, every caster's line
+    would have been credited to him. A failed check never costs the VOD: it is processed as before.
+    """
+    if not ORG_CHANNELS or login.lower() in ORG_CHANNELS or "@" in str(vod_id):
+        return ""
+    cid, secret = os.getenv("TWITCH_CLIENT_ID"), os.getenv("TWITCH_CLIENT_SECRET")
+    if not cid or not secret:
+        return ""
+    try:
+        client = TwitchClient(cid, secret)
+        video = client.get_video(str(vod_id))
+        if video is None:
+            return ""
+        start = video.created_at
+        end = start + timedelta(seconds=video.duration_seconds or 0)
+        for org in sorted(ORG_CHANNELS):
+            for other in recent_vods(client, org, limit=10):
+                o_start = datetime.fromisoformat(str(other["created_at"]).replace("Z", "+00:00"))
+                o_end = o_start + timedelta(seconds=parse_duration(other.get("duration", "")) or 0)
+                same_title = (str(other.get("title") or "").strip().lower()
+                              == (video.title or "").strip().lower() != "")
+                if (abs((o_start - start).total_seconds()) <= RELAY_SLACK_SECONDS
+                        and (same_title or abs((o_end - end).total_seconds()) <= RELAY_SLACK_SECONDS)):
+                    return f"relay of {org} {other['id']}"
+    except Exception as exc:  # noqa: BLE001 - the check must never cost the VOD
+        log.warning("could not check %s VOD %s against the org channels: %s", login, vod_id, exc)
+    return ""
+
+
+def record_clip_batches(paths: list) -> None:
+    """Put batches in the clip log, where the deck reads clip and panel batches from."""
+    if not paths:
+        return
+    fresh = load_state()
+    stamp = datetime.now(timezone.utc).isoformat()
+    fresh["clipLog"] = _prune_clip_log(fresh.get("clipLog", [])) + [
+        {"path": str(p), "at": stamp} for p in paths]
+    save_state(fresh)
+
+
+def process_org_vod(vod_id: str, login: str) -> tuple[bool, str]:
+    """An org channel's VOD, credited answer by answer from text alone. Returns (finished, reason).
+
+    The channel never makes the speaker (ORG_CHANNELS). The VOD goes through the team-panel path:
+    transcribe it, find the passages a name hands to someone, verify the name resolves to one player
+    in the room the title names, and cut each answer as that player's batch. Every answer batch is
+    logged as soon as it is cut, so a pass the budget stops still ships what it found, and the next
+    pass resumes from the saved transcript and proposals without paying for them again.
+    """
+    vod = str(vod_id).partition("@")[0]
+    cid, secret = os.getenv("TWITCH_CLIENT_ID"), os.getenv("TWITCH_CLIENT_SECRET")
+    if not cid or not secret:
+        log.error("%s VOD %s: no Twitch credentials to read the title", login, vod)
+        return False, "transient"
+    try:
+        video = TwitchClient(cid, secret).get_video(vod)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("%s VOD %s: could not read it from Twitch: %s", login, vod, exc)
+        return False, "transient"
+    if video is None:
+        return False, "not publicly viewable"
+    from clip_channels import process_panel
+    clip = {"id": f"tw{vod}", "url": f"https://www.twitch.tv/videos/{vod}", "title": video.title,
+            # Not the bare login: "sentinels" is the Sentinels Podcast to the credit line.
+            "channel": f"{login.lower()} twitch", "seconds": int(video.duration_seconds or 0),
+            "uploadDate": video.created_at.strftime("%Y%m%d")}
+    log.info("processing %s (%s) as an org channel: speakers from text only", login, vod)
+    deadline = time.monotonic() + ORG_PANEL_MINUTES * 60
+    try:
+        finished, batches, cards, summary = process_panel(clip, "", "", deadline)
+    except Exception as exc:  # noqa: BLE001 - logged; the next pass resumes
+        log.error("%s VOD %s: org pass failed: %s", login, vod, exc)
+        return False, "transient"
+    record_clip_batches(batches)
+    log.info("%s VOD %s: %d answer batch(es), %d card(s) this pass; %s", login, vod,
+             len(batches), cards, summary)
+    return (True, "") if finished else (False, "transient")
+
+
+def _section_name(prefix: str, login: str, vod_key: str) -> Path:
+    vod, _, start = str(vod_key).partition("@")
+    tag = f"-s{int(start)}" if start.isdigit() and int(start) > 0 else ""
+    return WORK_DIR / f"{prefix}-{login}-{vod}{tag}.json"
+
+
 def batch_for(login: str, vod_id: str) -> Path:
-    """Where run_batch writes this VOD's cards."""
-    return WORK_DIR / f"c-{login}-{vod_id}.json"
+    """Where run_batch writes this VOD's cards.
+
+    `vod_id` may be a section key, "2961986448@23400": the part of a long VOD that starts at that
+    second, written as c-<login>-<vod>-s23400.json like run_batch.Job names it.
+    """
+    return _section_name("c", login, vod_id)
+
+
+def transcript_for(login: str, vod_id: str) -> Path:
+    """Where run_batch writes this VOD's (or section's) transcript."""
+    return _section_name("n", login, vod_id)
+
+
+# A section that came back this close to full may have more VOD after it. The transcript's hours are
+# measured audio to four decimals, so two minutes is slack enough: zikz's 11h55m watch party in a 12-hour
+# section is not full, Sliggy's 13.9 h one in a 6.5-hour section is.
+SECTION_FULL_SLACK_SECONDS = 120
+
+
+def next_section_key(login: str, vod_key: str) -> str | None:
+    """The queue key for the rest of a VOD whose section was read to the end, else None.
+
+    One section is VQD_SECTION_SECONDS long (12 h in the cloud). A longer stream used to stop there with
+    nothing said: the rest was never fetched. A transcript that covers its whole section is the sign
+    there may be more, and the next section starts where it ended. A VOD that ends exactly at the
+    boundary costs one empty fetch, which is skipped as "nothing to fetch".
+    """
+    try:
+        data = json.loads(transcript_for(login, vod_key).read_text(encoding="utf-8"))
+        start = float(data.get("sectionStart") or 0)
+        asked = float(data.get("sectionDuration") or 0)
+        covered = float(data.get("processedHours") or 0) * 3600
+    except (OSError, ValueError, TypeError, AttributeError):
+        return None
+    if asked <= 0 or covered < asked - SECTION_FULL_SLACK_SECONDS:
+        return None
+    return f"{str(vod_key).partition('@')[0]}@{int(start + asked)}"
+
+
+def queue_next_section(state: dict, login: str, vod_key: str) -> str | None:
+    """Queue the rest of a long VOD once. Returns the new key, or None."""
+    key = next_section_key(login, vod_key)
+    if not key:
+        return None
+    known = {e.get("vod") for name in ("processed", "skipped", "queue", "failed")
+             for e in state.get(name, [])}
+    if key in known:
+        return None
+    state.setdefault("queue", []).append({
+        "login": login, "vod": key, "queuedAt": datetime.now(timezone.utc).isoformat()})
+    log.info("%s VOD %s filled its section — queued the rest as %s",
+             login, str(vod_key).partition("@")[0], key)
+    return key
+
+
+def queue_unread_sections(state: dict, hours: float | None = None) -> list[str]:
+    """Queue the unread rest of every recent VOD that filled its section.
+
+    Before 19 Dec 2026 every Twitch VOD stopped at 6.5 h, whatever the job asked for (run_batch's own
+    default overrode VQD_SECTION_SECONDS). This finds those, and any VOD longer than a section since.
+    """
+    window = CATCH_UP_HOURS if hours is None else hours
+    floor = datetime.now(timezone.utc) - timedelta(hours=window)
+    added = []
+    for entry in list(state.get("processed", [])):
+        try:
+            when = datetime.fromisoformat(entry.get("at", ""))
+        except ValueError:
+            continue
+        if when.tzinfo is None:
+            when = when.replace(tzinfo=timezone.utc)
+        if when < floor or str(entry.get("login", "")).lower() in ORG_CHANNELS:
+            continue
+        key = queue_next_section(state, entry.get("login", ""), str(entry.get("vod", "")))
+        if key:
+            added.append(key)
+    if added:
+        save_state(state)
+    return added
 
 
 def deck_fingerprint(deck: Path) -> str:
@@ -1746,8 +1932,9 @@ def catch_up(client: TwitchClient, state: dict) -> list[str]:
                 continue
             pending.append((login, vod_id))
 
+    sections = queue_unread_sections(state)
     if not pending:
-        return []
+        return [e["login"] for e in state.get("queue", []) if e.get("vod") in sections]
 
     log.info("catch-up: %d unprocessed VOD(s) from the last %dh",
              len(pending), CATCH_UP_HOURS)
@@ -1836,6 +2023,9 @@ def process_with_retry(vod_id: str, login: str, state: dict) -> bool:
         # Clear any earlier failure for this VOD.
         state["failed"] = [f for f in state.get("failed", [])
                            if f.get("vod") != vod_id]
+        # A stream longer than one section: the rest goes in the queue now, not never.
+        if login.lower() not in ORG_CHANNELS:
+            queue_next_section(state, login, vod_id)
         save_state(state)
         return True
 
