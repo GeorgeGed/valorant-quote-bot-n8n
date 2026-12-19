@@ -32,7 +32,9 @@ import pytest
 WORKER = Path(__file__).parent
 sys.path.insert(0, str(WORKER))
 
+import importlib  # noqa: E402
 import clip_channels as cc  # noqa: E402
+import clip_subject  # noqa: E402
 import live_watch as lw  # noqa: E402
 
 
@@ -208,7 +210,35 @@ def test_single_speaker_editorial_title_variants_name_the_speaker(title, expecte
 def test_the_channel_itself_is_never_the_speaker():
     """Descriptions link the clipper's own channels; those are not speakers."""
     for channel in cc.CHANNELS:
-        assert channel.lower() in cc.NOT_A_SPEAKER
+        if not clip_subject.channel_owner(channel):
+            assert channel.lower() in cc.NOT_A_SPEAKER
+
+
+def test_a_pros_own_channel_still_names_him_on_a_clippers_upload(monkeypatch):
+    """19 Dec 2026: pros' own YouTube channels (TenZ, tarik, Zellsis...) became sources.
+    Their names must stay speakers everywhere else: "Credits: twitch.tv/zellsis" on a clip
+    channel, and "TenZ on ..." in a clipper's title. Every source name used to be treated
+    as an uploader, which would have refused both."""
+    monkeypatch.setenv("VQD_CLIP_CHANNELS", "Ping0Valo,AloneVal,TenZ,tarik,Zellsis")
+    monkeypatch.setenv("VQD_CHANNEL_OWNERS", "TenZ=TenZ;tarik=tarik;Zellsis=Zellsis")
+    fresh = importlib.reload(cc)
+    try:
+        for channel in ("TenZ", "tarik", "Zellsis"):
+            assert channel.lower() not in fresh.NOT_A_SPEAKER
+            assert channel.lower() not in clip_subject.uploader_handles("Ping0Valo")
+        assert {"ping0valo", "aloneval"} <= fresh.NOT_A_SPEAKER
+        assert clip_subject.resolve("Ping0Valo", "TenZ On T1's New Roster", "").handle == "TenZ"
+        assert clip_subject.resolve("Ping0Valo", "Tarik Reacts To LOUD Signing Cortezia",
+                                    "").handle == "tarik"
+        s = clip_subject.resolve("AloneVal", "Zellsis On KC",
+                                 "Credits: https://www.twitch.tv/zellsis")
+        assert s.handle == "Zellsis" and s.verified
+        # On his own channel the owner is the speaker.
+        assert clip_subject.resolve("TenZ", "Trying out something new", "").handle == "TenZ"
+    finally:
+        monkeypatch.delenv("VQD_CLIP_CHANNELS")
+        monkeypatch.delenv("VQD_CHANNEL_OWNERS")
+        importlib.reload(cc)
 
 
 def test_the_editor_supplied_channels_are_the_fast_lane_in_order():

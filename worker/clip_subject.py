@@ -271,7 +271,11 @@ def uploader_handles(channel: str, channels: list[str] | None = None) -> set[str
     """
     from clip_channels import CHANNELS
 
-    names = list(channels if channels is not None else CHANNELS)
+    # A source with an owner is that pro's own channel: his name means the speaker, not the
+    # person who uploaded someone else's clip. Without this, adding TenZ's channel as a source
+    # (19 Dec 2026) refused every clipper's "TenZ on ..." and every credit to twitch.tv/tenz.
+    names = [name for name in (channels if channels is not None else CHANNELS)
+             if not channel_owner(name)]
     if channel:
         names.append(channel)
     out: set[str] = set()

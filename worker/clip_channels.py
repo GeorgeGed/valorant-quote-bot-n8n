@@ -175,8 +175,12 @@ MAX_CLIP_SECONDS = int(os.environ.get("VQD_MAX_CLIP_SECONDS", "1200"))
 CREDIT_TWITCH = re.compile(r"twitch\.tv/([A-Za-z0-9_]+)", re.I)
 CREDIT_YOUTUBE = re.compile(r"youtube\.com/@([A-Za-z0-9_-]+)", re.I)
 
-# Channel self-references that are not the speaker.
-NOT_A_SPEAKER = {c.lower() for c in CHANNELS} | {"ris3v", "aloneval"}
+# Channel self-references that are not the speaker. A pro's own channel (a source with an
+# owner, config/video_sources.json) is the opposite: its name IS a speaker, so a clipper's
+# "Credits: https://www.twitch.tv/zellsis" still names Zellsis after his own channel became a
+# source on 19 Dec 2026.
+NOT_A_SPEAKER = ({c.lower() for c in CHANNELS if not clip_subject.channel_owner(c)}
+                 | {"ris3v", "aloneval"})
 
 # Compilation titles explicitly name more than one voice. The credits only name
 # the host stream, so processing these would silently attribute everyone to the
