@@ -805,6 +805,80 @@ def org_relay(vod_id: str, login: str) -> str:
     return ""
 
 
+# A streamer's channel can carry an org broadcast under his own commentary. On 19 Dec 2026 a quarter of
+# Sliggy's "SEN vs LOUD | SEN CITY Classic" VOD was word for word the twitch.tv/sentinels broadcast, 13
+# minutes behind it: casters, the desk, interviews. His title names no watch party, so nothing marked it.
+# The org's own transcript is text evidence of whose words those are, and they are not his: a quote that
+# shares this share of its five-word runs with a recent org broadcast makes no card. Measured the same
+# day: none of 1,000 forty-word stretches of Sliggy's other watch party reached 10%.
+ECHO_RUN_WORDS = 5
+ECHO_SHARE = 0.2
+
+
+def _echo_words(text: str) -> list[str]:
+    return [w for w in (re.sub(r"[^a-z0-9']", "", t.lower()) for t in (text or "").split()) if w]
+
+
+def broadcast_runs(max_age_hours: float | None = None) -> set:
+    """Every five-word run in the recent org broadcast transcripts (n-clip-tw<vod>.json)."""
+    floor = time.time() - (DECK_MAX_AGE_HOURS if max_age_hours is None else max_age_hours) * 3600
+    runs: set = set()
+    for path in WORK_DIR.glob("n-clip-tw*.json"):
+        try:
+            if path.stat().st_mtime < floor:
+                continue
+            words = json.loads(path.read_text(encoding="utf-8")).get("words") or []
+        except (OSError, ValueError, AttributeError):
+            continue
+        tokens = _echo_words(" ".join(str(w.get("text", "")) for w in words if isinstance(w, dict)))
+        runs.update(tuple(tokens[i:i + ECHO_RUN_WORDS]) for i in range(len(tokens) - ECHO_RUN_WORDS + 1))
+    return runs
+
+
+def echo_share(text: str, runs: set) -> float:
+    tokens = _echo_words(text)
+    mine = [tuple(tokens[i:i + ECHO_RUN_WORDS]) for i in range(len(tokens) - ECHO_RUN_WORDS + 1)]
+    return sum(1 for r in mine if r in runs) / len(mine) if mine else 0.0
+
+
+def drop_broadcast_echo(batches: list[Path], folder: Path) -> list[Path]:
+    """The batches, with every streamer quote that is an org broadcast's words taken out.
+
+    Only streamer batches (c-<login>-<vod>) are read; clip and panel batches (c-clip-) are left alone,
+    the org's own answers among them. A batch that loses a quote is copied, never edited in place.
+    """
+    runs = broadcast_runs()
+    if not runs:
+        return batches
+    out = []
+    for batch in batches:
+        if not batch.name.startswith("c-") or batch.name.startswith("c-clip-"):
+            out.append(batch)
+            continue
+        try:
+            payload = json.loads(batch.read_text(encoding="utf-8"))
+            quotes = list(payload.get("quotes") or [])
+        except (OSError, ValueError, AttributeError):
+            out.append(batch)
+            continue
+        kept = [q for q in quotes
+                if echo_share(str(q.get("verbatimQuote") or ""), runs) < ECHO_SHARE]
+        if len(kept) == len(quotes):
+            out.append(batch)
+            continue
+        dropped = len(quotes) - len(kept)
+        log.info("%s: %d quote(s) dropped — the words are an org broadcast's, not the streamer's",
+                 batch.name, dropped)
+        payload["quotes"] = kept
+        payload["warnings"] = list(payload.get("warnings") or []) + [
+            f"{dropped} quote(s) dropped: word for word an org broadcast this channel carried"]
+        folder.mkdir(parents=True, exist_ok=True)
+        copy = folder / batch.name
+        copy.write_text(json.dumps(payload), encoding="utf-8")
+        out.append(copy)
+    return out
+
+
 def record_clip_batches(paths: list) -> None:
     """Put batches in the clip log, where the deck reads clip and panel batches from."""
     if not paths:
@@ -1683,6 +1757,10 @@ def build_deck(
 
     data = Path.home() / "vqd-data" / "batches"
     data.mkdir(parents=True, exist_ok=True)
+    try:
+        batches = drop_broadcast_echo(batches, data / f"{tag}-echo")
+    except Exception as exc:  # noqa: BLE001 - the filter must never cost the deck
+        log.warning("broadcast echo check failed; the deck goes ahead without it: %s", exc)
     merged = data / f"{tag}.json"
     enriched = data / f"{tag}-full.json"
     deck = Path(destination) if destination is not None \

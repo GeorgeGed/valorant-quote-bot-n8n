@@ -280,3 +280,32 @@ def test_morning_run_keeps_polling_until_the_last_start(monkeypatch):
 def test_morning_polling_is_off_for_a_midday_rebuild(monkeypatch):
     monkeypatch.setattr(nightly, "MORNING_POLL_MINUTES", 0.0)
     assert nightly.keep_polling(object())["polls"] == 0
+
+
+# ---------------------------------------------------------------- org broadcast audio on a streamer's channel
+
+BROADCAST = ("and that is a massive round for sentinels they take the lead on lotus heading into the "
+             "half the economy is broken for loud now and they have to save the next one")
+
+
+def test_a_streamer_quote_that_is_the_org_broadcast_makes_no_card(desk, monkeypatch):
+    words = [{"text": w, "start": i, "end": i + 0.5} for i, w in enumerate(BROADCAST.split())]
+    (desk / "n-clip-tw2962593692.json").write_text(json.dumps({"words": words}))
+    batch = desk / "c-sliggytv-2962603654.json"
+    mine = "honestly I think I would have played that round completely differently, I would never force"
+    batch.write_text(json.dumps({"streamer": "sliggytv", "quotes": [
+        {"verbatimQuote": "That is a massive round for Sentinels. They take the lead on Lotus heading into the half."},
+        {"verbatimQuote": mine}]}))
+    panel = desk / "c-clip-tw2962593692-OXY-10.json"
+    panel.write_text(json.dumps({"quotes": [{"verbatimQuote": BROADCAST}]}))
+    out = live_watch.drop_broadcast_echo([batch, panel], desk / "echo")
+    assert out[1] == panel                       # the org's own answers are never touched
+    assert out[0] == desk / "echo" / batch.name  # a copy; the batch on disk is unchanged
+    assert [q["verbatimQuote"] for q in json.loads(out[0].read_text())["quotes"]] == [mine]
+    assert len(json.loads(batch.read_text())["quotes"]) == 2
+
+
+def test_no_org_broadcast_means_no_change(desk):
+    batch = desk / "c-sliggytv-1.json"
+    batch.write_text(json.dumps({"quotes": [{"verbatimQuote": BROADCAST}]}))
+    assert live_watch.drop_broadcast_echo([batch], desk / "echo") == [batch]
