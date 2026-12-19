@@ -1771,6 +1771,37 @@ def deck_card_count(tag: str) -> int:
     return rendered_deck_counts(DECK_DIR / f"{tag}.html")[0]
 
 
+# THE MORNING DECK HAS A TIME TO BE READY BY, NOT ONLY A LIMIT TO DIE AT.
+#
+# George, 19 December 2026: "finish it at 7am GMT and then make sure it's ready by 9am". Enriching
+# takes 5-23 seconds a card, so the 270-card deck of 14 December finished at 08:45, after the 08:35
+# page refresh, and an enrich step past its limit was killed with no deck at all. So the step is
+# told when to stop taking cards (enrich_cards.py --stop-at): always ENRICH_STOP_MARGIN before its
+# own limit, and on the morning run (PROCESS_DEADLINE set) at VQD_DECK_ENRICH_STOP, London time,
+# which leaves the render (20-354s on the decks of 11-19 December) and the upload before the 08:35
+# refresh. Never less than ENRICH_MIN_SECONDS of enriching, so a late start still makes a deck.
+ENRICH_STOP_MARGIN = 300
+ENRICH_MIN_SECONDS = 1200
+DECK_ENRICH_STOP = os.environ.get("VQD_DECK_ENRICH_STOP", "")
+
+
+def enrich_stop_at(limit: float | None, now: float | None = None) -> float:
+    """Unix time the enrich step stops taking new cards."""
+    now = time.time() if now is None else now
+    stop = now + (limit or 3600) - ENRICH_STOP_MARGIN
+    if PROCESS_DEADLINE is None or not DECK_ENRICH_STOP:
+        return stop
+    try:
+        hours, minutes = (int(part) for part in DECK_ENRICH_STOP.split(":"))
+    except ValueError:
+        log.warning("VQD_DECK_ENRICH_STOP=%r is not HH:MM — ignored", DECK_ENRICH_STOP)
+        return stop
+    local = ZoneInfo("Europe/London")
+    day = PROCESS_DEADLINE.astimezone(local).date()
+    clock = datetime(day.year, day.month, day.day, hours, minutes, tzinfo=local).timestamp()
+    return min(stop, max(clock, now + ENRICH_MIN_SECONDS))
+
+
 def build_deck(
         tag: str, batches: list[Path] | None = None,
         destination: Path | None = None, *,
@@ -1861,6 +1892,12 @@ def build_deck(
         name = Path(str(step[1])).name
         limit = step_timeouts.get(name)
         started = time.time()
+        if name == "enrich_cards.py":
+            stop = enrich_stop_at(limit, started)
+            # Before --transcripts, whose nargs="*" would swallow anything after it.
+            step = [*step[:5], "--stop-at", f"{stop:.0f}", *step[5:]]
+            log.info("deck step enrich_cards.py stops taking cards at %s",
+                     datetime.fromtimestamp(stop, ZoneInfo("Europe/London")).strftime("%H:%M"))
         try:
             done = subprocess.run([str(a) for a in step],
                                   capture_output=True, text=True, env=build_env,

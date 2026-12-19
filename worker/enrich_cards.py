@@ -27,6 +27,7 @@ import json
 import re
 import requests
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -844,6 +845,9 @@ def main() -> int:
     parser.add_argument("--transcripts", nargs="*", default=[],
                         help="transcript JSON (glob ok) — enables the voice "
                              "attribution check")
+    parser.add_argument("--stop-at", type=float, default=0.0,
+                        help="Unix time: cards not reached by then are left out "
+                             "of this deck (the input is best-first)")
     args = parser.parse_args()
 
     data = json.loads(Path(args.batch).read_text(encoding="utf-8"))
@@ -901,6 +905,21 @@ def main() -> int:
 
     done = 0
     for index, card in enumerate(cards, 1):
+        # A DECK THAT IS LATE IS A DECK HE CANNOT USE, AND ONE PAST ITS LIMIT IS NO DECK.
+        #
+        # George, 19 December 2026: "make sure it's ready by 9am". This loop takes 5-23s a card, so
+        # the 270-card deck of 14 December took 53 minutes here and finished at 08:45, and a deck
+        # past the step's limit was killed whole ("no deck tonight"). The cards arrive best-first
+        # (collect_batches sorts by score), so when time runs out the weakest are the ones left out,
+        # and the deck goes out with everything enriched so far.
+        if args.stop_at and time.time() >= args.stop_at:
+            left = cards[index - 1:]
+            names = sorted({speaker_handle(c) for c in left})
+            print(f"\ntime is up: the last {len(left)} of {len(cards)} cards (lowest ranked) "
+                  f"are left out of this deck so it is ready on time: "
+                  f"{', '.join(names)[:300]}", flush=True)
+            del cards[index - 1:]
+            break
         speaker = speaker_handle(card)
         skip_images = args.resume and card.get("imagesComplete")
 
