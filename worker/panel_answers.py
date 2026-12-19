@@ -56,6 +56,7 @@ ROSTER = Path(os.environ.get("EDITORIAL_CONFIG_DIR", str(REPO / "config" / "edit
 # that the floor changed hands without anyone being named.
 MAX_GAP_SECONDS = float(os.environ.get("VQD_PANEL_MAX_GAP", "45"))
 MAX_ANSWER_SECONDS = float(os.environ.get("VQD_PANEL_MAX_ANSWER", "300"))
+SECOND_PASS_MIN_WORDS = int(os.environ.get("VQD_PANEL_SECOND_PASS_MIN_WORDS", "150"))
 # Diarization: a different anonymous voice for this many words in a row ends the answer.
 TAKEOVER_WORDS = int(os.environ.get("VQD_PANEL_TAKEOVER_WORDS", "12"))
 # A card whose words are more than this share another voice is vetoed.
@@ -502,6 +503,28 @@ def handover_cut(words: list[dict], start: int, end: int, members: list[Member],
     return end
 
 
+# A name followed by one of these, with no comma or question mark between, is the subject of a
+# sentence about him ("Benji is", "Benji said", "Benji's flex"), not somebody being spoken to.
+_ABOUT_NEXT = {"is", "was", "isnt", "wasnt", "said", "says", "saying", "thinks", "thought", "has",
+               "had", "hasnt", "does", "did", "doesnt", "didnt", "will", "wont", "would", "can",
+               "cant", "could", "wants", "wanted", "told", "tells", "mentioned", "knows", "knew",
+               "plays", "played", "likes", "liked", "gets", "got", "also", "always", "never",
+               "just", "really", "s"}
+
+
+def said_about(words: list[dict], k: int) -> bool:
+    """Whether the name at words[k] is spoken about him rather than to him."""
+    raw = str(words[k].get("text") or "").strip()
+    if raw.rstrip("\"'\u201d\u2019)").endswith((",", "?", "!", ".", ":")):
+        return False                       # "Benji, ..." / "... Benji?" is said to him
+    if re.search(r"['\u2019]s$", raw, re.I):
+        return True                        # "Benji's flex", "Valyn's team"
+    if k + 1 < len(words):
+        nxt = re.sub(r"[^a-z]", "", str(words[k + 1].get("text") or "").lower())
+        return nxt in _ABOUT_NEXT
+    return False
+
+
 def verify(proposals: list[dict], words: list[dict], members: list[Member],
            labels: list[str | None], diar_dir: Path | None = None) -> tuple[list[dict], list[dict]]:
     """Proposals that pass every check, and the ones that did not with the reason."""
@@ -523,14 +546,24 @@ def verify(proposals: list[dict], words: list[dict], members: list[Member],
             drop("question words not found in the transcript")
             continue
         qs, qe = q
-        # The naming words must be IN the question, and must resolve to him alone.
-        named = None
-        asked_words = [t for w in words[max(0, qs - 2):qe + 2] for t in tokens(w["text"])]
-        for t in asked_words:
-            hit = resolve(t, members)
-            if hit is not None and hit.handle == m.handle:
-                named = t
+        # The naming words must be IN the question, and must resolve to him alone. A name said
+        # ABOUT him ("what Benji is saying is he wanted Kix") is somebody else talking about him:
+        # only a name said TO him hands him the floor.
+        named, about_him = None, False
+        for k in range(max(0, qs - 2), min(len(words), qe + 2)):
+            for t in tokens(words[k]["text"]):
+                hit = resolve(t, members)
+                if hit is not None and hit.handle == m.handle:
+                    if said_about(words, k):
+                        about_him = True
+                        continue
+                    named = t
+                    break
+            if named is not None:
                 break
+        if named is None and about_him:
+            drop("the question talks about him, not to him")
+            continue
         if named is None:
             # The speech model mangled the name ("for your violin" for "for you, Valyn").
             # A second transcription of the same seconds may have heard it: that reads
@@ -784,9 +817,14 @@ def cut_span(span: dict, words: list[dict], url: str, title: str, transcript: di
     # biggest reason I left" names no team, so the substance rail and the picker
     # both passed over marteen's Gentle Mates answer. The question rides in the
     # title, where the picker reads the topic; it is never part of the quote.
-    title = f"{title} | asked {span['who']}: {span['question'][:220]}"
+    # A stretch credited by the stream match answers no question.
+    if span.get("question"):
+        title = f"{title} | asked {span['who']}: {span['question'][:220]}"
     cmd = [sys.executable, str(WORKER / "pipeline.py"), url, "--streamer", span["who"],
            "--title", title, "--dry-run", "--from-transcript", str(sub_path), "--output", str(out)]
+    if span.get("basis") == "stream match" and os.environ.get("VQD_REACTION_CARDS", "1") == "1":
+        # A watch-party stretch: a judgement on a named player or team in the match is a take here.
+        env = {**env, "VQD_REACTION_CARDS": "1"}
     budget = left(float(os.environ.get("VQD_PANEL_SELECT_TIMEOUT", "600")))
     if budget < 60:
         return None, {}
@@ -804,7 +842,9 @@ def cut_span(span: dict, words: list[dict], url: str, title: str, transcript: di
         out.unlink(missing_ok=True)
         return None, {}
     payload = json.loads(out.read_text())
-    if second_pass and left(900) >= 60:
+    # The dense second pass reads a long answer again for takes the first pass left. A stretch of a
+    # few sentences has none to leave, and the second read doubled the cost of every short one.
+    if second_pass and len(span_words) >= SECOND_PASS_MIN_WORDS and left(900) >= 60:
         try:
             from clip_channels import second_pass as dense_pass
             payload["quotes"] = dense_pass(payload.get("quotes", []), url, span["who"], title,
@@ -826,10 +866,115 @@ def video_stem(url: str) -> str:
     return re.sub(r"[^A-Za-z0-9_-]", "", (url or "").rsplit("v=", 1)[-1])[:16] or "video"
 
 
+def _same_person(login: str, handle: str) -> bool:
+    """Whether a streamer login (the stream match's speaker) is this roster handle."""
+    if norm(login) == norm(handle):
+        return True
+    try:
+        from editorial import find_person
+        person = find_person(login)
+    except Exception:  # noqa: BLE001 - no roster, no match
+        person = None
+    return bool(person and norm(person.handle) == norm(handle))
+
+
+def stream_spans(words: list[dict], work: Path, upload_date: str, video: str) -> tuple[list[dict], dict]:
+    """Spans credited by the stream match (stream_match), and its counts for the funnel."""
+    import stream_match
+    found = stream_match.match(words, work, upload_date, video)
+    counts = {k: v for k, v in found.items() if k != "segments"}
+    counts["segments"] = len(found["segments"])
+    spans = []
+    for seg in found["segments"]:
+        a0, a1 = seg["a"]
+        at = round(words[a0]["start"], 2)
+        spans.append({"who": seg["login"], "team": "", "flag": "", "basis": "stream match",
+                      "named": "", "q": (a0, a0), "a": (a0, a1), "question": "", "questionAt": at,
+                      "answerStart": at, "answerEnd": round(words[a1 - 1]["end"], 2),
+                      "voice": None, "note": stream_match.note(seg),
+                      "vod": seg["vod"], "vodAt": round(seg["vodAt"], 1)})
+    return spans, counts
+
+
+_FLAG = re.compile("[\U0001F1E6-\U0001F1FF]{2}")
+
+
+def _phrases(text: str, size: int = 8) -> set[tuple[str, ...]]:
+    """8-word phrases, as collect_batches.phrase_shingles cuts them for its duplicate check."""
+    w = re.findall(r"[a-z0-9']+", (text or "").lower())
+    return {tuple(w[i:i + size]) for i in range(len(w) - size + 1)}
+
+
+def carried_cards(work: Path, login: str, vod: str, video: str) -> list[tuple[str, set]]:
+    """(where, phrases) for every card already cut from this streamer's VOD `vod`.
+
+    The streamer's own Twitch batch of that VOD, and other uploads' stream-match cards of it. A
+    compilation is cut from a broadcast the desk already reads, and several channels cut the same
+    moment: a card from it whose words are already a card is a repeat, not more content.
+    """
+    out = []
+    for path in [work / f"c-{login}-{vod}.json", *work.glob("c-clip-*.json")]:
+        if path.name.startswith(f"c-clip-{video}"):
+            continue
+        try:
+            data = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        is_twitch = not path.name.startswith("c-clip-")
+        if not is_twitch and str((data.get("streamSpan") or {}).get("vod")) != str(vod):
+            continue
+        where = f"{login}'s Twitch VOD {vod}" if is_twitch else f"another upload ({path.name[7:18]})"
+        for q in data.get("quotes") or []:
+            out.append((where, _phrases(q.get("verbatimQuote", ""))))
+    return out
+
+
+def twitch_cards(work: Path, login: str, lo: int, hi: int) -> list[tuple[str, set]]:
+    """(where, phrases) for every card in this streamer's own Twitch batches with a VOD id in [lo, hi]."""
+    out = []
+    for path in work.glob("c-*-*.json"):
+        m = re.match(r"^c-(?P<login>[a-z0-9_]+)-(?P<vod>\d{6,})\.json$", path.name, re.I)
+        if not m or path.name.startswith("c-clip-") or not lo <= int(m.group("vod")) <= hi:
+            continue
+        if not _same_person(m.group("login"), login):
+            continue
+        try:
+            data = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        for q in data.get("quotes") or []:
+            out.append((f"{m.group('login')}'s Twitch VOD {m.group('vod')}",
+                        _phrases(q.get("verbatimQuote", ""))))
+    return out
+
+
+def cross_check(named: list[dict], streamed: list[dict]) -> tuple[list[dict], list[dict], list[dict]]:
+    """Named answers the stream match does not contradict, the stream spans left, and the drops.
+
+    An answer whose words are in ANOTHER streamer's own VOD was that streamer talking, whatever name
+    was said before it ("Canezerra, what was that?" at the screen). A stream span inside an answer
+    the question already credits to the same man adds nothing, so the answer keeps it.
+    """
+    def overlaps(x: dict, y: dict) -> bool:
+        return min(x["a"][1], y["a"][1]) > max(x["a"][0], y["a"][0])
+
+    kept, dropped = [], []
+    for n in named:
+        other = next((s for s in streamed if overlaps(n, s) and not _same_person(s["who"], n["who"])), None)
+        if other:
+            dropped.append({"who": n["who"], "question_quote": n["question"],
+                            "dropped": f"the answer's words are in {other['who']}'s own VOD"})
+            continue
+        kept.append(n)
+    left = [s for s in streamed if not any(overlaps(s, n) for n in kept)]
+    return kept, left, dropped
+
+
 def run(url: str, transcript_path: Path, title: str, channel: str, description: str = "",
         upload_date: str = "", work: Path | None = None, env: dict | None = None, *,
         team: str = "", diar: Path | None = None, second_pass: bool = True,
-        proposals_path: Path | None = None, deadline: float | None = None) -> dict:
+        proposals_path: Path | None = None, deadline: float | None = None,
+        stream: bool = False, named: bool = True) -> dict:
     """Credit a recording answer by answer and cut one batch per answer.
 
     `team` makes it a team panel: only that team is in the room. With no `diar` (the cloud), only
@@ -837,30 +982,48 @@ def run(url: str, transcript_path: Path, title: str, channel: str, description: 
     already on disk is not cut again, so a run the deadline stops is finished by the next one
     without paying twice.
 
+    `stream` adds the stream match: a stretch whose words are in one streamer's own Twitch VOD and
+    in no other transcript the desk holds is credited to that streamer (stream_match). `named=False`
+    skips the named-question read, for compilations of watch parties, where a name said at the
+    screen is somebody watching, not a question put to him.
+
     Returns {"batches": new batch paths, "earlier": batches an earlier run wrote, "cards": cards in
-    the new batches, "proposed", "verified", "dropped", "vetoed", "complete"}.
+    the new batches, "proposed", "verified", "dropped", "vetoed", "complete", "stream"}.
     """
     env = dict(os.environ if env is None else env)
     work = Path(work or Path(transcript_path).parent)
     transcript = json.loads(Path(transcript_path).read_text())
     words = transcript["words"]
-    members = room(channel, title, description, only_team=team)
-    log.info("room: %d roster entries (%s)", len(members),
-             ", ".join(sorted({m.team for m in members if m.team})) or "none")
+    members = room(channel, title, description, only_team=team) if named else []
+    if named:
+        log.info("room: %d roster entries (%s)", len(members),
+                 ", ".join(sorted({m.team for m in members if m.team})) or "none")
     result = {"batches": [], "earlier": [], "cards": 0, "proposed": 0, "verified": [],
-              "dropped": [], "vetoed": [], "complete": True}
-    if not members or not words:
+              "dropped": [], "vetoed": [], "complete": True, "stream": {}}
+    if not words or (not members and not stream):
         return result
     labels = word_labels(words, diar)
 
-    model = env.get("OPENAI_QUOTE_MODEL", "gpt-5.4")
-    if proposals_path and Path(proposals_path).is_file():
-        proposals = json.loads(Path(proposals_path).read_text())
-    else:
-        proposals = propose(words, members, title, channel, env["OPENAI_API_KEY"], model)
-        if proposals_path:
-            Path(proposals_path).write_text(json.dumps(proposals, indent=1))
-    spans, dropped = verify(proposals, words, members, labels, diar)
+    proposals: list[dict] = []
+    spans: list[dict] = []
+    dropped: list[dict] = []
+    if members:
+        model = env.get("OPENAI_QUOTE_MODEL", "gpt-5.4")
+        if proposals_path and Path(proposals_path).is_file():
+            proposals = json.loads(Path(proposals_path).read_text())
+        else:
+            proposals = propose(words, members, title, channel, env["OPENAI_API_KEY"], model)
+            if proposals_path:
+                Path(proposals_path).write_text(json.dumps(proposals, indent=1))
+        spans, dropped = verify(proposals, words, members, labels, diar)
+    if stream:
+        streamed, result["stream"] = stream_spans(words, work, upload_date, video_stem(url))
+        spans, streamed, contradicted = cross_check(spans, streamed)
+        dropped += contradicted
+        log.info("stream match: %d stretch(es) credited (%s); %d runs shared with another source",
+                 len(streamed), ", ".join(sorted({s["who"] for s in streamed})) or "none",
+                 result["stream"].get("shared", 0))
+        spans = sorted(spans + streamed, key=lambda s: s["a"][0])
     result.update(proposed=len(proposals), verified=spans, dropped=dropped)
     log.info("answers: %d proposed, %d verified, %d dropped", len(proposals), len(spans), len(dropped))
     for d in dropped:
@@ -876,6 +1039,7 @@ def run(url: str, transcript_path: Path, title: str, channel: str, description: 
     uploaded = iso_upload_date(upload_date) if upload_date else ""
     now = datetime.now(timezone.utc).isoformat()
     video = video_stem(url)
+    jobs = []
     for span in spans:
         stem = f"{video}-{span['who']}-{int(span['answerStart'])}"
         done = work / f"c-clip-{stem}.json"
@@ -885,18 +1049,30 @@ def run(url: str, transcript_path: Path, title: str, channel: str, description: 
                 continue
         except (OSError, ValueError):
             pass
+        jobs.append((span, stem))
+
+    def cut(job: tuple[dict, str]) -> tuple[dict, Path | None, dict]:
+        span, stem = job
         if deadline is not None and deadline - time.monotonic() < 90:
-            result["complete"] = False
-            log.info("  budget spent: %s %ss and later answers wait for the next run",
-                     span["who"], span["answerStart"])
-            break
+            return span, None, {}
         path, payload = cut_span(span, words, url, curated, transcript, work, env, stem,
                                  second_pass=second_pass, deadline=deadline)
+        return span, path, payload
+
+    # Answers are independent, so they are cut a few at a time: one at a time, a compilation's
+    # dozen stretches took longer than a clip pass has.
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=max(1, int(env.get("VQD_PANEL_WORKERS", "4")))) as pool:
+        outcomes = list(pool.map(cut, jobs))
+    result.setdefault("repeats", [])
+    for span, path, payload in outcomes:
         if path is None:
             if deadline is not None and deadline - time.monotonic() < 90:
                 result["complete"] = False
-                break
+                log.info("  budget spent: %s %ss waits for the next run", span["who"], span["answerStart"])
             continue
+        carried = (carried_cards(work, span["who"], span["vod"], video)
+                   if span.get("vod") and os.environ.get("VQD_STREAM_REPEATS", "drop") == "drop" else [])
         kept = []
         for q in payload.get("quotes", []):
             why = foreign_voice(labels, words, float(q.get("startSeconds") or 0),
@@ -904,12 +1080,34 @@ def run(url: str, transcript_path: Path, title: str, channel: str, description: 
             if why:
                 result["vetoed"].append({"who": span["who"], "quote": q.get("verbatimQuote", ""), "why": why})
                 continue
-            q["panelAnswer"] = {"basis": span["basis"], "named": span["named"],
-                                "question": span["question"], "questionAt": span["questionAt"]}
-            q.setdefault("_warnings", []).append(
-                f"several speakers: credited because the question at "
-                f"{int(span['questionAt'] // 60)}:{int(span['questionAt'] % 60):02d} names him "
-                f"(\"{span['question'][:90]}\")")
+            # A watch-party line is a take because it names who it judges. One that names nobody
+            # ("He's a pro, man. He's good.") can be kept or dropped: VQD_REACTION_NEEDS_NAME=1
+            # drops it. Every named roster player or team carries a flag, so no flag, no name.
+            if (span.get("vod") and os.environ.get("VQD_REACTION_NEEDS_NAME") == "1"
+                    and not _FLAG.search(q.get("verbatimQuote", ""))):
+                result["vetoed"].append({"who": span["who"], "quote": q.get("verbatimQuote", ""),
+                                         "why": "a watch-party line that names no player or team"})
+                continue
+            mine = _phrases(q.get("verbatimQuote", ""))
+            repeat = next((where for where, other in carried if mine & other), None)
+            if repeat:
+                result["repeats"].append({"who": span["who"], "quote": q.get("verbatimQuote", ""),
+                                          "already": repeat})
+                log.info("  repeat dropped (already a card from %s): %s", repeat,
+                         q.get("verbatimQuote", "")[:80])
+                continue
+            if span.get("note"):
+                # How the speaker was established, on the card, so George can see it.
+                q["panelAnswer"] = {"basis": span["basis"], "vod": span.get("vod"),
+                                    "vodAt": span.get("vodAt")}
+                q.setdefault("_warnings", []).append(span["note"])
+            else:
+                q["panelAnswer"] = {"basis": span["basis"], "named": span["named"],
+                                    "question": span["question"], "questionAt": span["questionAt"]}
+                q.setdefault("_warnings", []).append(
+                    f"several speakers: credited because the question at "
+                    f"{int(span['questionAt'] // 60)}:{int(span['questionAt'] % 60):02d} names him "
+                    f"(\"{span['question'][:90]}\")")
             q["streamTitle"] = title
             q["sourceKind"] = "clip"
             q["clipChannel"] = channel
@@ -922,12 +1120,14 @@ def run(url: str, transcript_path: Path, title: str, channel: str, description: 
             kept.append(q)
         payload["quotes"] = kept
         payload["panelDone"] = True
+        if span.get("vod"):
+            payload["streamSpan"] = {"login": span["who"], "vod": span["vod"], "vodAt": span.get("vodAt")}
         path.write_text(json.dumps(payload, indent=1))
         result["batches"].append(str(path))
         result["cards"] += len(kept)
         log.info("  %s %s-%s: %d card(s)", span["who"], span["answerStart"], span["answerEnd"], len(kept))
-    log.info("wrote %d batch(es), %d card(s), %d vetoed", len(result["batches"]), result["cards"],
-             len(result["vetoed"]))
+    log.info("wrote %d batch(es), %d card(s), %d vetoed, %d repeat(s) dropped", len(result["batches"]),
+             result["cards"], len(result["vetoed"]), len(result["repeats"]))
     return result
 
 
@@ -946,6 +1146,9 @@ def main() -> int:
     ap.add_argument("--report", default="")
     ap.add_argument("--no-second-pass", action="store_true")
     ap.add_argument("--proposals", default="", help="reuse proposals saved by an earlier run")
+    ap.add_argument("--stream", action="store_true",
+                    help="also credit stretches found in one streamer's own VOD (stream_match)")
+    ap.add_argument("--no-named", action="store_true", help="skip the named-question read")
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
@@ -955,7 +1158,8 @@ def main() -> int:
                  args.upload_date, Path(args.out).parent, team=args.team,
                  diar=Path(args.diarization) if args.diarization else None,
                  second_pass=not args.no_second_pass,
-                 proposals_path=Path(args.proposals) if args.proposals else None)
+                 proposals_path=Path(args.proposals) if args.proposals else None,
+                 stream=args.stream, named=not args.no_named)
     Path(args.out).write_text(json.dumps({"vodUrl": args.url, "batches": result["batches"],
                                           "cards": result["cards"]}, indent=1))
     if args.report:

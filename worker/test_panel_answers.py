@@ -171,3 +171,66 @@ def test_run_stops_at_the_deadline_and_says_so(tmp_path, monkeypatch):
                     work=tmp_path, env={"OPENAI_API_KEY": "unused"}, team="FNATIC",
                     proposals_path=proposals, deadline=time.monotonic() + 10)
     assert result["complete"] is False and result["batches"] == []
+
+
+@pytest.mark.parametrize("question", [
+    "I mean, what Martin is saying is he wanted to leave,",
+    "Like Martin said, the project was not good enough.",
+    "Martin's thing was always the project, right?",
+])
+def test_a_name_said_about_him_does_not_hand_him_the_floor(question):
+    """Heretics, 18 Dec 2026: "I mean, what Benji is saying is he wanted Kix," credited the next
+    words to Benji. Somebody talking about him is not somebody asking him."""
+    words = words_of(" ".join([question, ANSWER]))
+    members = pa.room("x", "", "", roster=ROSTER, only_team="FNATIC")
+    spans, dropped = pa.verify([proposal(question_quote=question, answer_last_words="we can win it all.")],
+                               words, members, [None] * len(words))
+    assert not spans
+    assert dropped[0]["dropped"] == "the question talks about him, not to him"
+
+
+@pytest.mark.parametrize("question", [
+    "Martin, is it true you left because of the project?",
+    "And this question is for you, Martin. How did you go from Gentle Mates to Fnatic?",
+    "So what do you think about the project Martin?",
+])
+def test_a_name_said_to_him_still_credits(question):
+    words = words_of(" ".join([question, ANSWER]))
+    members = pa.room("x", "", "", roster=ROSTER, only_team="FNATIC")
+    spans, dropped = pa.verify([proposal(question_quote=question, answer_last_words="we can win it all.")],
+                               words, members, [None] * len(words))
+    assert spans and not dropped, dropped
+
+
+TAKE = "This is why I consider valyn one of the greatest smokes of all time bro"
+
+
+def _batch(path, quotes, **extra):
+    path.write_text(json.dumps({"quotes": [{"verbatimQuote": q} for q in quotes], **extra}))
+
+
+def test_carried_cards_are_the_vods_twitch_batch_and_other_uploads_of_it(tmp_path):
+    _batch(tmp_path / "c-shanks_ttv-2956917528.json", [TAKE])
+    _batch(tmp_path / "c-clip-AAAAAAAAAAA-shanks_ttv-100.json", ["Leviathan is insane bro I was watching them play today"],
+           streamSpan={"login": "shanks_ttv", "vod": "2956917528", "vodAt": 3.0})
+    _batch(tmp_path / "c-clip-BBBBBBBBBBB-shanks_ttv-5.json", ["a card from a different stream of his entirely here"],
+           streamSpan={"login": "shanks_ttv", "vod": "2950000000", "vodAt": 3.0})
+    got = pa.carried_cards(tmp_path, "shanks_ttv", "2956917528", "CCCCCCCCCCC")
+    assert sorted(w for w, _ in got) == ["another upload (AAAAAAAAAAA)", "shanks_ttv's Twitch VOD 2956917528"]
+    # the upload being cut never counts against itself
+    assert len(pa.carried_cards(tmp_path, "shanks_ttv", "2956917528", "AAAAAAAAAAA")) == 1
+    mine = pa._phrases("Sam, that's why. " + TAKE.replace("bro", "honestly"))
+    assert any(mine & other for _, other in got)
+
+
+def test_twitch_cards_read_his_vods_inside_the_window_only(tmp_path):
+    _batch(tmp_path / "c-shanks_ttv-2956917528.json", [TAKE])
+    _batch(tmp_path / "c-shanks_ttv-2900000000.json", [TAKE])
+    _batch(tmp_path / "c-sliggytv-2956917000.json", [TAKE])
+    got = pa.twitch_cards(tmp_path, "shanks_ttv", 2956000000, 2957000000)
+    assert [w for w, _ in got] == ["shanks_ttv's Twitch VOD 2956917528"]
+
+
+def test_a_flag_marks_a_named_player_or_team():
+    assert pa._FLAG.search("This is why I consider valyn 🇺🇸 one of the greatest")
+    assert not pa._FLAG.search("He's a pro, man. He's good. Dude, give him some time.")

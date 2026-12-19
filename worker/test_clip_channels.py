@@ -312,6 +312,7 @@ def test_multi_speaker_clip_is_skipped_before_credit_lookup(tmp_path, monkeypatc
         "position": 0,
     }
     monkeypatch.setattr(cc, "SEEN_PATH", tmp_path / "seen.json")
+    monkeypatch.setattr(cc, "MULTI_ATTRIBUTION", False)
     monkeypatch.setattr(cc, "recent_clips", lambda *a, **k: [clip])
     monkeypatch.setattr(
         cc,
@@ -329,6 +330,62 @@ def test_multi_speaker_clip_is_skipped_before_credit_lookup(tmp_path, monkeypatc
     assert cc.main() == 1
     seen = json.loads((tmp_path / "seen.json").read_text())
     assert "multiple speakers" in seen["multi123"]["skipped"]
+
+
+def test_multi_speaker_clip_is_credited_stretch_by_stretch(tmp_path, monkeypatch):
+    """George, 19 Dec 2026: "you are too strict". The compilation is no longer refused: it goes to
+    per-stretch attribution in compilation mode, and nothing resolves a single host for it."""
+    import json
+
+    clip = {"id": "multi456", "seconds": 600, "title": "Valorant Streamers React To SEN OXY UNREAL 4K",
+            "channel": "Ping0Valo", "position": 0}
+    calls = []
+
+    def fake_panel(c, team, description, deadline, mode=""):
+        calls.append((c["id"], team, mode))
+        return True, [], 0, {"speakers": [], "mode": mode}
+
+    monkeypatch.setattr(cc, "SEEN_PATH", tmp_path / "seen.json")
+    monkeypatch.setattr(cc, "MULTI_ATTRIBUTION", True)
+    monkeypatch.setattr(cc, "recent_clips", lambda *a, **k: [clip])
+    monkeypatch.setattr(cc, "process_panel", fake_panel)
+    monkeypatch.setattr(sys, "argv", ["clip_channels.py", "--channels", "Ping0Valo"])
+
+    cc.main()
+    assert calls == [("multi456", "", "compilation")]
+    seen = json.loads((tmp_path / "seen.json").read_text())
+    assert seen["multi456"]["login"] == "multi"
+
+
+@pytest.mark.parametrize("refusal,title,mode", [
+    ("multiple speakers named in title; attribution uncertain",
+     "Valorant Streamers React To SEN OXY UNREAL 4K Against LOUD", "compilation"),
+    ("multiple speakers named in title; attribution uncertain",
+     "TenZ is BACK! 37 Minutes of Unbelievable Moments from T1 vs G2", "compilation"),
+    ("multiple speakers named in title; attribution uncertain",
+     "Shanks & S0mcs CAN'T STOP TROLLING G2 (BOTH POV)", "compilation"),
+    # A compilation reacting to an interview: its words sit in every reactor's own VOD.
+    ("multiple speakers named in title; attribution uncertain",
+     "Valorant Streamers React To LOUD ERDE's HEARTBREAKING Interview", ""),
+    ("multiple speakers named in title; attribution uncertain",
+     "Sliggy & Zikz React To VCT Kickoff DRAW SHOW!", "conversation"),
+    ("multiple speakers named in title; attribution uncertain",
+     "Sliggy & Zikz React To TenZ's Interview", "named"),
+    ("nothing in the title names one identified speaker, and no credit marker names a source stream",
+     "The best clutch of the year?", "conversation"),
+    # Still refused: a reaction to another creator's video, and anything not about who speaks.
+    ("a reaction to another creator's video: their narration would be under this byline",
+     "FNS reacts to \"How far can FNS Team Masterclass Actually go?\"", ""),
+    ("duration", "Valorant Streamers React To SEN", ""),
+])
+def test_multi_mode(refusal, title, mode):
+    assert cc.multi_mode(refusal, title) == mode
+
+
+def test_multi_mode_off_refuses_as_before(monkeypatch):
+    monkeypatch.setattr(cc, "MULTI_ATTRIBUTION", False)
+    assert cc.multi_mode("multiple speakers named in title; attribution uncertain",
+                         "Valorant Streamers React To SEN OXY UNREAL 4K") == ""
 
 
 def test_ytdlp_failure_is_not_misread_as_empty_metadata(monkeypatch):
@@ -992,7 +1049,7 @@ def test_a_team_panel_is_credited_answer_by_answer_not_parked(tmp_path, monkeypa
     batch.write_text("{}")
     calls = []
 
-    def panel(item, team, description, deadline):
+    def panel(item, team, description, deadline, mode=""):
         calls.append((item["id"], team))
         return True, [batch], 2, {"proposed": 5, "answers": 1, "speakers": ["marteen"]}
 
@@ -1044,6 +1101,7 @@ def test_one_panel_a_pass(tmp_path, monkeypatch):
     clips = [dict(_panel_clip(), id=f"p{i}", uploadDate=f"2026121{i}") for i in range(3)]
     done = []
     monkeypatch.setattr(cc, "SEEN_PATH", tmp_path / "seen.json")
+    monkeypatch.setattr(cc, "PANELS_PER_RUN", 1)
     monkeypatch.setattr(cc, "recent_clips", lambda *a, **k: clips)
     monkeypatch.setattr(cc, "process_panel",
                         lambda item, *a, **k: done.append(item["id"]) or (True, [], 0, {}))
@@ -1051,6 +1109,20 @@ def test_one_panel_a_pass(tmp_path, monkeypatch):
 
     cc.main()
     assert done == ["p2"]                 # the newest upload first, and only one
+
+
+def test_several_panels_a_pass_newest_first(tmp_path, monkeypatch):
+    """George, 19 Dec 2026: "you are too strict". One panel a pass left most of them unread."""
+    clips = [dict(_panel_clip(), id=f"p{i}", uploadDate=f"2026121{i}") for i in range(3)]
+    done = []
+    monkeypatch.setattr(cc, "SEEN_PATH", tmp_path / "seen.json")
+    monkeypatch.setattr(cc, "recent_clips", lambda *a, **k: clips)
+    monkeypatch.setattr(cc, "process_panel",
+                        lambda item, *a, **k: done.append(item["id"]) or (True, [], 0, {}))
+    monkeypatch.setattr(sys, "argv", ["clip_channels.py", "--channels", "alotalksesports"])
+
+    cc.main()
+    assert cc.PANELS_PER_RUN >= 3 and done == ["p2", "p1", "p0"]
 
 
 def test_a_failing_panel_does_not_lose_the_passs_other_cards(tmp_path, monkeypatch, capsys):
@@ -1086,3 +1158,20 @@ def test_a_long_panel_is_not_started_without_time_to_transcribe_it(tmp_path, mon
     monkeypatch.setattr(cc, "stage_inbox_audio", lambda *a: pytest.fail("not enough time"))
     podcast = dict(_panel_clip(), seconds=3846)
     assert cc.process_panel(podcast, "", "", time.monotonic() + 600) == (False, [], 0, {})
+
+
+def test_a_clip_quote_already_carded_from_his_twitch_vod_is_a_repeat(tmp_path, monkeypatch):
+    import json
+    from datetime import datetime, timezone
+
+    take = "PRX are on a great side of the bracket and they will be loving that for sure"
+    (tmp_path / "n-sliggytv-2958067982.json").write_text(json.dumps({"words": []}))
+    (tmp_path / "c-sliggytv-2958067982.json").write_text(json.dumps({"quotes": [{"verbatimQuote": take}]}))
+    monkeypatch.setattr(cc, "WORK_DIR", tmp_path)
+    clip = {"id": "JKn4xOF0Go8", "title": "Sliggy Reaction to the Kickoff draw",
+            "uploadDate": datetime.now(timezone.utc).strftime("%Y%m%d")}
+    quotes = [{"verbatimQuote": take + "."},
+              {"verbatimQuote": "God, this bottom bracket is stacked, every game in the lower bracket is so good"}]
+    kept, repeats = cc.drop_twitch_repeats(quotes, clip, "sliggytv")
+    assert [q["verbatimQuote"][:3] for q in kept] == ["God"]
+    assert repeats[0][1] == "sliggytv's Twitch VOD 2958067982"

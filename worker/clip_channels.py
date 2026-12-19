@@ -84,13 +84,22 @@ WORK_DIR = Path(os.environ.get("VQD_WORK_DIR", "/tmp"))
 # 5: team panels are credited answer by answer (panel_answers: a question naming one person, or
 # the person naming himself; never voice), "The new FNATIC roster talks about..." reads as a team
 # panel, and the roster has Rob Moore. Skips stamped 4 inside the window are judged again.
-CLIP_POLICY_VERSION = 5
+#
+# 6: George, 18-19 Dec 2026: "you are missing like 90% of the content from the youtube videos ...
+# you are too strict". Videos refused for naming several people, or nobody, are no longer refused:
+# they are credited stretch by stretch from the text (multi_mode): a stretch whose words are in one
+# streamer's own Twitch VOD and in no other transcript (stream_match), and in conversations a
+# question that names the person answering. Skips stamped 5 inside the window are judged again.
+CLIP_POLICY_VERSION = 6
 
 # Per-answer attribution for panels (Sentinels' podcasts, press conferences, team interviews).
 # VQD_PANEL_ATTRIBUTION=0 parks them as before. One panel a pass, after the single-speaker clips,
 # because an hour-long podcast is about 20 minutes of work and $1.70 (18 Dec 2026).
 PANEL_ATTRIBUTION = os.environ.get("VQD_PANEL_ATTRIBUTION", "1") == "1"
-PANELS_PER_RUN = int(os.environ.get("VQD_PANELS_PER_RUN", "1"))
+PANELS_PER_RUN = int(os.environ.get("VQD_PANELS_PER_RUN", "6"))
+# Several-speaker videos the title cannot credit (compilations, reactions, two-person streams)
+# go to the same per-stretch path. VQD_MULTI_ATTRIBUTION=0 refuses them as before.
+MULTI_ATTRIBUTION = os.environ.get("VQD_MULTI_ATTRIBUTION", "1") == "1"
 PANEL_MIN_SECONDS = int(os.environ.get("VQD_PANEL_MIN_SECONDS", "480"))
 
 # Where clip state lives, so the same clip is never processed twice.
@@ -244,6 +253,97 @@ def topic_score(title: str) -> int:
 def curated_topic_title(title: str) -> str:
     clean = " ".join((title or "").split())[:240]
     return f"CURATED CLIP TOPIC: {clean}"
+
+
+# A compilation of watch parties: the names in its title are the players on screen, so a name
+# said in it is somebody watching, not a question put to him. Only the stream match credits it.
+COMPILATION_TITLE = re.compile(
+    r"\bstreamers?\b|\b\d+\s+(?:minutes?|mins?)\s+of\b|\bmoments\b|\bboth\s+pov\b|\bpovs?\b",
+    re.I)
+# What a reaction compilation reacts to. A match plays the casters on every watch party, so
+# their words are in several VODs and credit nobody. An interview, a video or a stream is
+# usually on ONE reactor's stream, where its words would pass for his: those stay refused.
+REACTS_TO_MEDIA = re.compile(
+    r"\breact(?:s|ing|ion|ions)?\s+to\b.{0,80}?\b(?:interviews?|comments?|videos?|podcasts?|"
+    r"streams?|tweets?|posts?|vlogs?|documentar(?:y|ies)|trailers?|speech|statements?|"
+    r"announcements?|messages?)\b", re.I)
+
+
+REACTION_TITLE = re.compile(r"\breact(?:s|ing|ion|ions)?\b|\bwatch\s*-?party\b|\bco-?stream", re.I)
+SHARED_AUDIO_SHARE = float(os.environ.get("VQD_SHARED_AUDIO_SHARE", "0.3"))
+
+
+def drop_shared_audio(quotes: list[dict], transcript: Path, clip: dict, login: str
+                      ) -> tuple[list[dict], int]:
+    """The quotes whose words are the speaker's own, and how many were not.
+
+    A quote goes when at least SHARED_AUDIO_SHARE of its words also sit in a transcript that is
+    not the speaker's own VOD (stream_match.shared_words). Text only: nothing listens to a voice.
+    """
+    if not quotes:
+        return quotes, 0
+    try:
+        import stream_match
+        from panel_answers import _same_person
+        words = json.loads(Path(transcript).read_text()).get("words") or []
+        flags = stream_match.shared_words(words, WORK_DIR, clip.get("uploadDate") or "", clip["id"],
+                                          lambda owner: _same_person(owner, login))
+    except Exception as exc:  # noqa: BLE001 - a failed check keeps the quotes, as before it existed
+        log(f"    shared-audio check failed ({' '.join(str(exc).split())[:120]}); quotes kept")
+        return quotes, 0
+    kept = []
+    for q in quotes:
+        lo, hi = float(q.get("startSeconds") or 0), float(q.get("endSeconds") or 0)
+        mine = [flags[i] for i, w in enumerate(words) if lo - 0.05 <= float(w.get("start") or 0) <= hi + 0.05]
+        if mine and sum(mine) / len(mine) >= SHARED_AUDIO_SHARE:
+            continue
+        kept.append(q)
+    return kept, len(quotes) - len(kept)
+
+
+def drop_twitch_repeats(quotes: list[dict], clip: dict, login: str) -> tuple[list[dict], list]:
+    """The quotes that are not already a card from the speaker's own Twitch VODs of that week."""
+    if not quotes:
+        return quotes, []
+    try:
+        import stream_match
+        from panel_answers import _phrases, twitch_cards
+        lo, hi = stream_match.vod_window(clip.get("uploadDate") or "", stream_match.newest_vod_id(WORK_DIR))
+        cards = twitch_cards(WORK_DIR, login, lo, hi)
+    except Exception as exc:  # noqa: BLE001 - a failed check keeps the quotes, as before it existed
+        log(f"    repeat check failed ({' '.join(str(exc).split())[:120]}); quotes kept")
+        return quotes, []
+    kept, repeats = [], []
+    for q in quotes:
+        mine = _phrases(q.get("verbatimQuote", ""))
+        where = next((w for w, other in cards if mine & other), None)
+        if where:
+            repeats.append((q, where))
+        else:
+            kept.append(q)
+    return kept, repeats
+
+
+def multi_mode(refusal: str, title: str) -> str:
+    """How a refused clip can still be credited from its text, or "" when it cannot.
+
+      "compilation"   watch-party compilations: the stream match only
+      "conversation"  everything else: a question naming who answers, and the stream match
+      "named"         a conversation reacting to an interview or a video: questions only, since
+                      that video's words sit in the reactor's own VOD and would pass for his
+
+    Only the two refusals about WHO is talking are reopened (several people named, or nobody).
+    A reaction to another creator's video stays refused, and so does a compilation reacting to
+    one: neither a name nor the stream match can tell that video's voice from the reactor's.
+    """
+    if not MULTI_ATTRIBUTION or not refusal:
+        return ""
+    if not (refusal.startswith("multiple speakers") or refusal.startswith("nothing in the title")):
+        return ""
+    media = bool(REACTS_TO_MEDIA.search(title or ""))
+    if COMPILATION_TITLE.search(title or ""):
+        return "" if media else "compilation"
+    return "named" if media else "conversation"
 
 
 def own_upload_title(title: str) -> str:
@@ -552,6 +652,21 @@ def process_clip(clip: dict, login: str, deadline: float,
             payload.get("quotes", []), url, login, curated_title, transcript,
             env, max(60, int(deadline - time.monotonic())))
 
+    # A reaction clip credited to one streamer carries what he was watching. Quotes made of words
+    # that are also in another streamer's VOD (the casters) or in another video (the interview he
+    # played) are not his, so they leave before the byline is set.
+    if REACTION_TITLE.search(clip.get("title") or ""):
+        payload["quotes"], gone = drop_shared_audio(payload.get("quotes", []), transcript, clip, login)
+        if gone:
+            log(f"    {gone} quote(s) dropped: their words are also in another VOD or video "
+                f"(the broadcast, or the video being reacted to)")
+    # A clip of a stream the desk reads repeats that stream's Twitch cards: those words were a
+    # card already, so the clip adds only what the Twitch pass did not take.
+    if os.environ.get("VQD_STREAM_REPEATS", "drop") == "drop":
+        payload["quotes"], repeats = drop_twitch_repeats(payload.get("quotes", []), clip, login)
+        for q, where in repeats:
+            log(f"    repeat dropped (already a card from {where}): {q.get('verbatimQuote', '')[:70]}")
+
     # Stamp the provenance. A clip's upload date is NOT the date the words
     # were said, and the credit line on a card must not imply otherwise.
     for quote in payload.get("quotes", []):
@@ -594,7 +709,7 @@ def process_clip(clip: dict, login: str, deadline: float,
     return True, len(payload.get("quotes", []))
 
 
-def process_panel(clip: dict, team: str, description: str, deadline: float
+def process_panel(clip: dict, team: str, description: str, deadline: float, mode: str = ""
                   ) -> tuple[bool, list[Path], int, dict]:
     """Transcribe a panel and credit it answer by answer. Returns (finished, new batches, cards, summary).
 
@@ -637,10 +752,14 @@ def process_panel(clip: dict, team: str, description: str, deadline: float
         url, transcript, clip["title"], clip["channel"], description,
         clip.get("uploadDate") or "", WORK_DIR, env, team=team,
         second_pass=os.environ.get("VQD_CLIP_SECOND_PASS") == "1",
-        proposals_path=WORK_DIR / f"p-clip-{clip['id']}.json", deadline=deadline - 30)
+        proposals_path=WORK_DIR / f"p-clip-{clip['id']}.json", deadline=deadline - 30,
+        stream=mode in ("compilation", "conversation"), named=mode != "compilation")
     speakers = sorted({s["who"] for s in result["verified"]})
     summary = {"proposed": result["proposed"], "answers": len(result["verified"]),
                "speakers": speakers, "earlierBatches": len(result["earlier"])}
+    if mode:
+        summary["mode"] = mode
+        summary["stream"] = result.get("stream") or {}
     return (bool(result["complete"]), [Path(b) for b in result["batches"]],
             int(result["cards"]), summary)
 
@@ -790,6 +909,14 @@ def main() -> int:
                     "skipped": reason, "policyVersion": CLIP_POLICY_VERSION}
                 continue
 
+            mode = "" if subject.handle else multi_mode(subject.refusal, clip["title"])
+            if mode:
+                # Several voices and no one name for them: each stretch is credited only where the
+                # text proves who said it (panel_answers with the stream match), the rest makes no card.
+                panel_queue.append({"clip": clip, "team": "", "mode": mode,
+                                    "description": meta.get("description") or ""})
+                continue
+
             if not subject.handle:
                 log(f"  skip ({subject.refusal}) {clip['title'][:44]}")
                 seen[clip["id"]] = {
@@ -884,7 +1011,7 @@ def main() -> int:
             continue
         try:
             done, batches, cards, summary = process_panel(
-                clip, entry["team"], entry["description"], deadline)
+                clip, entry["team"], entry["description"], deadline, mode=entry.get("mode", ""))
         except Exception as exc:  # noqa: BLE001 - one panel must not lose this pass's other cards
             log(f"    panel failed: {' '.join(str(exc).split())[:160]}; it waits for the next pass")
             continue
@@ -894,7 +1021,8 @@ def main() -> int:
         if not done:
             log("    not finished; the answers cut so far are kept and the rest wait")
             continue
-        seen[clip["id"]] = {"login": "panel", "speakers": summary.get("speakers", []),
+        seen[clip["id"]] = {"login": "multi" if entry.get("mode") else "panel",
+                            "speakers": summary.get("speakers", []),
                             "cards": cards, "panel": summary,
                             "at": datetime.now(timezone.utc).isoformat(),
                             "policyVersion": CLIP_POLICY_VERSION}

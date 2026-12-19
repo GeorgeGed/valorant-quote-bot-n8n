@@ -696,6 +696,27 @@ def build_prompt(
             "a source that does not hold it manufactures quotes; that is why "
             "this paragraph now pushes the other way."
         )
+        if os.environ.get("VQD_REACTION_CARDS") == "1":
+            # George, 18-19 Dec 2026: "you are missing like 90% of the content from the youtube
+            # videos ... you are too strict". Most of those minutes are compilations of watch
+            # parties, and the stream match proves each stretch is one streamer's own words. What
+            # was left out was the rule above that a moment is not a take: a streamer judging a
+            # NAMED player or team in the match he is watching is what these videos are made of.
+            parts.append(
+                "THIS IS ONE STREAMER'S LIVE REACTION, CUT INTO A YOUTUBE COMPILATION\n"
+                "A channel has already cut this moment out of the streamer's broadcast because "
+                "fans wanted it, and the words below are his own while he watches a pro match. "
+                "For this clip the rule above that a moment is not a take does NOT apply to a "
+                "named player or team: a judgement on a NAMED player or team in the match being "
+                "watched IS a take, even though it is about this series, and when the stretch holds "
+                "one, propose it: \"Honestly, Boaster's calling is the only reason they win these "
+                "close maps\", \"Why does Paper Rex look so lost on defense today?\", \"aspas has had "
+                "a quiet map, but that clutch is why he's the best duelist in the world\". It must "
+                "name the player or team (as said in the words) and say what he thinks of them. "
+                "Still reject a moment with no name and no judgement (\"oh my god what a shot\", "
+                "\"he's got four ults, they're gonna force here\"), chat, the stream, ranked and "
+                "skins. Copy the words exactly; never compose or tidy them."
+            )
         if os.environ.get("VQD_CLIP_GATES") == "dense":
             parts.append(
                 "THIS CLIP IS MOSTLY ANSWERS\n"
