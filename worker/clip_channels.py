@@ -246,6 +246,18 @@ def curated_topic_title(title: str) -> str:
     return f"CURATED CLIP TOPIC: {clean}"
 
 
+def own_upload_title(title: str) -> str:
+    """The title a pro's upload to his OWN channel is read under.
+
+    Not a curated clip: a clipper cuts the talking out of a stream, so the clip
+    gates relax ranked chatter, run-ons and claim-free lines (pipeline.
+    clip_gates_relaxed). A pro's own channel holds his whole videos, gameplay and
+    all, like his Twitch VOD, so it gets the Twitch gates and the ordinary prompt.
+    """
+    clean = " ".join((title or "").split())[:240]
+    return f"OWN CHANNEL UPLOAD: {clean}"
+
+
 def candidate_priority(entry: dict) -> tuple[int, int, int, int, int]:
     """Topic first, then speaker priority, source order, recency, and duration."""
     clip = entry.get("clip") or {}
@@ -505,7 +517,9 @@ def process_clip(clip: dict, login: str, deadline: float,
     env = os.environ.copy()
     env["MAX_PROPOSALS_PER_CHUNK"] = os.environ.get("VQD_CLIP_MAX_PROPOSALS", "30")
     env["MAX_QUOTES_PER_VOD"] = os.environ.get("VQD_CLIP_MAX_QUOTES", "30")
-    curated_title = curated_topic_title(clip["title"])
+    own_channel = bool(clip_subject.channel_owner(clip.get("channel", "")))
+    curated_title = (own_upload_title(clip["title"]) if own_channel
+                     else curated_topic_title(clip["title"]))
     steps = [
         ([sys.executable, str(WORKER / "pipeline.py"), url,
           "--streamer", login, "--title", curated_title,
@@ -531,7 +545,9 @@ def process_clip(clip: dict, login: str, deadline: float,
     except (OSError, ValueError):
         return False, 0
 
-    if os.environ.get("VQD_CLIP_SECOND_PASS") == "1":
+    # The second pass reads a clip again with the dense clip prompt; a pro's own upload is
+    # read once, under the Twitch rules, like his VOD.
+    if os.environ.get("VQD_CLIP_SECOND_PASS") == "1" and not own_channel:
         payload["quotes"] = second_pass(
             payload.get("quotes", []), url, login, curated_title, transcript,
             env, max(60, int(deadline - time.monotonic())))

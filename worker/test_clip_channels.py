@@ -646,6 +646,47 @@ def test_process_clip_passes_curated_topic_into_selection(tmp_path, monkeypatch)
     assert payload["quotes"][0]["clipTitle"] == clip["title"]
 
 
+def test_a_pros_own_upload_is_read_under_the_twitch_gates(tmp_path, monkeypatch):
+    """19 Dec 2026: TenZ's own channel holds whole videos, gameplay and all. The clip
+    relaxations (ranked chatter, run-ons, claim-free lines) and the dense second pass are
+    for clippers' cuts of the talking, so his uploads are read once, as a stream is."""
+    import json
+    import time
+
+    calls = []
+
+    class Result:
+        returncode = 0
+        stdout = ""
+        stderr = ""
+
+    def fake_run(cmd, **kwargs):
+        calls.append(cmd)
+        if "--output" in cmd:
+            Path(cmd[cmd.index("--output") + 1]).write_text(json.dumps({"quotes": [{
+                "verbatimQuote": "T1 is going to be scary next year", "streamTitle": ""}]}))
+        return Result()
+
+    monkeypatch.setattr(cc, "WORK_DIR", tmp_path)
+    monkeypatch.setattr(cc.subprocess, "run", fake_run)
+    monkeypatch.setenv("VQD_CHANNEL_OWNERS", "TenZ=TenZ")
+    monkeypatch.setenv("VQD_CLIP_SECOND_PASS", "1")
+    clip = {"id": "abcTenZ0001", "title": "Trying out something new", "channel": "TenZ"}
+
+    ok, cards = cc.process_clip(clip, "tenz", time.monotonic() + 300)
+    assert ok and cards == 1
+    assert len(calls) == 2                       # transcribe + select, no second pass
+    for cmd in calls:
+        title_arg = cmd[cmd.index("--title") + 1]
+        assert title_arg == "OWN CHANNEL UPLOAD: Trying out something new"
+    import pipeline
+    monkeypatch.setenv("VQD_CLIP_GATES", "relaxed")
+    assert pipeline.clip_gates_relaxed(cc.curated_topic_title(clip["title"]))
+    assert not pipeline.clip_gates_relaxed(calls[1][calls[1].index("--title") + 1])
+    payload = json.loads((tmp_path / "c-clip-abcTenZ0001.json").read_text())
+    assert payload["quotes"][0]["clipChannel"] == "TenZ"
+
+
 # ---------------------------------------------------------- the morning pass
 
 
