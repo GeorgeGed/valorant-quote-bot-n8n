@@ -3858,14 +3858,27 @@
     {
       "handle": "Jerrwin",
       "real_name": "Gurjiwan Gill",
-      "nationality": "IN",
-      "flag": "🇮🇳",
+      "nationality": "CA",
+      "flag": "🇨🇦",
       "flag_verified": true,
-      "role": "inactive",
+      "role": "player",
       "vlr_id": 34057,
-      "team": "",
+      "team": "YFP",
       "verified": true,
-      "aliases": []
+      "aliases": [],
+      "note": "Flag and team: Liquipedia's Jerrwin page (country Canada, team YFP, status Active), read 19 Dec 2026; val-desk's roster also has him 🇨🇦, flag_verified. The August seed had 🇮🇳."
+    },
+    {
+      "handle": "flyuh",
+      "real_name": "Xavier Carlson",
+      "nationality": "US",
+      "flag": "🇺🇸",
+      "flag_verified": true,
+      "role": "player",
+      "team": "YFP",
+      "verified": true,
+      "aliases": [],
+      "note": "Flag and team: Liquipedia's Flyuh page (country United States, team YFP, status Active), read 19 Dec 2026; val-desk's 19 Dec YFP news caption also has him 🇺🇸."
     },
     {
       "handle": "Zyto",
