@@ -93,6 +93,13 @@ ORG_CHANNELS = frozenset(
 ORG_PANEL_MINUTES = float(os.environ.get("VQD_ORG_PANEL_MINUTES", "120"))
 # A relay starts within this many seconds of the org broadcast and ends with it (or carries its title).
 RELAY_SLACK_SECONDS = 180
+# The morning run's work deadline (UTC), or None. nightly.run() sets it for the 05:30 run, so the deck is
+# built in time for the Quote Desk at 09:00 however late the last stream ended: a VOD started close to
+# the deadline reads only as much of itself as fits, and its section rule queues the rest for the
+# daytime cycle. MINUTES_PER_VOD_HOUR is fetch, transcription and selection together: on 19 Dec 2026
+# fetch and transcription took 3.3-4.4 minutes a VOD hour and selection 4.5, so 10 leaves room.
+PROCESS_DEADLINE: datetime | None = None
+MINUTES_PER_VOD_HOUR = float(os.environ.get("VQD_MINUTES_PER_VOD_HOUR", "10"))
 
 # A transient download failure should not lose a night, but retrying forever
 # would burn the budget on a VOD Twitch has deleted.
@@ -689,6 +696,20 @@ def _terminate_children(signum=None, frame=None) -> None:
         sys.exit(0)
 
 
+def section_seconds_before_deadline(now: datetime | None = None) -> int | None:
+    """How many seconds of a VOD can still be read before the morning deadline; None when a whole
+    section fits or there is no deadline. Never under half an hour: a run that started its last VOD
+    later than planned still reads something of it."""
+    if PROCESS_DEADLINE is None:
+        return None
+    now = now or datetime.now(timezone.utc)
+    minutes_left = (PROCESS_DEADLINE - now).total_seconds() / 60
+    fits = int(minutes_left / MINUTES_PER_VOD_HOUR * 3600)
+    if fits >= int(os.environ.get("VQD_SECTION_SECONDS", "23400")):
+        return None
+    return max(1800, fits)
+
+
 def process(vod_id: str, login: str) -> tuple[bool, str]:
     """Run the pipeline for one finished stream.
 
@@ -710,14 +731,20 @@ def process(vod_id: str, login: str) -> tuple[bool, str]:
                  login, vod_id, relay)
         return False, relay
     log.info("processing %s (%s)", login, vod_id)
+    command = [sys.executable, str(WORKER / "run_batch.py"),
+               "--workers", "1", "--vods", f"{login}:{vod_id}",
+               # Be explicit rather than inheriting a default. At 470 KB/s a 4-hour
+               # VOD needs ~26 minutes and a 6-hour one ~38; the old 20-minute
+               # default killed every download partway and retried it forever.
+               # johnqt and shahzam each burned three attempts on this.
+               "--download-timeout", str(DOWNLOAD_TIMEOUT_SECONDS)]
+    section = section_seconds_before_deadline()
+    if section is not None:
+        command += ["--section-duration", str(section)]
+        log.info("%s VOD %s: reading at most %.1f h of it before the morning deadline; any rest waits "
+                 "for the daytime cycle", login, vod_id, section / 3600)
     proc = subprocess.Popen(
-        [sys.executable, str(WORKER / "run_batch.py"),
-         "--workers", "1", "--vods", f"{login}:{vod_id}",
-         # Be explicit rather than inheriting a default. At 470 KB/s a 4-hour
-         # VOD needs ~26 minutes and a 6-hour one ~38; the old 20-minute
-         # default killed every download partway and retried it forever.
-         # johnqt and shahzam each burned three attempts on this.
-         "--download-timeout", str(DOWNLOAD_TIMEOUT_SECONDS)],
+        command,
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
         start_new_session=True,
     )
@@ -918,6 +945,9 @@ def process_org_vod(vod_id: str, login: str) -> tuple[bool, str]:
             "uploadDate": video.created_at.strftime("%Y%m%d")}
     log.info("processing %s (%s) as an org channel: speakers from text only", login, vod)
     deadline = time.monotonic() + ORG_PANEL_MINUTES * 60
+    if PROCESS_DEADLINE is not None:
+        deadline = min(deadline, time.monotonic()
+                       + (PROCESS_DEADLINE - datetime.now(timezone.utc)).total_seconds())
     try:
         finished, batches, cards, summary = process_panel(clip, "", "", deadline)
     except Exception as exc:  # noqa: BLE001 - logged; the next pass resumes

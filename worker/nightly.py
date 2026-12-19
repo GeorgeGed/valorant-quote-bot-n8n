@@ -67,6 +67,19 @@ MORNING_POLL_MINUTES = float(os.environ.get("VQD_MORNING_POLL_MINUTES", "10"))
 # After the loop, the YouTube pass runs again for uploads since the first one, unless the last VOD has
 # already run this far past LAST_VOD_START: the deck comes first.
 SECOND_YOUTUBE_PASS_LATEST_MINUTES = 20
+# When the morning run's VOD work must be done (London), so the deck is published by about 08:30 and
+# the Quote Desk refresh at 08:35 shows it before 09:00. The deck build is about 23 seconds a card (25
+# minutes for 59 cards on 19 Dec 2026), so an hour covers some 150. A run that starts after this time
+# (a manual rerun) has no deadline.
+WORK_UNTIL = os.environ.get("VQD_WORK_UNTIL", "07:30")
+
+
+def morning_deadline(now: datetime | None = None) -> datetime | None:
+    """Today's WORK_UNTIL in UTC, or None when the run started after it."""
+    london = (now or datetime.now(timezone.utc)).astimezone(ZoneInfo("Europe/London"))
+    hour, minute = (int(part) for part in WORK_UNTIL.split(":"))
+    until = london.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    return until.astimezone(timezone.utc) if london < until else None
 
 
 # The job's disk dies with the execution, so the desk's memory lives on a mounted bucket and is
@@ -383,6 +396,22 @@ def youtube_pass() -> dict:
     return {"batches": len(batches or [])}
 
 
+def second_youtube_pass(now: datetime, latest: datetime) -> dict:
+    """The clip pass again after the morning polling, inside what is left before the work deadline."""
+    if now >= latest:
+        return {"skipped": "deck first"}
+    budget = lw.CLIP_PREPASS_MINUTES
+    if lw.PROCESS_DEADLINE is not None:
+        budget = min(budget, int((lw.PROCESS_DEADLINE - now).total_seconds() // 60))
+    if budget < 5:
+        return {"skipped": "deck first"}
+    saved, lw.CLIP_PREPASS_MINUTES = lw.CLIP_PREPASS_MINUTES, budget
+    try:
+        return youtube_pass()
+    finally:
+        lw.CLIP_PREPASS_MINUTES = saved
+
+
 def refresh_news_topics() -> str:
     """Ask the news desk what it has been reporting, before anything is ranked.
 
@@ -433,6 +462,8 @@ def run(publish_only: bool = False, deliver_only: bool = False) -> dict:
         if not client_id or not secret:
             raise SystemExit("TWITCH_CLIENT_ID and TWITCH_CLIENT_SECRET must be set")
         client = lw.TwitchClient(client_id, secret)
+        lw.PROCESS_DEADLINE = morning_deadline()
+        summary["work_until"] = lw.PROCESS_DEADLINE.isoformat() if lw.PROCESS_DEADLINE else None
         state = lw.load_state()
         # Settle zero: last night's streams are long over, and waiting twenty minutes
         # for a stream that ended at 3am only shortens the window before 09:00.
@@ -446,7 +477,7 @@ def run(publish_only: bool = False, deliver_only: bool = False) -> dict:
             now = datetime.now(ZoneInfo("Europe/London"))
             latest = now.replace(hour=hour, minute=minute, second=0, microsecond=0) + timedelta(
                 minutes=SECOND_YOUTUBE_PASS_LATEST_MINUTES)
-            summary["youtube_again"] = youtube_pass() if now < latest else {"skipped": "deck first"}
+            summary["youtube_again"] = second_youtube_pass(now, latest)
         # The night's transcripts and cards go to the bucket before the deck build, which is the step that can
         # run out the clock. A failed checkpoint must not cost the deck, so it only logs.
         try:

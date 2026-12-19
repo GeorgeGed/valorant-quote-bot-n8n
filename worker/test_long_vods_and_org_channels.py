@@ -314,3 +314,67 @@ def test_no_org_broadcast_means_no_change(desk):
 def test_org_vods_are_not_prefetched():
     queue = [{"login": "a", "vod": "1"}, {"login": "sentinels", "vod": "2"}, {"login": "sliggytv", "vod": "3@23400"}]
     assert live_watch.prefetch_plan(queue, ahead=2) == ["sliggytv:3@23400"]
+
+
+# ---------------------------------------------------------------- ready by 09:00
+
+def test_no_deadline_reads_whole_sections(monkeypatch):
+    monkeypatch.setattr(live_watch, "PROCESS_DEADLINE", None)
+    assert live_watch.section_seconds_before_deadline() is None
+
+
+def test_a_late_vod_reads_what_fits_before_the_deadline(monkeypatch):
+    monkeypatch.setenv("VQD_SECTION_SECONDS", "43200")
+    monkeypatch.setattr(live_watch, "MINUTES_PER_VOD_HOUR", 10.0)
+    deadline = datetime(2026, 12, 20, 7, 45, tzinfo=timezone.utc)
+    monkeypatch.setattr(live_watch, "PROCESS_DEADLINE", deadline)
+    assert live_watch.section_seconds_before_deadline(datetime(2026, 12, 20, 5, 40, tzinfo=timezone.utc)) is None
+    assert live_watch.section_seconds_before_deadline(
+        datetime(2026, 12, 20, 6, 59, tzinfo=timezone.utc)) == int(46 / 10 * 3600)
+    assert live_watch.section_seconds_before_deadline(
+        datetime(2026, 12, 20, 7, 50, tzinfo=timezone.utc)) == 1800
+
+
+def test_process_passes_the_shorter_section_to_run_batch(desk, monkeypatch):
+    monkeypatch.setattr(live_watch, "org_relay", lambda vod, login: "")
+    monkeypatch.setattr(live_watch, "section_seconds_before_deadline", lambda now=None: 18400)
+    seen = {}
+
+    class Done:
+        returncode = 0
+
+        def __init__(self, command, **kw):
+            seen["command"] = command
+
+        def communicate(self):
+            return "", ""
+
+    monkeypatch.setattr(live_watch.subprocess, "Popen", Done)
+    assert live_watch.process("2962363715", "zikzlol") == (True, "")
+    assert seen["command"][-2:] == ["--section-duration", "18400"]
+
+
+def test_the_morning_deadline_is_today_in_london_and_only_before_it():
+    import nightly
+    assert nightly.morning_deadline(datetime(2026, 12, 20, 5, 30, tzinfo=timezone.utc)) == datetime(
+        2026, 12, 20, 7, 30, tzinfo=timezone.utc)
+    assert nightly.morning_deadline(datetime(2026, 12, 19, 12, 25, tzinfo=timezone.utc)) is None
+    # British Summer Time: 07:30 London is 06:30 UTC.
+    assert nightly.morning_deadline(datetime(2027, 6, 1, 4, 30, tzinfo=timezone.utc)) == datetime(
+        2027, 6, 1, 6, 30, tzinfo=timezone.utc)
+
+
+def test_the_second_clip_pass_fits_inside_the_work_deadline(monkeypatch):
+    seen = []
+    monkeypatch.setattr(nightly, "youtube_pass", lambda: seen.append(live_watch.CLIP_PREPASS_MINUTES) or {"batches": 0})
+    monkeypatch.setattr(live_watch, "CLIP_PREPASS_MINUTES", 30)
+    monkeypatch.setattr(live_watch, "PROCESS_DEADLINE", datetime(2026, 12, 20, 7, 30, tzinfo=timezone.utc))
+    latest = datetime(2026, 12, 20, 7, 20, tzinfo=timezone.utc)
+    assert nightly.second_youtube_pass(datetime(2026, 12, 20, 7, 12, tzinfo=timezone.utc), latest) == {"batches": 0}
+    assert seen == [18] and live_watch.CLIP_PREPASS_MINUTES == 30
+    assert nightly.second_youtube_pass(datetime(2026, 12, 20, 7, 21, tzinfo=timezone.utc), latest) == {
+        "skipped": "deck first"}
+    monkeypatch.setattr(live_watch, "PROCESS_DEADLINE", datetime(2026, 12, 20, 7, 14, tzinfo=timezone.utc))
+    assert nightly.second_youtube_pass(datetime(2026, 12, 20, 7, 12, tzinfo=timezone.utc), latest) == {
+        "skipped": "deck first"}
+    assert seen == [18]
