@@ -24,6 +24,7 @@ every FNS clip.
 
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 
@@ -1168,6 +1169,8 @@ def test_a_clip_quote_already_carded_from_his_twitch_vod_is_a_repeat(tmp_path, m
     (tmp_path / "n-sliggytv-2958067982.json").write_text(json.dumps({"words": []}))
     (tmp_path / "c-sliggytv-2958067982.json").write_text(json.dumps({"quotes": [{"verbatimQuote": take}]}))
     monkeypatch.setattr(cc, "WORK_DIR", tmp_path)
+    import panel_answers
+    monkeypatch.setattr(panel_answers, "deck_cards", lambda *a, **k: [])
     clip = {"id": "JKn4xOF0Go8", "title": "Sliggy Reaction to the Kickoff draw",
             "uploadDate": datetime.now(timezone.utc).strftime("%Y%m%d")}
     quotes = [{"verbatimQuote": take + "."},
@@ -1175,3 +1178,20 @@ def test_a_clip_quote_already_carded_from_his_twitch_vod_is_a_repeat(tmp_path, m
     kept, repeats = cc.drop_twitch_repeats(quotes, clip, "sliggytv")
     assert [q["verbatimQuote"][:3] for q in kept] == ["God"]
     assert repeats[0][1] == "sliggytv's Twitch VOD 2958067982"
+
+
+def test_a_reaction_clip_nothing_else_covers_gets_the_caster_note(tmp_path, monkeypatch):
+    """Coordinator, 19 Dec 2026: a reaction to a live match no other held VOD covers cannot have
+    its caster lines checked, so its cards carry a decide-band note."""
+    import render_deck
+    monkeypatch.setattr(cc, "WORK_DIR", tmp_path)
+    words = [{"text": w, "start": i * 0.4, "end": i * 0.4 + 0.3}
+             for i, w in enumerate("honestly I think this team is the best in the world right now".split())]
+    transcript = tmp_path / "n-clip-abcdefghijk.json"
+    transcript.write_text(json.dumps({"words": words}))
+    quotes = [{"verbatimQuote": "honestly I think this team is the best", "startSeconds": 0, "endSeconds": 3}]
+    kept, gone, covered = cc.drop_shared_audio(quotes, transcript, {"id": "abcdefghijk", "uploadDate": ""},
+                                               "shanks_ttv", with_coverage=True)
+    assert kept == quotes and gone == 0 and covered is False
+    assert render_deck.note_band(cc.CASTERS_NOT_CHECKED, "flag") == "decide"
+    assert render_deck.note_label(cc.CASTERS_NOT_CHECKED) == "casters not checked"

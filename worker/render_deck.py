@@ -172,6 +172,7 @@ _LABELS: list[tuple[re.Pattern, str]] = [
     (re.compile(r"(\d+) photo\(s\) of (?:\S+) from the desk's own verified set", re.I),
                                                                  "{0} verified photos used"),
     (re.compile(r"listen before posting", re.I),                "clip: listen first"),
+    (re.compile(r"casters not checked", re.I),                  "casters not checked"),
     (re.compile(r"from a (\w+) clip — the stream date is unknown", re.I),
                                                                  "clip: date is the upload"),
     (re.compile(r"character\(s\) OVER", re.I),                   "over 280"),
@@ -191,7 +192,7 @@ _DECIDE = re.compile(r"STITCHED FROM|asks a question and then answers"
                      r"|and the model read it as|does not resolve to anyone"
                      r"|SUBJECT ONLY IN THE LEAD-IN"
                      r"|NEEDS SETUP TO POST|no capitals of its own"
-                     r"|listen before posting", re.I)
+                     r"|listen before posting|casters not checked", re.I)
 
 
 def note_label(text: str) -> str:
@@ -486,6 +487,12 @@ def _payload(cards: list[dict], thumb_width: int = THUMB_WIDTH,
     for index, card in enumerate(cards, 1):
         images = card.get("images", [])
         text = card.get("tweetDraft", "")
+        try:
+            # A card cut before a flag decision keeps its old flag; the deck shows the decided one.
+            from editorial import correct_decided_team_flags
+            text = correct_decided_team_flags(text)
+        except Exception:  # noqa: BLE001 - a deck without the correction beats no deck
+            pass
         fit_points, fit_why = fit_for_card(card)
         voice_hold = bool(card.get("voiceUnverified"))
         if voice_hold:

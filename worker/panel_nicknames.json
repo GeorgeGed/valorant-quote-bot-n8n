@@ -1,0 +1,9 @@
+{
+ "_note": "Spoken forms of a player's name that the speech model writes for it in panel videos (interviews, roster reveals, media days), found by the 12-18 Dec 2026 replay. Name repair, not a roster change: each form counts only in a panel whose title or description names that player (worker/panel_answers.py room), so 'hero' in ordinary speech never credits anyone. Most are dictionary words, which the near-miss match refuses on purpose; that is why they are listed by hand.",
+ "players": {
+  "hiro": {"forms": ["Hero", "Hera"], "heard": "Team Heretics, 'Meet Heretics New Valorant Roster' (18 Dec 2026): 'And Hera?', 'Hero and Jamal'"},
+  "kaajak": {"forms": ["Kayak"], "heard": "alotalks, 'The new FNATIC roster talks about...' (12 Dec 2026): 'This question is for Kayak and Cloud'"},
+  "OXY": {"forms": ["Oxi"], "heard": "Sentinels content, 12-18 Dec 2026: 'Kay, Oxi, what are you doing'"},
+  "keiko": {"forms": ["Kiko"], "heard": "Sentinels content, 12-18 Dec 2026: 'Yes Kiko! Alright Brock!'"}
+ }
+}

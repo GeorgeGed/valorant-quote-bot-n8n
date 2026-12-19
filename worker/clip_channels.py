@@ -273,15 +273,25 @@ REACTION_TITLE = re.compile(r"\breact(?:s|ing|ion|ions)?\b|\bwatch\s*-?party\b|\
 SHARED_AUDIO_SHARE = float(os.environ.get("VQD_SHARED_AUDIO_SHARE", "0.3"))
 
 
-def drop_shared_audio(quotes: list[dict], transcript: Path, clip: dict, login: str
-                      ) -> tuple[list[dict], int]:
+CASTERS_NOT_CHECKED = ("casters not checked — no other streamer's VOD or broadcast the desk holds "
+                       "covers this match, so a caster's line in the quote could not be told apart "
+                       "from his own")
+
+
+def drop_shared_audio(quotes: list[dict], transcript: Path, clip: dict, login: str,
+                      with_coverage: bool = False):
     """The quotes whose words are the speaker's own, and how many were not.
 
     A quote goes when at least SHARED_AUDIO_SHARE of its words also sit in a transcript that is
     not the speaker's own VOD (stream_match.shared_words). Text only: nothing listens to a voice.
+    With `with_coverage`, also whether anything held covers what he was watching at all: when no
+    word of the clip is in any other VOD or original video, the check had nothing to compare.
     """
+    def done(kept, gone, covered):
+        return (kept, gone, covered) if with_coverage else (kept, gone)
+
     if not quotes:
-        return quotes, 0
+        return done(quotes, 0, True)
     try:
         import stream_match
         from panel_answers import _same_person
@@ -290,7 +300,7 @@ def drop_shared_audio(quotes: list[dict], transcript: Path, clip: dict, login: s
                                           lambda owner: _same_person(owner, login))
     except Exception as exc:  # noqa: BLE001 - a failed check keeps the quotes, as before it existed
         log(f"    shared-audio check failed ({' '.join(str(exc).split())[:120]}); quotes kept")
-        return quotes, 0
+        return done(quotes, 0, True)   # no note: the check did not run, as before it existed
     kept = []
     for q in quotes:
         lo, hi = float(q.get("startSeconds") or 0), float(q.get("endSeconds") or 0)
@@ -298,18 +308,19 @@ def drop_shared_audio(quotes: list[dict], transcript: Path, clip: dict, login: s
         if mine and sum(mine) / len(mine) >= SHARED_AUDIO_SHARE:
             continue
         kept.append(q)
-    return kept, len(quotes) - len(kept)
+    return done(kept, len(quotes) - len(kept), any(flags))
 
 
 def drop_twitch_repeats(quotes: list[dict], clip: dict, login: str) -> tuple[list[dict], list]:
-    """The quotes that are not already a card from the speaker's own Twitch VODs of that week."""
+    """The quotes that are not already a card: from the speaker's own Twitch VODs of that week, or
+    on any deck of the last seven days (what the Quote Desk carries)."""
     if not quotes:
         return quotes, []
     try:
         import stream_match
-        from panel_answers import _phrases, twitch_cards
+        from panel_answers import _phrases, deck_cards, twitch_cards
         lo, hi = stream_match.vod_window(clip.get("uploadDate") or "", stream_match.newest_vod_id(WORK_DIR))
-        cards = twitch_cards(WORK_DIR, login, lo, hi)
+        cards = twitch_cards(WORK_DIR, login, lo, hi) + deck_cards()
     except Exception as exc:  # noqa: BLE001 - a failed check keeps the quotes, as before it existed
         log(f"    repeat check failed ({' '.join(str(exc).split())[:120]}); quotes kept")
         return quotes, []
@@ -656,10 +667,16 @@ def process_clip(clip: dict, login: str, deadline: float,
     # that are also in another streamer's VOD (the casters) or in another video (the interview he
     # played) are not his, so they leave before the byline is set.
     if REACTION_TITLE.search(clip.get("title") or ""):
-        payload["quotes"], gone = drop_shared_audio(payload.get("quotes", []), transcript, clip, login)
+        payload["quotes"], gone, covered = drop_shared_audio(payload.get("quotes", []), transcript,
+                                                             clip, login, with_coverage=True)
         if gone:
             log(f"    {gone} quote(s) dropped: their words are also in another VOD or video "
                 f"(the broadcast, or the video being reacted to)")
+        if not covered:
+            # Nothing the desk holds carries the match he is watching, so a caster's line inside
+            # one of these quotes could not be found. The editor decides; three words on the deck.
+            for quote in payload.get("quotes", []):
+                quote.setdefault("_warnings", []).append(CASTERS_NOT_CHECKED)
     # A clip of a stream the desk reads repeats that stream's Twitch cards: those words were a
     # card already, so the clip adds only what the Twitch pass did not take.
     if os.environ.get("VQD_STREAM_REPEATS", "drop") == "drop":

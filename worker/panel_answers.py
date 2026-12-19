@@ -150,6 +150,10 @@ def room(channel: str, title: str, description: str, roster: dict | None = None,
     text = " ".join([channel or "", title or "", description or ""])
     codes = _team_codes(text, teams)
     said = set(tokens(text))
+    # The title and description, for the nicknames: a spoken form like "Hero" counts for hiro only
+    # in a video that names hiro, so the word in ordinary speech credits nobody.
+    listed = set(tokens(" ".join([title or "", description or ""])))
+    nicknames = panel_nicknames()
     if only_team:
         code = team_code(only_team, teams)
         codes = {code} if code else set()
@@ -184,7 +188,25 @@ def room(channel: str, title: str, description: str, roster: dict | None = None,
                 m.keys.add(part)
                 if i == 0:
                     m.fuzzy.add(part)
+        forms = nicknames.get(norm(handle))
+        if forms and (m.keys & listed):
+            m.keys.update(forms)           # exact only: a near miss of a nickname proves nothing
         out.append(m)
+    return out
+
+
+def panel_nicknames(path: Path | None = None) -> dict[str, set[str]]:
+    """norm(handle) -> the spoken forms worker/panel_nicknames.json lists for that player."""
+    path = path or Path(__file__).with_name("panel_nicknames.json")
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    out: dict[str, set[str]] = {}
+    for handle, row in (data.get("players") or {}).items():
+        forms = {norm(f) for f in (row.get("forms") or []) if norm(f)}
+        if forms:
+            out[norm(handle)] = forms
     return out
 
 
@@ -929,6 +951,44 @@ def carried_cards(work: Path, login: str, vod: str, video: str) -> list[tuple[st
     return out
 
 
+_DECK_CACHE: dict[str, list[tuple[str, set]]] = {}
+
+
+def deck_cards(days: int | None = None, today=None, fetch=None) -> list[tuple[str, set]]:
+    """(where, phrases) for every card on the last `days` published decks.
+
+    The decks are what George has already been shown, and the Quote Desk carries YouTube cards
+    from them for days. A card cut now whose words are already on one of them is a repeat, so a
+    backfill of old uploads adds only what no deck has carried. Read from the public deck bucket;
+    a deck that cannot be read is skipped, never guessed.
+    """
+    import datetime as _dt
+    import urllib.request
+    today = today or _dt.datetime.now(_dt.timezone.utc).date()
+    bucket = os.environ.get("VQD_DECK_BUCKET", "polymarketval-decks")
+    prefix = os.environ.get("VQD_DECK_PREFIX", "decks")
+
+    def _get(url: str) -> dict:
+        with urllib.request.urlopen(url, timeout=15) as r:
+            return json.loads(r.read().decode("utf-8"))
+
+    fetch = fetch or _get
+    if days is None:
+        days = int(os.environ.get("VQD_DECK_REPEAT_DAYS", "7") or 0)
+    out = []
+    for back in range(days):
+        day = (today - _dt.timedelta(days=back)).isoformat()
+        url = f"https://storage.googleapis.com/{bucket}/{prefix}/{day}.json"
+        if url not in _DECK_CACHE:
+            try:
+                cards = fetch(url).get("cards") or []
+                _DECK_CACHE[url] = [(f"the {day} deck", _phrases(c.get("text", ""))) for c in cards]
+            except Exception:  # noqa: BLE001 - a missing deck carries nothing
+                _DECK_CACHE[url] = []
+        out.extend(_DECK_CACHE[url])
+    return out
+
+
 def twitch_cards(work: Path, login: str, lo: int, hi: int) -> list[tuple[str, set]]:
     """(where, phrases) for every card in this streamer's own Twitch batches with a VOD id in [lo, hi]."""
     out = []
@@ -1073,6 +1133,8 @@ def run(url: str, transcript_path: Path, title: str, channel: str, description: 
             continue
         carried = (carried_cards(work, span["who"], span["vod"], video)
                    if span.get("vod") and os.environ.get("VQD_STREAM_REPEATS", "drop") == "drop" else [])
+        if os.environ.get("VQD_STREAM_REPEATS", "drop") == "drop":
+            carried = carried + deck_cards()
         kept = []
         for q in payload.get("quotes", []):
             why = foreign_voice(labels, words, float(q.get("startSeconds") or 0),

@@ -234,3 +234,64 @@ def test_twitch_cards_read_his_vods_inside_the_window_only(tmp_path):
 def test_a_flag_marks_a_named_player_or_team():
     assert pa._FLAG.search("This is why I consider valyn 🇺🇸 one of the greatest")
     assert not pa._FLAG.search("He's a pro, man. He's good. Dude, give him some time.")
+
+
+TH_ROSTER = {
+    "teams": {"TH": {"name": "Team Heretics", "aliases": ["Heretics"]},
+              "FNC": {"name": "FNATIC", "aliases": ["Fnatic"]}},
+    "players": [
+        {"handle": "hiro", "team": "TH", "flag": "🇹🇷", "flag_verified": True, "role": "player"},
+        {"handle": "benjyfishy", "team": "TH", "flag": "🇬🇧", "flag_verified": True, "role": "player"},
+        {"handle": "kaajak", "team": "FNC", "flag": "🇵🇱", "flag_verified": True, "role": "player"},
+    ],
+}
+
+
+def test_a_nickname_counts_in_a_panel_that_names_the_player():
+    members = pa.room("HereticsValorant", "Meet Heretics New Valorant Roster",
+                      "benjyfishy, RieNs, chloric, hiro and Jamelinho: one hour", roster=TH_ROSTER)
+    assert pa.resolve("Hero", members).handle == "hiro"
+    assert pa.resolve("Hera", members).handle == "hiro"
+
+
+def test_a_nickname_never_counts_where_the_player_is_not_named():
+    # hiro is in the room (a Heretics video), but nothing in the title or description names him,
+    # so "hero" is just the word.
+    members = pa.room("HereticsValorant", "This has been Heretics 2026 Voice Comms",
+                      "Every call, every clutch", roster=TH_ROSTER)
+    assert any(m.handle == "hiro" for m in members)
+    assert pa.resolve("Hero", members) is None
+
+
+def test_a_named_question_with_a_nickname_credits_the_answer():
+    members = pa.room("alotalksesports", "The new FNATIC roster talks about their offseason",
+                      "I interviewed the new FNATIC roster (valyn, Minny, Cloud, kaajak, marteen)",
+                      roster=TH_ROSTER, only_team="FNATIC")
+    q = "And this question is for you, Kayak. How has the offseason been?"
+    a = ("Honestly I think it has been really good for me, I worked a lot on my own game and "
+         "I feel ready for the new season with this team.")
+    words = words_of(" ".join([q, a]))
+    spans, dropped = pa.verify([proposal(who="kaajak", question_quote=q,
+                                         answer_first_words="Honestly I think it has been",
+                                         answer_last_words="new season with this team.",
+                                         first_person_words="I worked a lot on my own game")],
+                               words, members, [None] * len(words))
+    assert spans and not dropped, dropped
+
+
+def test_deck_cards_are_read_from_the_last_seven_decks_and_a_missing_one_is_skipped():
+    import datetime as dt
+    pa._DECK_CACHE.clear()
+    asked = []
+
+    def fetch(url):
+        asked.append(url)
+        if url.endswith("2026-12-19.json"):
+            return {"cards": [{"text": "🎙️ Shanks:\n\n\"" + TAKE + "\""}]}
+        raise OSError("404")
+
+    got = pa.deck_cards(days=7, today=dt.date(2026, 12, 19), fetch=fetch)
+    assert len(asked) == 7 and asked[0].endswith("/decks/2026-12-19.json")
+    assert [w for w, _ in got] == ["the 2026-12-19 deck"]
+    assert pa._phrases(TAKE) & got[0][1]
+    pa._DECK_CACHE.clear()

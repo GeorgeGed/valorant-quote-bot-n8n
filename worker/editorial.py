@@ -104,6 +104,15 @@ def is_player_entry(entry: dict) -> bool:
     return bool(re.search(r"\bCategory:[^#\n]*\bPlayers\b", source, re.I))
 
 
+def merge_team_flags(base: dict, extra: dict) -> dict:
+    """Lay the supplement's cited team flags over the roster's placeholders, never over a decision."""
+    for code, override in (extra.get("teams") or {}).items():
+        team = (base.get("teams") or {}).get(code)
+        if team is not None and override.get("flag_verified") and not team.get("flag_decided"):
+            team["flag"] = override["flag"]
+    return base
+
+
 @lru_cache(maxsize=1)
 def load_roster() -> dict:
     """The roster, with local additions layered underneath.
@@ -180,10 +189,12 @@ def load_roster() -> dict:
     # renders as "KC 🇪🇺" on a card and reads as wrong to anyone who follows
     # the team. A cited override replaces the flag only; the org's name,
     # aliases, and region stay with the source asset.
-    for code, override in extra.get("teams", {}).items():
-        team = base.get("teams", {}).get(code)
-        if team is not None and override.get("flag_verified"):
-            team["flag"] = override["flag"]
+    #
+    # A flag George decided is not a placeholder, and nothing here may override it. FNATIC and
+    # Team Liquid carry 🇪🇺 by his call of 19 Dec 2026; this loop still put the supplement's 🇬🇧
+    # and 🇳🇱 over roster.json's 🇪🇺, so the 18-19 Dec decks read "FNATIC 🇬🇧". A team whose
+    # roster.json entry carries `flag_decided` keeps its own flag.
+    merge_team_flags(base, extra)
 
     # Nationalities imported from Liquipedia's own category pages. The shared
     # roster only carries ~350 currently-rostered players, so a card naming
@@ -446,6 +457,31 @@ def team_flag(name: str) -> str:
         if needle in forms and team.get("verified"):
             return team.get("flag") or ""
     return ""
+
+
+_FLAG_PAIR = "[\U0001F1E6-\U0001F1FF]{2}"
+
+
+def correct_decided_team_flags(text: str) -> str:
+    """Put a decided team flag where an older card carries another one.
+
+    Cards keep the text they were cut with, so a batch cut before a flag decision still reads
+    "Team Liquid 🇳🇱" on the next deck. Only teams whose roster.json entry carries
+    `flag_decided` are touched, and only a flag sitting right after the team's name.
+    """
+    if not text or not re.search(_FLAG_PAIR, text):
+        return text
+    for code, team in load_roster().get("teams", {}).items():
+        flag = team.get("flag") or ""
+        if not team.get("flag_decided") or not flag:
+            continue
+        forms = {code, team.get("name") or ""} | set(team.get("aliases") or [])
+        for form in sorted((f for f in forms if f), key=len, reverse=True):
+            pattern = re.compile(
+                rf"(\b{re.escape(form)}\b(?:\s+(?:Esports|Esport|Gaming))?\s*)({_FLAG_PAIR})",
+                re.IGNORECASE)
+            text = pattern.sub(lambda m: m.group(1) + (flag if m.group(2) != flag else m.group(2)), text)
+    return text
 
 
 def annotate_players_with_flags(

@@ -160,7 +160,8 @@
       "aliases": [
         "Fnatic"
       ],
-      "verified": true
+      "verified": true,
+      "flag_decided": "George, 19 Dec 2026: FNATIC and Team Liquid carry 🇪🇺"
     },
     "TL": {
       "name": "Team Liquid",
@@ -170,7 +171,8 @@
       "aliases": [
         "Liquid"
       ],
-      "verified": true
+      "verified": true,
+      "flag_decided": "George, 19 Dec 2026: FNATIC and Team Liquid carry 🇪🇺"
     },
     "TH": {
       "name": "Team Heretics",
