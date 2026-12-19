@@ -3331,7 +3331,10 @@ def prefetch_plan(queue: list[dict], ahead: int = PREFETCH_AHEAD) -> list[str]:
     network-prefetched in parallel and should be cache hits by the time MLX
     reaches them.
     """
-    return [f"{item['login']}:{item['vod']}" for item in queue[1:1 + ahead]]
+    # An org channel's VOD is transcribed whole by the panel path, never from run_batch's audio cache,
+    # so prefetching it fetched hours of audio for nothing.
+    later = [item for item in queue[1:] if str(item.get("login", "")).lower() not in ORG_CHANNELS]
+    return [f"{item['login']}:{item['vod']}" for item in later[:ahead]]
 
 
 def start_queue_prefetch(queue: list[dict]) -> bool:

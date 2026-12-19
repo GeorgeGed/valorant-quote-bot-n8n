@@ -309,3 +309,8 @@ def test_no_org_broadcast_means_no_change(desk):
     batch = desk / "c-sliggytv-1.json"
     batch.write_text(json.dumps({"quotes": [{"verbatimQuote": BROADCAST}]}))
     assert live_watch.drop_broadcast_echo([batch], desk / "echo") == [batch]
+
+
+def test_org_vods_are_not_prefetched():
+    queue = [{"login": "a", "vod": "1"}, {"login": "sentinels", "vod": "2"}, {"login": "sliggytv", "vod": "3@23400"}]
+    assert live_watch.prefetch_plan(queue, ahead=2) == ["sliggytv:3@23400"]
