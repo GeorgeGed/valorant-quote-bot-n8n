@@ -537,6 +537,15 @@
         "KBG"
       ],
       "verified": true
+    },
+    "YFP": {
+      "name": "YFP",
+      "country": "United States",
+      "flag": "🇺🇸",
+      "region": "americas",
+      "aliases": [],
+      "verified": true,
+      "note": "Liquipedia's YFP page: location United States, region NA (read 19 Dec 2026); val-desk's board also shows YFP 🇺🇸. Jerrwin and flyuh play for it."
     }
   },
   "players": [
