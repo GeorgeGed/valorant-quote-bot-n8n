@@ -406,7 +406,7 @@ def with_carry(rows: list[dict], deck_day: dt.date) -> list[dict]:
     texts = {r.get("text") for r in rows}
     keys = {r.get("key") for r in rows if r.get("key")}
     spoken = [(r.get("src"), quote_words(r.get("text", ""))) for r in rows]
-    waiting = []
+    waiting, foreign = [], []
     for path in sorted(CARRY.glob("*.json")):
         try:
             row = json.loads(path.read_text())
@@ -419,12 +419,20 @@ def with_carry(rows: list[dict], deck_day: dt.date) -> list[dict]:
             continue
         if row.get("id") in have or row.get("text") in texts:
             continue
+        # English only (George, 18 Dec 2026) holds for carried cards too: carry/ can still hold a
+        # card kept before valorant() checked the language (lukxo's Portuguese card of 17 Dec).
+        if not_english(row):
+            foreign.append(row)
+            continue
         ensure_key(row)
         # Today's deck cut the same stretch of the same video again: today's card stands for it.
         words = quote_words(row.get("text", ""))
         if row["key"] in keys or any(src == row["src"] and same_passage(words, w) for src, w in spoken):
             continue
         waiting.append(row)
+    if foreign:
+        print(f"left off {len(foreign)} carried card(s) not in English: "
+              + ", ".join(f"{r.get('speaker')} (uploaded {window_day(r)})" for r in foreign))
     # The Artifact caps (plan()): a version holds 256MB and the page 16MB, and today's
     # cards come first. Carried cards fill what is left, newest upload first, then best fit;
     # any that do not fit stay in carry/ and are tried again tomorrow while still in window.
@@ -772,6 +780,14 @@ def topup(cards: list[dict], deck_day: dt.date, built: dt.datetime | None, since
     after the card the rebuilt deck ranks above it (pos), and carries `added` = the time of the
     publish it is new since. Photos already on the page are never sent again."""
     old = published_rows()
+    nxt = max((r.get("n") or 0 for r in old), default=0) + 1   # never reuse the number of a card that leaves
+    # English only: a card that reached the page before the carried cards were checked leaves it
+    # now. Its photos stay in their pack (a top-up removes no file); nothing points at them.
+    foreign = [r for r in old if not_english(r)]
+    if foreign:
+        print(f"took {len(foreign)} card(s) not in English off the page: "
+              + ", ".join(f"#{r.get('n')} {r.get('speaker')}" for r in foreign))
+        old = [r for r in old if not not_english(r)]
     published = published_files()
     # Loose photos and packs that are not on the page (an unstamped top-up's) start over.
     for p in IMG.iterdir():
@@ -814,7 +830,6 @@ def topup(cards: list[dict], deck_day: dt.date, built: dt.datetime | None, since
         if id(r) not in keep:
             for im in r.get("images") or []:
                 (PUB / im["path"]).unlink(missing_ok=True)
-    nxt = max((r.get("n") or 0 for r in old), default=0) + 1
     for r in kept:
         r["n"], r["added"] = nxt, since
         nxt += 1
@@ -898,11 +913,12 @@ def main() -> int:
             built = dt.datetime.fromisoformat(latest.get("built_at") or "")
         except ValueError:
             built = None
+        dropped = [r.get("n") for r in published_rows() if not_english(r)]
         rows, new = topup(deck_cards(deck.read_text(errors="replace")), day, built, args.topup)
         (HOME / "latest.json").write_text(json.dumps(latest))
         (HOME / "desk-data.json").write_text(json.dumps(rows))
         (HOME / "topup.json").write_text(json.dumps({"date": latest["date"], "since": args.topup, "new": [r["n"] for r in new],
-                                     "fingerprint": latest.get("fingerprint", ""), "cards": len(rows)}))
+                                     "dropped": dropped, "fingerprint": latest.get("fingerprint", ""), "cards": len(rows)}))
         print(len(rows), "valorant cards,", sum(1 for r in rows if "youtube" in r["vod"]), "from YouTube")
         subprocess.run([sys.executable, str(Path(__file__).with_name("build_desk.py"))], check=True)
         plan(topup_only=True)

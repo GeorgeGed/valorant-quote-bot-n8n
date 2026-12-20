@@ -236,8 +236,10 @@ def publish_calls(steps: list[dict]) -> list[dict]:
 
 def print_prep(st: dict) -> None:
     if st.get("topup"):
+        gone = len(st.get("dropped") or [])
         print(f"TOP-UP OK at {st['finished']}: {len(st.get('new') or [])} new card(s) since {st.get('since')}, "
-              f"{st['cards']} VALORANT cards on the page now. Nothing on the page is removed.")
+              f"{st['cards']} VALORANT cards on the page now. No photo is removed."
+              + (f" {gone} card(s) not in English come off the page." if gone else ""))
     else:
         print(f"PREP OK at {st['finished']}: deck {st['deck_date']}, {st['cards']} VALORANT cards, "
               f"{st['youtube']} from YouTube.")
@@ -287,7 +289,7 @@ def prep_topup(started: str) -> int:
         print("PREP FAILED: refresh.py --topup exited", r.returncode, "\n" + tail)
         return 1
     top = json.loads((HOME / "topup.json").read_text())
-    if not top.get("new"):
+    if not top.get("new") and not top.get("dropped"):
         pub["seen"] = sorted(set(pub.get("seen") or []) | {top.get("fingerprint", "")})
         save_published(pub)
         line = (f"NOTHING NEW. The rebuilt deck has no card the page does not show already. "
@@ -299,7 +301,7 @@ def prep_topup(started: str) -> int:
     plan = json.loads((HOME / "publish-plan.json").read_text())
     st = {
         "state": "ready", "started": started, "finished": now(), "topup": True, "since": since,
-        "new": top["new"], "deck_date": top.get("date"), "cards": len(rows),
+        "new": top["new"], "dropped": top.get("dropped") or [], "deck_date": top.get("date"), "cards": len(rows),
         "youtube": sum(1 for x in rows if "youtube" in x.get("vod", "")),
         "moved": 0, "unsure": 0, "steps": publish_steps(plan),
     }

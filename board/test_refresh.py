@@ -481,3 +481,36 @@ def test_a_carried_card_that_recuts_todays_passage_is_not_carried(board):
 def test_valorant_rows_carry_key_src_and_pos(board):
     rows = refresh.valorant([{"n": 7, "text": '"words here"', "vod": TW + "42"}], NOV(14))
     assert rows[0]["src"] == "42" and rows[0]["pos"] == 7 and rows[0]["key"].startswith("42-")
+
+
+PT = '"Eu acho que a gente não vai jogar isso aqui agora, mano, porque você sabe que tá muito difícil"'
+
+
+def test_a_carried_card_not_in_english_is_left_off(board, capsys):
+    # 20 Dec 2026: lukxo's Portuguese card (uploaded 17 Dec) was kept in carry/ before the
+    # language check and came back onto the desk as a carried card.
+    pt = row(board, 1, "ptaaaaaaaaa", "2026-11-12")
+    pt["speaker"], pt["text"] = "lukxo", PT
+    en = row(board, 2, "enaaaaaaaaa", "2026-11-12")
+    en["text"] = '"we were never going to win that map and everybody knew it"'
+    refresh.with_carry([pt, en], NOV(13))
+    clear_img(board)
+    rows = refresh.with_carry([], NOV(14))
+    assert [r["id"] for r in rows] == ["id-enaaaaaaaaa"]
+    assert "left off 1 carried card(s) not in English: lukxo" in capsys.readouterr().out
+
+
+def test_a_topup_takes_a_card_not_in_english_off_the_page(board, monkeypatch, capsys):
+    monkeypatch.setattr(refresh, "follow_ups", lambda rows: 0)
+    page = [{"n": 1, "id": "a", "speaker": "x", "text": '"one two three four five six"', "vod": TW + "111",
+             "notes": [], "thumbs": [], "images": []},
+            {"n": 2, "id": "pt", "speaker": "lukxo", "text": PT, "vod": YT + "ptaaaaaaaaa",
+             "notes": ["YouTube card kept from the 2026-12-19 deck (uploaded 2026-12-17): ..."],
+             "thumbs": [], "images": []}]
+    (board / "published-desk.json").write_text(json.dumps(page))
+    cards = [_deck_card(1, "a", '"one two three four five six"', TW + "111", photos=0),
+             _deck_card(2, "new", '"totally different words are spoken here now"', TW + "222", photos=0)]
+    rows, new = refresh.topup(cards, dt.date(2026, 12, 20), None, "07:48")
+    assert [r["id"] for r in rows] == ["a", "new"]
+    assert new[0]["n"] == 3                 # after the card that left: numbers are never reused
+    assert "took 1 card(s) not in English off the page: #2 lukxo" in capsys.readouterr().out
