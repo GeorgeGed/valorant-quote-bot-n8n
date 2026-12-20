@@ -239,7 +239,8 @@ def top_up_desk(monkeypatch, tmp_path, *, published: dict, built: dict, state: d
         return deck
 
     lw_state = dict(state)
-    lw = SimpleNamespace(PROCESS_DEADLINE=datetime(2026, 12, 20, 16, 30, tzinfo=timezone.utc))
+    lw = SimpleNamespace(PROCESS_DEADLINE=datetime(2026, 12, 20, 16, 30, tzinfo=timezone.utc),
+                         ENRICH_STOP_MARGIN=300)
     lw.load_state = lambda: lw_state
     lw.raw_batch_quote_count = lambda paths: 7 * len(paths)
 
@@ -689,9 +690,18 @@ def test_the_top_up_build_is_told_which_cards_are_published(tmp_path, monkeypatc
     def watching(s, force=False, now=None):
         path = os.environ["VQD_DECK_KEEP_IDS"]
         told["ids"], told["path"] = json.loads(Path(path).read_text()), path
+        told["margin"] = nightly.lw.ENRICH_STOP_MARGIN
         return deliver(s, force=force, now=now)
 
     started = datetime(2026, 12, 20, 14, 0, tzinfo=timezone.utc)
     assert nightly.top_up(started, watching, now=started + timedelta(minutes=95))["published"]
     assert told["ids"] == ["a", "b"]
     assert "VQD_DECK_KEEP_IDS" not in os.environ and not Path(told["path"]).exists()
+    # Every card or none: enrich's stop falls after its own limit during a top-up, and comes back after.
+    assert told["margin"] < 0 and nightly.lw.ENRICH_STOP_MARGIN == 300
+
+
+def test_a_negative_margin_puts_enrichs_stop_after_its_limit(monkeypatch):
+    monkeypatch.setattr(live_watch, "PROCESS_DEADLINE", None)
+    monkeypatch.setattr(live_watch, "ENRICH_STOP_MARGIN", -300)
+    assert live_watch.enrich_stop_at(3000, now=1000.0) == 1000.0 + 3000 + 300
