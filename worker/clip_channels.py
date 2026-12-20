@@ -90,7 +90,13 @@ WORK_DIR = Path(os.environ.get("VQD_WORK_DIR", "/tmp"))
 # they are credited stretch by stretch from the text (multi_mode): a stretch whose words are in one
 # streamer's own Twitch VOD and in no other transcript (stream_match), and in conversations a
 # question that names the person answering. Skips stamped 5 inside the window are judged again.
-CLIP_POLICY_VERSION = 6
+#
+# 7: 20 Dec 2026. More speaking verbs ("Demon1 Asks Chat Which CN Team He Should Join" went to the
+# several-voices path and made no card), English only on the clip path, Shorts from 30 seconds, and
+# the repeat check counts only cards that reached a deck. Skips stamped 6 inside the window are
+# judged again, and so is a several-voices pass that credited nobody when its title now names one
+# speaker (already_seen); every other finished clip stays finished.
+CLIP_POLICY_VERSION = 7
 
 # Per-answer attribution for panels (Sentinels' podcasts, press conferences, team interviews).
 # VQD_PANEL_ATTRIBUTION=0 parks them as before. One panel a pass, after the single-speaker clips,
@@ -178,6 +184,15 @@ def stage_inbox_audio(video_id: str, url: str) -> None:
 # this is usually a full segment or a compilation, not a single take.
 MIN_CLIP_SECONDS = 45
 MAX_CLIP_SECONDS = int(os.environ.get("VQD_MAX_CLIP_SECONDS", "1200"))
+# A YouTube Short is already cut to one answer, so it is judged from 30 seconds: about 80 words,
+# enough for a three-line card. 20 Dec 2026: the Shorts tabs held "Valyn Talks About Joining
+# FNATIC" (31 s) and "Sliggy On Lukxo Chamber vs Neon Chamber" (31 s), both under the clip floor.
+MIN_SHORT_SECONDS = int(os.environ.get("VQD_MIN_SHORT_SECONDS", "30"))
+
+
+def min_seconds(clip: dict) -> int:
+    """The shortest upload worth judging: a Short (the Mac marks it) is cut tighter than a clip."""
+    return MIN_SHORT_SECONDS if clip.get("short") else MIN_CLIP_SECONDS
 
 # The speaker is taken from the CREDITS line in the description, which points
 # at the original channel. Titles are unreliable — "FNS on Sacy" names two.
@@ -312,15 +327,26 @@ def drop_shared_audio(quotes: list[dict], transcript: Path, clip: dict, login: s
 
 
 def drop_twitch_repeats(quotes: list[dict], clip: dict, login: str) -> tuple[list[dict], list]:
-    """The quotes that are not already a card: from the speaker's own Twitch VODs of that week, or
-    on any deck of the last seven days (what the Quote Desk carries)."""
+    """The quotes that are not already a card on a deck of the last seven days.
+
+    A card is what reached a deck, not what a Twitch batch cut. George, 20 Dec 2026: a clip whose
+    stream the desk did not read, or read and shipped nothing from, must still make its card. The
+    old check also matched every quote in the speaker's own Twitch batches, and about 95 in 100 of
+    those never reach a deck (2,358 cut, 115 on the 14-20 Dec decks), so the clip lost a line no
+    deck carried. A Twitch quote still waiting for the next deck goes into the same collect as this
+    clip, and collect_batches keeps one of the two (its shared-phrase check). Only when no deck can
+    be read at all do the Twitch batches stand in, so a network failure cannot ship a repeat.
+    """
     if not quotes:
         return quotes, []
     try:
         import stream_match
         from panel_answers import _phrases, deck_cards, twitch_cards
-        lo, hi = stream_match.vod_window(clip.get("uploadDate") or "", stream_match.newest_vod_id(WORK_DIR))
-        cards = twitch_cards(WORK_DIR, login, lo, hi) + deck_cards()
+        cards = deck_cards()
+        if not cards:
+            lo, hi = stream_match.vod_window(clip.get("uploadDate") or "", stream_match.newest_vod_id(WORK_DIR))
+            cards = twitch_cards(WORK_DIR, login, lo, hi)
+            log("    no deck readable; checking repeats against the Twitch batches instead")
     except Exception as exc:  # noqa: BLE001 - a failed check keeps the quotes, as before it existed
         log(f"    repeat check failed ({' '.join(str(exc).split())[:120]}); quotes kept")
         return quotes, []
@@ -333,6 +359,56 @@ def drop_twitch_repeats(quotes: list[dict], clip: dict, login: str) -> tuple[lis
         else:
             kept.append(q)
     return kept, repeats
+
+
+def not_english(text: str) -> str:
+    """Why this text is not English, or "" (transcribe.transcript_language_warning's rules)."""
+    from transcribe import transcript_language_warning
+    return transcript_language_warning(text or "") or ""
+
+
+def quote_not_english(text: str) -> bool:
+    """One quote in another language: another script, or Portuguese/Spanish function words.
+
+    transcript_language_warning only judges 40 words or more, and a card is often fewer, so this
+    reads the same two signals with a floor a card clears: three of the function words English never
+    uses, at more than one word in twelve.
+    """
+    from transcribe import _ROMANCE_MARKERS, _SCRIPTS
+    body = text or ""
+    letters = re.findall(r"[^\W\d_]", body, re.UNICODE)
+    if letters and any(len(re.findall(f"[{ranges}]", body)) / len(letters) > 0.05
+                       for ranges in _SCRIPTS.values()):
+        return True
+    tokens = [t.lower() for t in re.findall(r"[^\W\d_]+", body, re.UNICODE)]
+    hits = sum(1 for t in tokens if t in _ROMANCE_MARKERS)
+    return len(tokens) >= 8 and hits >= 3 and hits / len(tokens) > 1 / 12
+
+
+def transcript_text(transcript: Path) -> str:
+    try:
+        words = json.loads(transcript.read_text()).get("words") or []
+    except (OSError, ValueError, AttributeError):
+        return ""
+    return " ".join(str(w.get("text") or "") for w in words if isinstance(w, dict))
+
+
+def english_only(quotes: list[dict], transcript: Path) -> tuple[list[dict], str]:
+    """George, 18 Dec 2026: English only. The quotes of a clip that is not English leave here.
+
+    The warning was already computed and written into the batch, and the cards shipped anyway:
+    LEV lukxo's Portuguese clip on newsval made two cards, one on the 18 Dec deck and still on the
+    desk two days later. A clip whose transcript is not English makes no card; in an English clip,
+    a quote that is not English on its own (a Portuguese trailer, a caster feed) leaves alone.
+    """
+    if not quotes:
+        return quotes, ""
+    reason = not_english(transcript_text(transcript))
+    if reason:
+        return [], f"{len(quotes)} quote(s) dropped, not English: {reason[:120]}"
+    kept = [q for q in quotes if not quote_not_english(q.get("verbatimQuote", ""))]
+    gone = len(quotes) - len(kept)
+    return kept, (f"{gone} quote(s) dropped, not English on their own" if gone else "")
 
 
 def multi_mode(refusal: str, title: str) -> str:
@@ -410,7 +486,7 @@ def already_seen(clip: dict, seen: dict) -> bool:
     if not isinstance(record, dict):
         return record is not None
     if record.get("skipped") == "duration" and (
-        MIN_CLIP_SECONDS <= int(clip.get("seconds") or 0) <= MAX_CLIP_SECONDS
+        min_seconds(clip) <= int(clip.get("seconds") or 0) <= MAX_CLIP_SECONDS
     ):
         seen.pop(clip.get("id"), None)
         return False
@@ -418,6 +494,15 @@ def already_seen(clip: dict, seen: dict) -> bool:
         return True
     if (record.get("skipped")
             and record.get("policyVersion") != CLIP_POLICY_VERSION):
+        seen.pop(clip.get("id"), None)
+        return False
+    # A several-voices pass that credited nobody, judged under an older policy whose title now
+    # names one speaker: the new verbs read it ("Demon1 Asks Chat ..."), so it is read once more
+    # as his clip. Only uploads inside the window are listed, so this is a handful: one 98-second
+    # AloneVal clip when policy 7 went in.
+    if (record.get("login") == "multi" and not record.get("cards")
+            and record.get("policyVersion") != CLIP_POLICY_VERSION
+            and clip_subject.resolve(clip.get("channel", ""), clip.get("title", ""), "").handle):
         seen.pop(clip.get("id"), None)
         return False
     return True
@@ -444,7 +529,9 @@ def recent_clips(channel: str, limit: int = 15) -> list[dict]:
                  # three days counted from the upload (board/refresh.py with_carry).
                  "uploadDate": m.get("uploadDate") or "",
                  # Set by the Mac for non-YouTube sources; process_clip falls back to YouTube.
-                 **({"url": m["url"]} if m.get("url") else {})}
+                 **({"url": m["url"]} if m.get("url") else {}),
+                 # Set by the Mac for an upload from the Shorts tab (min_seconds).
+                 **({"short": True} if m.get("short") else {})}
                 for position, m in enumerate(inbox_entries(channel)[:limit])]
     raw = ytdlp(["--flat-playlist", "--playlist-end", str(limit),
                  "--print", "%(id)s\t%(duration)s\t%(title)s",
@@ -663,6 +750,10 @@ def process_clip(clip: dict, login: str, deadline: float,
             payload.get("quotes", []), url, login, curated_title, transcript,
             env, max(60, int(deadline - time.monotonic())))
 
+    payload["quotes"], foreign = english_only(payload.get("quotes", []), transcript)
+    if foreign:
+        log(f"    {foreign}")
+
     # A reaction clip credited to one streamer carries what he was watching. Quotes made of words
     # that are also in another streamer's VOD (the casters) or in another video (the interview he
     # played) are not his, so they leave before the byline is set.
@@ -762,6 +853,12 @@ def process_panel(clip: dict, team: str, description: str, deadline: float, mode
                     if any(w in l.lower() for w in ("error", "failed", "exceed"))]
             log(f"    transcribe failed: {' | '.join(tail[-2:]) or 'unknown'}")
             return False, [], 0, {}
+    # English only, as for a clip: a panel in another language makes no card (LOUD's pressers).
+    foreign = not_english(transcript_text(transcript))
+    if foreign:
+        log(f"    not English, no cards: {foreign[:120]}")
+        return True, [], 0, {"proposed": 0, "answers": 0, "speakers": [], "earlierBatches": 0,
+                             "notEnglish": foreign[:200]}
     import panel_answers
     import logging
     logging.basicConfig(level=logging.INFO, format="[%(asctime)s] %(message)s", datefmt="%H:%M:%S")
@@ -854,7 +951,7 @@ def main() -> int:
         for clip in clips:
             if already_seen(clip, seen):
                 continue
-            if not (MIN_CLIP_SECONDS <= clip["seconds"] <= MAX_CLIP_SECONDS):
+            if not (min_seconds(clip) <= clip["seconds"] <= MAX_CLIP_SECONDS):
                 seen[clip["id"]] = {
                     "skipped": "duration", "seconds": clip["seconds"],
                     "policyVersion": CLIP_POLICY_VERSION,

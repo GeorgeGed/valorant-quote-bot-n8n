@@ -40,6 +40,13 @@ SOURCES = video_sources.load()
 # new uploads than a 15-item listing shows. The flat listing is one cheap request either way.
 PER_CHANNEL = int(os.environ.get("VQD_INBOX_PER_CHANNEL", "30"))
 MIN_SECONDS = 45
+# THE SHORTS TAB (20 Dec 2026). A YouTube source's /videos listing never shows its Shorts, and some
+# of them are one answer cut to half a minute: "Valyn Talks About Joining FNATIC" (Sentinels, 31 s),
+# "Sliggy On Lukxo Chamber vs Neon Chamber" (AloneVal, 31 s). They are judged from 30 seconds, the
+# length of a three-line card (clip_channels.MIN_SHORT_SECONDS), and each is read once for its
+# length and date, because the Shorts listing gives neither. "shorts": false on a source skips it.
+MIN_SHORT_SECONDS = int(os.environ.get("VQD_MIN_SHORT_SECONDS", "30"))
+SHORTS_PER_CHANNEL = int(os.environ.get("VQD_INBOX_SHORTS_PER_CHANNEL", "15"))
 MAX_SECONDS = int(os.environ.get("VQD_MAX_CLIP_SECONDS", "5400"))
 # The window is "since this channel was last listed", not a fixed two days (18 Dec 2026). The Mac
 # sleeps with the lid shut, and a fixed window silently dropped whatever went up while it slept if the
@@ -133,6 +140,54 @@ def uploads(source: dict) -> list[dict]:
     return clips
 
 
+def wants_shorts(source: dict) -> bool:
+    return source.get("platform") == "youtube" and source.get("shorts", True) is not False
+
+
+def shorts(source: dict, known: dict, cutoff: str) -> list[dict]:
+    """The source's Shorts uploaded on or after `cutoff` (YYYYMMDD), newest first.
+
+    `known` (kept in the state file) remembers each Short's [seconds, upload date], so a Short is
+    read once, not every two hours. The tab lists newest first, so the first Short older than the
+    cutoff ends the read: a quiet channel costs one listing and one metadata call.
+    """
+    url = f"https://www.youtube.com/@{source['handle']}/shorts"
+    try:
+        out = run(YTDLP + ["--flat-playlist", "--playlist-end", str(SHORTS_PER_CHANNEL),
+                           "--print", "%(id)s\t%(title)s", url], timeout=180)
+    except RuntimeError as exc:
+        if "does not have a shorts tab" in str(exc):
+            return []
+        raise
+    clips = []
+    for line in out.splitlines():
+        vid, _, title = line.partition("\t")
+        vid = vid.strip()
+        if not vid or vid == "NA":
+            continue
+        info = known.get(vid)
+        if info is None:
+            try:
+                got = run(YTDLP + ["--skip-download", "--print", "%(duration)s\t%(upload_date)s",
+                                   f"https://www.youtube.com/shorts/{vid}"], timeout=120)
+                dur, _, date = (got.strip().splitlines() or [""])[-1].partition("\t")
+                info = [int(float(dur)) if dur not in ("", "NA") else 0,
+                        date.strip() if date.strip() not in ("", "NA") else ""]
+            except (RuntimeError, ValueError, subprocess.TimeoutExpired):
+                continue                    # unreadable now: read again on the next run
+            known[vid] = info
+        seconds, date = info
+        if date and date < cutoff:
+            break
+        clips.append({"id": vid, "seconds": int(seconds or 0), "title": title.strip(),
+                      "url": f"https://www.youtube.com/watch?v={vid}", "date": date, "short": True})
+    return clips
+
+
+def shortest(clip: dict) -> int:
+    return MIN_SHORT_SECONDS if clip.get("short") else MIN_SECONDS
+
+
 def already_uploaded(channel: str) -> set[str]:
     proc = subprocess.run(["gcloud", "storage", "ls", f"gs://{BUCKET}/{PREFIX}/{channel}/*.json"],
                           capture_output=True, text=True, timeout=120)
@@ -159,7 +214,7 @@ def fetch(channel: str, clip: dict, workdir: Path, days: int = MAX_AGE_DAYS) -> 
         raise RuntimeError("yt-dlp finished but wrote no audio")
     if upload and upload < cutoff:
         audio.unlink(missing_ok=True)
-        return None
+        return {"tooOld": upload}
     meta = {
         "id": clip["id"],
         "channel": channel,
@@ -173,6 +228,8 @@ def fetch(channel: str, clip: dict, workdir: Path, days: int = MAX_AGE_DAYS) -> 
         "url": url,
         "fetchedAt": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
+    if clip.get("short"):
+        meta["short"] = True            # the cloud judges a Short from 30 s (clip_channels.min_seconds)
     meta_path = workdir / f"{clip['id']}.json"
     meta_path.write_text(json.dumps(meta, indent=1))
     dest = f"gs://{BUCKET}/{PREFIX}/{channel}/"
@@ -207,6 +264,18 @@ def main() -> int:
         publish_source_list()
     state = load_state()
     listed = state.setdefault("listedAt", {})
+    known_shorts = state.setdefault("shorts", {})
+    # Uploads whose exact date proved them older than the window. The listing's approximate date
+    # ("3 days ago") kept putting them back inside it, so one 20-minute Heretics video was
+    # downloaded and thrown away every two hours on 20 Dec 2026. Each is now downloaded once.
+    too_old = state.setdefault("tooOld", {})
+    # Forgotten after 60 days: by then a Short is out of every window, and the newest old Short of
+    # a quiet channel stays known, so that channel costs no metadata call at all.
+    stale = (datetime.now(timezone.utc) - timedelta(days=60)).strftime("%Y%m%d")
+    for vid in [v for v, (_, d) in known_shorts.items() if d and d < stale]:
+        known_shorts.pop(vid, None)
+    for vid in [v for v, d in too_old.items() if d < stale]:
+        too_old.pop(vid, None)
     fetched = failed = 0
     with tempfile.TemporaryDirectory(prefix="yt-inbox-") as tmp:
         workdir = Path(tmp)
@@ -215,6 +284,9 @@ def main() -> int:
             started = datetime.now(timezone.utc)
             days = window_days(listed.get(channel, ""), started)
             cutoff = (started - timedelta(days=days)).strftime("%Y%m%d")
+            # Known-old uploads are dropped BEFORE downloading; an unknown date is fetched and checked.
+            # One day of slack: YouTube's listing date is approximate. fetch() checks the exact date.
+            slack = (datetime.strptime(cutoff, "%Y%m%d") - timedelta(days=1)).strftime("%Y%m%d")
             try:
                 clips = uploads(source)
                 have = already_uploaded(channel)
@@ -222,12 +294,21 @@ def main() -> int:
                 log(f"{channel}: lookup failed: {str(exc)[:200]}")
                 failed += 1
                 continue
-            new = [c for c in clips if c["id"] not in have and MIN_SECONDS <= c["seconds"] <= MAX_SECONDS]
-            # Known-old uploads are dropped BEFORE downloading; an unknown date is fetched and checked.
-            # One day of slack: YouTube's listing date is approximate. fetch() checks the exact date.
-            slack = (datetime.strptime(cutoff, "%Y%m%d") - timedelta(days=1)).strftime("%Y%m%d")
-            fresh = [c for c in new if not c["date"] or c["date"] >= slack]
-            log(f"{channel}: {len(clips)} recent, {len(new)} new, {len(fresh)} inside {days} days")
+            short_clips = []
+            if wants_shorts(source):
+                try:
+                    listed_ids = {c["id"] for c in clips}
+                    short_clips = [c for c in shorts(source, known_shorts, slack) if c["id"] not in listed_ids]
+                except Exception as exc:  # noqa: BLE001 - the Shorts tab cannot stop the videos
+                    log(f"{channel}: shorts lookup failed: {str(exc)[:200]}")
+            clips = clips + short_clips
+            new = [c for c in clips if c["id"] not in have and shortest(c) <= c["seconds"] <= MAX_SECONDS]
+            # A known exact date is compared with this run's cutoff, so a window that widens after
+            # the Mac has slept still takes it.
+            fresh = [c for c in new if (not c["date"] or c["date"] >= slack)
+                     and too_old.get(c["id"], cutoff) >= cutoff]
+            log(f"{channel}: {len(clips)} recent ({len(short_clips)} shorts), {len(new)} new, "
+                f"{len(fresh)} inside {days} days")
             channel_failed = False
             for clip in fresh:
                 if args.limit and fetched >= args.limit:
@@ -237,7 +318,8 @@ def main() -> int:
                     continue
                 try:
                     meta = fetch(channel, clip, workdir, days)
-                    if meta is None:
+                    if meta.get("tooOld"):
+                        too_old[clip["id"]] = meta["tooOld"]
                         log(f"  skipped {clip['id']}: uploaded more than {days} days ago")
                         continue
                     fetched += 1
@@ -251,6 +333,8 @@ def main() -> int:
             if not args.dry_run and not channel_failed and not args.limit:
                 listed[channel] = started.isoformat(timespec="seconds")
                 save_state(state)
+    if not args.dry_run:
+        save_state(state)               # the Shorts read this run, even if no watermark moved
     log(f"done: {fetched} fetched, {failed} failed")
     return 0 if failed == 0 else 1
 

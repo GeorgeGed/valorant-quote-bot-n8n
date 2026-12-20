@@ -176,7 +176,12 @@ _VERB = (r"(?:on\b|talks?\b|talking\b|explains?\b|shares?\b|reveals?\b|"
          # 18 Dec 2026, from that week's refusals: "Zikz Leaks The New Masterclass Roster",
          # "Sliggy Makes Fun of Mini", "Sliggy Reaction to VCT Pacific and EMEA Kick OFF DRAW".
          # Each is the named man talking on his own stream.
-         r"leaks?\b|makes?\s+fun\s+of\b|reactions?\s+to\b)")
+         r"leaks?\b|makes?\s+fun\s+of\b|reactions?\s+to\b|"
+         # 20 Dec 2026: "Demon1 Asks Chat Which CN Team He Should Join" (AloneVal) was read as
+         # naming nobody and went to the several-voices path, which made no card. Asking chat,
+         # debating chat, rating teams, roasting chat: each is the named man talking.
+         r"asks?\b|debates?\b|argues?\b|answers?\b|tells?\b|rants?\b|"
+         r"roasts?\b|rates?\b|recalls?\b|compares?\b|has\s+something\s+to\s+say\b)")
 # The name is the token immediately before the verb, not whatever word happens
 # to sit there. A lazy ".{1,100}?" head read "ohnePixel Gives His Honest
 # Opinion on the NEW Champions Bundle" as a speaker called "Opinion", because

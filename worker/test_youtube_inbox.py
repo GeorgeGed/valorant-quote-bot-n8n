@@ -102,3 +102,72 @@ def test_a_saved_credits_line_beats_the_title(inbox, tmp_path, monkeypatch):
 
     assert clip_channels.main() == 0
     assert processed == [("abc123", "zellsis", {"host": "", "source_host_unverified": False})]
+
+
+# ---------------------------------------------------- the Shorts tab (20 Dec 2026)
+
+def _fetcher(monkeypatch, listing: str, metadata: dict):
+    import youtube_inbox as yi
+    calls = []
+
+    def fake_run(cmd, timeout=600):
+        url = cmd[-1]
+        calls.append(url)
+        if url.endswith("/shorts"):
+            if listing is None:
+                raise RuntimeError("ERROR: [youtube:tab] @x: This channel does not have a shorts tab")
+            return listing
+        vid = url.rsplit("/", 1)[-1]
+        return metadata[vid]
+    monkeypatch.setattr(yi, "run", fake_run)
+    return yi, calls
+
+
+def test_shorts_are_read_once_for_length_and_date_and_stop_at_the_first_old_one(monkeypatch):
+    listing = "aaa\tValyn Talks About Joining FNATIC\nbbb\tValyn has something to say\nccc\tOld one\nddd\tOlder\n"
+    meta = {"aaa": f"31\t{TODAY}\n", "bbb": "67\t20261218\n", "ccc": f"40\t{LONG_AGO}\n"}
+    yi, calls = _fetcher(monkeypatch, listing, meta)
+    known = {}
+    got = yi.shorts({"platform": "youtube", "handle": "Sentinels"}, known, "20261217")
+    assert [(c["id"], c["seconds"], c["short"]) for c in got] == [("aaa", 31, True), ("bbb", 67, True)]
+    assert got[0]["url"] == "https://www.youtube.com/watch?v=aaa"
+    assert "ddd" not in known and sorted(known) == ["aaa", "bbb", "ccc"]
+    calls.clear()
+    yi.shorts({"platform": "youtube", "handle": "Sentinels"}, known, "20261217")
+    assert calls == ["https://www.youtube.com/@Sentinels/shorts"]      # nothing read twice
+
+
+def test_a_channel_without_a_shorts_tab_has_no_shorts(monkeypatch):
+    yi, _ = _fetcher(monkeypatch, None, {})
+    assert yi.shorts({"platform": "youtube", "handle": "r1venVAL"}, {}, "20261217") == []
+
+
+def test_a_short_is_kept_from_thirty_seconds_and_a_video_from_forty_five():
+    import youtube_inbox as yi
+    assert yi.shortest({"short": True}) == 30 and yi.shortest({}) == 45
+    assert yi.wants_shorts({"platform": "youtube", "handle": "AloneVal"})
+    assert not yi.wants_shorts({"platform": "youtube", "handle": "AloneVal", "shorts": False})
+    assert not yi.wants_shorts({"platform": "tiktok", "handle": "x"})
+
+
+def test_an_upload_older_than_the_window_is_downloaded_once(monkeypatch, tmp_path):
+    """20 Dec 2026: a Heretics video dated 17 Dec by its page and "2 days ago" by the listing was
+    downloaded and thrown away every two hours. Its exact date is kept, so it is fetched once."""
+    import youtube_inbox as yi
+    state = tmp_path / "state.json"
+    monkeypatch.setattr(yi, "STATE", state)
+    monkeypatch.setattr(yi, "SOURCES", [{"platform": "youtube", "handle": "HereticsValorant",
+                                         "folder": "HereticsValorant", "shorts": False}])
+    monkeypatch.setattr(yi, "publish_source_list", lambda: None)
+    monkeypatch.setattr(yi, "already_uploaded", lambda channel: set())
+    monkeypatch.setattr(yi, "uploads", lambda source: [
+        {"id": "KMKfKXu6Dcc", "seconds": 1214, "title": "RieNs Pretended to Suck at Valorant",
+         "url": "https://www.youtube.com/watch?v=KMKfKXu6Dcc", "date": TODAY}])
+    fetches = []
+    monkeypatch.setattr(yi, "fetch", lambda channel, clip, workdir, days: fetches.append(clip["id"])
+                        or {"tooOld": LONG_AGO})
+    monkeypatch.setattr(sys, "argv", ["youtube_inbox.py"])
+    yi.main()
+    yi.main()
+    assert fetches == ["KMKfKXu6Dcc"]
+    assert json.loads(state.read_text())["tooOld"] == {"KMKfKXu6Dcc": LONG_AGO}
