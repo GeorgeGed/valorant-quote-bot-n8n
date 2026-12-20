@@ -31,6 +31,7 @@ import json
 import logging
 import os
 import sys
+import tempfile
 import time
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
@@ -753,11 +754,16 @@ def top_up(started: datetime, deliver, now: datetime | None = None) -> dict:
     deadline, lw.PROCESS_DEADLINE = getattr(lw, "PROCESS_DEADLINE", None), None
     limits = {"VQD_DECK_COLLECT_TIMEOUT": 600, "VQD_DECK_RENDER_TIMEOUT": 900,
               "VQD_DECK_ENRICH_TIMEOUT": max(600, int((left - TOP_UP_FIXED_MINUTES) * 60))}
-    saved_env = {name: os.environ.get(name) for name in limits}
+    saved_env = {name: os.environ.get(name) for name in (*limits, "VQD_DECK_KEEP_IDS")}
     for name, limit in limits.items():
         if saved_env[name]:
             limit = min(limit, int(float(saved_env[name])))
         os.environ[name] = str(limit)
+    # The published cards own anything a newer card repeats (collect_batches.keep_card_ids).
+    handle, keep_ids = tempfile.mkstemp(prefix="deck-keep-", suffix=".json")
+    with os.fdopen(handle, "w", encoding="utf-8") as fh:
+        json.dump(sorted(before), fh)
+    os.environ["VQD_DECK_KEEP_IDS"] = keep_ids
     log.info("top-up: %d new raw quote(s) since the last deck; rebuilding the %s deck (%d card(s) "
              "published, %.0f minutes before the save, about %.0f needed)", new, day, len(before), left, need)
 
@@ -780,6 +786,7 @@ def top_up(started: datetime, deliver, now: datetime | None = None) -> dict:
                 os.environ.pop(name, None)
             else:
                 os.environ[name] = value
+        Path(keep_ids).unlink(missing_ok=True)
 
     if not deck or not Path(deck).exists():
         return put_back("the rebuild made no deck")

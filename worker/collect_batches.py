@@ -17,6 +17,7 @@ import functools
 import hashlib
 import json
 import math
+import os
 import re
 import subprocess
 import sys
@@ -30,7 +31,7 @@ from agents import alternation as _agent_alternation  # noqa: E402
 import newsbeat  # noqa: E402
 from safety import is_low_value_ranked_play  # noqa: E402
 from topic import not_a_card_subject, pub_game_or_cosmetics  # noqa: E402
-from tweet_compose import TWEET_LIMIT, weighted_length as weighted_tweet_length  # noqa: E402
+from tweet_compose import TWEET_LIMIT, card_id, weighted_length as weighted_tweet_length  # noqa: E402
 from substance import (  # noqa: E402
     crosses_into_live_comms,
     is_off_topic,
@@ -1071,6 +1072,27 @@ def collection_score(quote: dict, evidence: float, streamer: str = "") -> float:
 
 
 POSTABLE_LIMIT = 700
+
+
+# A SAME-DAY TOP-UP REBUILDS A DECK THAT HAS ALREADY GONE OUT (nightly.top_up, 20 Dec 2026).
+#
+# The desk marks the cards George has used by their id, so every card on the published deck has to
+# come back unchanged. The dedupe below keeps the stronger of two copies, and a newer batch can carry
+# a stronger copy of a published card: an afternoon read of a Twitch stream repeats the YouTube clip
+# of that stream which made the morning deck. VQD_DECK_KEEP_IDS names a JSON list of the published
+# card ids. Those cards go through the dedupe first, so they keep whatever they share with a newer
+# card and the newer copy is the one dropped. Only the dedupe sees this order: apply_final_priority
+# sorts the deck again afterwards. Unset (every deck but a top-up), nothing changes.
+def keep_card_ids() -> set[str]:
+    path = os.environ.get("VQD_DECK_KEEP_IDS", "")
+    if not path:
+        return set()
+    try:
+        return {str(item) for item in json.loads(Path(path).read_text(encoding="utf-8"))}
+    except (OSError, ValueError, TypeError) as exc:
+        print(f"  WARNING VQD_DECK_KEEP_IDS unreadable ({exc}); the published cards are not kept first",
+              file=sys.stderr)
+        return set()
 
 
 def apply_final_priority(quotes: list[dict]) -> list[dict]:
@@ -2177,6 +2199,12 @@ def main() -> int:
     # published cards before duplicate ownership, then cap the surviving
     # sources after dedupe.
     pool, excluded = drop_posted(pool)
+    keep = keep_card_ids()
+    if keep:
+        # Stable: each group stays in score order.
+        pool.sort(key=lambda quote: card_id(quote) not in keep)
+        print(f"  {sum(1 for quote in pool if card_id(quote) in keep)} of {len(keep)} published "
+              "card(s) go through the dedupe first")
 
     collected: list[dict] = []
     exact_seen: dict[str, str] = {}

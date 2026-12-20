@@ -609,3 +609,66 @@ def test_live_reading_is_off_by_default():
     assert live_watch.LIVE_READ_MARGIN_MINUTES == 0 or os.environ.get("VQD_LIVE_READ_MARGIN_MINUTES")
     assert live_watch.queue_live_pieces({"queue": []}, "shanks_ttv", live_vod("1", 9.0)) == [] \
         or os.environ.get("VQD_LIVE_READ_MARGIN_MINUTES")
+
+
+# ------------------------------------------------- published cards keep their place
+
+AGENT_USELESS = "This agent is so shit. What does my agent even do? My abilities are so bad."
+AGENT_ANGRY = ("This Agent is so Like actually It makes me so angry This Agent actually "
+               "makes me so angry It's so bad")
+
+
+def collect_two_takes(tmp_path, monkeypatch, keep: list[str] | None) -> list[str]:
+    """One streamer, the same take twice; which one the deck keeps."""
+    import collect_batches
+    batch = tmp_path / "johnqtcs.json"
+    out = tmp_path / "deck.json"
+    batch.write_text(json.dumps({"streamer": "johnqtcs", "quotes": [
+        {"verbatimQuote": AGENT_USELESS, "leadIn": "his agent feeling useless", "shelfLife": "evergreen",
+         "_rank": 1.0101, "vodUrl": "https://www.twitch.tv/videos/1", "startSeconds": "100.0"},
+        {"verbatimQuote": AGENT_ANGRY, "leadIn": "the new agent being awful", "shelfLife": "evergreen",
+         "_rank": 0.8772, "vodUrl": "https://www.youtube.com/watch?v=clip", "startSeconds": "4.0"},
+    ]}))
+    monkeypatch.setattr(collect_batches, "_audited_batch", lambda path: (json.loads(path.read_text()), set()))
+    monkeypatch.setattr(collect_batches, "drop_posted", lambda cards: (cards, []))
+    if keep is None:
+        monkeypatch.delenv("VQD_DECK_KEEP_IDS", raising=False)
+    else:
+        ids = tmp_path / "keep.json"
+        ids.write_text(json.dumps(keep))
+        monkeypatch.setenv("VQD_DECK_KEEP_IDS", str(ids))
+    monkeypatch.setattr(sys, "argv", ["collect_batches.py", str(batch), "--out", str(out)])
+    assert collect_batches.main() == 0
+    return [q["leadIn"] for q in json.loads(out.read_text())["quotes"]]
+
+
+def test_a_published_card_keeps_its_place_against_a_stronger_newer_copy(tmp_path, monkeypatch):
+    from tweet_compose import card_id
+    # Every other deck: the stronger copy wins, as before.
+    assert collect_two_takes(tmp_path, monkeypatch, None) == ["his agent feeling useless"]
+    # A top-up: the weaker one is on the published deck, so it stays and the newer copy drops.
+    published = card_id({"vodUrl": "https://www.youtube.com/watch?v=clip", "startSeconds": "4.0",
+                         "verbatimQuote": AGENT_ANGRY})
+    assert collect_two_takes(tmp_path, monkeypatch, [published]) == ["the new agent being awful"]
+    # An unreadable list changes nothing.
+    monkeypatch.setenv("VQD_DECK_KEEP_IDS", str(tmp_path / "missing.json"))
+    import collect_batches
+    assert collect_batches.keep_card_ids() == set()
+
+
+def test_the_top_up_build_is_told_which_cards_are_published(tmp_path, monkeypatch):
+    deliver, seen, state, _ = top_up_desk(
+        monkeypatch, tmp_path, published={"b": "two", "a": "one"},
+        built={"a": "one", "b": "two", "c": "new"}, state=MORNING)
+    monkeypatch.delenv("VQD_DECK_KEEP_IDS", raising=False)
+    told = {}
+
+    def watching(s, force=False, now=None):
+        path = os.environ["VQD_DECK_KEEP_IDS"]
+        told["ids"], told["path"] = json.loads(Path(path).read_text()), path
+        return deliver(s, force=force, now=now)
+
+    started = datetime(2026, 12, 20, 14, 0, tzinfo=timezone.utc)
+    assert nightly.top_up(started, watching, now=started + timedelta(minutes=95))["published"]
+    assert told["ids"] == ["a", "b"]
+    assert "VQD_DECK_KEEP_IDS" not in os.environ and not Path(told["path"]).exists()
