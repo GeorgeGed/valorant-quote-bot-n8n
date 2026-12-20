@@ -171,3 +171,30 @@ def test_an_upload_older_than_the_window_is_downloaded_once(monkeypatch, tmp_pat
     yi.main()
     assert fetches == ["KMKfKXu6Dcc"]
     assert json.loads(state.read_text())["tooOld"] == {"KMKfKXu6Dcc": LONG_AGO}
+
+
+def test_a_short_from_the_day_before_the_window_is_not_downloaded(monkeypatch, tmp_path):
+    """20 Dec 2026, first run with Shorts: two alotalksesports Shorts dated the day before the
+    window were downloaded and thrown away. A Short's date comes from its own page, so the
+    listing's day of slack is not applied to it."""
+    import youtube_inbox as yi
+    from datetime import datetime, timedelta, timezone
+    day_before = (datetime.now(timezone.utc) - timedelta(days=yi.MAX_AGE_DAYS + 1)).strftime("%Y%m%d")
+    state = tmp_path / "state.json"
+    hour_ago = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat(timespec="seconds")
+    state.write_text(json.dumps({"listedAt": {"alotalksesports": hour_ago}}))   # a 2-day window
+    monkeypatch.setattr(yi, "STATE", state)
+    monkeypatch.setattr(yi, "SOURCES", [{"platform": "youtube", "handle": "alotalksesports",
+                                         "folder": "alotalksesports"}])
+    monkeypatch.setattr(yi, "publish_source_list", lambda: None)
+    monkeypatch.setattr(yi, "already_uploaded", lambda channel: set())
+    monkeypatch.setattr(yi, "uploads", lambda source: [])
+    monkeypatch.setattr(yi, "shorts", lambda source, known, cutoff: [
+        {"id": "new1", "seconds": 40, "title": "a", "url": "u1", "date": TODAY, "short": True},
+        {"id": "old1", "seconds": 40, "title": "b", "url": "u2", "date": day_before, "short": True}])
+    fetches = []
+    monkeypatch.setattr(yi, "fetch", lambda channel, clip, workdir, days: fetches.append(clip["id"])
+                        or {"id": clip["id"], "seconds": 40, "title": "a"})
+    monkeypatch.setattr(sys, "argv", ["youtube_inbox.py"])
+    yi.main()
+    assert fetches == ["new1"]
