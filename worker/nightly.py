@@ -752,6 +752,11 @@ def top_up(started: datetime, deliver, now: datetime | None = None) -> dict:
     # and every step must end in time for the save: collect and render get their usual few minutes'
     # worth, enrich the rest.
     deadline, lw.PROCESS_DEADLINE = getattr(lw, "PROCESS_DEADLINE", None), None
+    # Every card or none. Out of time, enrich leaves the weakest cards out and the deck goes ahead
+    # (the morning's rule); a top-up published that way would move the watermark past them and they
+    # would reach no deck at all. So its stop falls after the step's own limit: enrich takes every card,
+    # or is stopped, builds nothing, and the stamps go back for the morning.
+    margin, lw.ENRICH_STOP_MARGIN = getattr(lw, "ENRICH_STOP_MARGIN", 300), -300
     limits = {"VQD_DECK_COLLECT_TIMEOUT": 600, "VQD_DECK_RENDER_TIMEOUT": 900,
               "VQD_DECK_ENRICH_TIMEOUT": max(600, int((left - TOP_UP_FIXED_MINUTES) * 60))}
     saved_env = {name: os.environ.get(name) for name in (*limits, "VQD_DECK_KEEP_IDS")}
@@ -781,6 +786,7 @@ def top_up(started: datetime, deliver, now: datetime | None = None) -> dict:
         raise
     finally:
         lw.PROCESS_DEADLINE = deadline
+        lw.ENRICH_STOP_MARGIN = margin
         for name, value in saved_env.items():
             if value is None:
                 os.environ.pop(name, None)
