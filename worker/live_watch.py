@@ -101,6 +101,35 @@ RELAY_SLACK_SECONDS = 180
 PROCESS_DEADLINE: datetime | None = None
 MINUTES_PER_VOD_HOUR = float(os.environ.get("VQD_MINUTES_PER_VOD_HOUR", "10"))
 
+# ONE VOD AT A TIME LEFT STREAMERS UNREAD.
+#
+# 20 Dec 2026: the morning deck had 95 of its 108 Twitch cards from one streamer. The rest had streamed
+# too: the queue was worked one VOD at a time, Shanks' 18.5-hour watch party alone took two hours, and
+# Zikz, Sentinels and smthlikeyou11 were still queued when the 14:00 cycle ran out of time. One at a time
+# suits the Mac, where MLX transcribes one VOD and the network is slow. The cloud job transcribes over the
+# API, so its VODs wait on the network and the models rather than its CPUs: VOD_WORKERS of them run at
+# once (VQD_VOD_WORKERS; 1 keeps the old one-by-one drain exactly). run_batch's transcription lock gets as
+# many slots (VQD_TRANSCRIBE_SLOTS), or the second VOD would wait for the first's transcription.
+VOD_WORKERS = max(1, int(os.environ.get("VQD_VOD_WORKERS", "1")))
+# A finished VOD of known length is queued as all its sections at once (VQD_SECTION_SECONDS each), so a
+# long stream's sections run side by side instead of one after another, and the deck order below takes
+# them newest first. Only with several workers: one worker gains nothing from knowing them early.
+PLAN_SECTIONS = VOD_WORKERS > 1
+# READING A STREAM THAT IS STILL LIVE.
+#
+# A stream still on air at the morning deadline was held whole: a streamer who went live at 22:00 and
+# was still on at 07:00 reached no deck that day. With a margin (VQD_LIVE_READ_MARGIN_MINUTES, 0 = off)
+# the recording so far is read up to that many minutes before its live edge, in sections that each say
+# where they end, and the stream is read on from there later: never twice, never past the edge. A piece
+# is only queued once there is VQD_LIVE_READ_MIN_MINUTES of new recording to read.
+LIVE_READ_MARGIN_MINUTES = float(os.environ.get("VQD_LIVE_READ_MARGIN_MINUTES", "0"))
+LIVE_READ_MIN_MINUTES = float(os.environ.get("VQD_LIVE_READ_MIN_MINUTES", "60"))
+
+
+def section_seconds() -> int:
+    """One section's length, VQD_SECTION_SECONDS (run_batch's own default when unset)."""
+    return int(os.environ.get("VQD_SECTION_SECONDS", "23400"))
+
 # A transient download failure should not lose a night, but retrying forever
 # would burn the budget on a VOD Twitch has deleted.
 MAX_ATTEMPTS = 3
@@ -722,8 +751,18 @@ def step_timeout_seconds(section: int | None = None) -> int:
     return max(3600, int(seconds / 3600 * 600))
 
 
-def process(vod_id: str, login: str) -> tuple[bool, str]:
+def _section_start(vod_key: str) -> int:
+    """The second a queue key's section starts at: "2961986448@23400" -> 23400, a bare id -> 0."""
+    start = str(vod_key).partition("@")[2]
+    return int(start) if start.isdigit() else 0
+
+
+def process(vod_id: str, login: str, end: float | None = None) -> tuple[bool, str]:
     """Run the pipeline for one finished stream.
+
+    `end`, when given, is the second of the VOD this section must stop at: a piece of a stream that is
+    still live (never past its live edge), or a section that must not run into the next one already
+    queued. Without it the section is VQD_SECTION_SECONDS long, as before.
 
     Returns (succeeded, reason). The reason distinguishes a transient failure
     worth retrying from a permanent one: a subscriber-only VOD will never
@@ -752,9 +791,15 @@ def process(vod_id: str, login: str) -> tuple[bool, str]:
                "--download-timeout", str(DOWNLOAD_TIMEOUT_SECONDS)]
     section = section_seconds_before_deadline()
     if section is not None:
-        command += ["--section-duration", str(section)]
         log.info("%s VOD %s: reading at most %.1f h of it before the morning deadline; any rest waits "
                  "for the daytime cycle", login, vod_id, section / 3600)
+    if end is not None:
+        own = max(60, int(end) - _section_start(vod_id))
+        if section is None or own < section:
+            section = own
+            log.info("%s VOD %s: reading to %.2f h, where this section ends", login, vod_id, end / 3600)
+    if section is not None:
+        command += ["--section-duration", str(section)]
     command += ["--timeout", str(step_timeout_seconds(section))]
     proc = subprocess.Popen(
         command,
@@ -1018,8 +1063,34 @@ def next_section_key(login: str, vod_key: str) -> str | None:
     return f"{str(vod_key).partition('@')[0]}@{int(start + asked)}"
 
 
+def section_read_end(login: str, vod_key: str) -> int | None:
+    """The second where the interval this section asked for ends (its transcript says), or None."""
+    try:
+        data = json.loads(transcript_for(login, vod_key).read_text(encoding="utf-8"))
+        start = float(data.get("sectionStart") or 0)
+        asked = float(data.get("sectionDuration") or 0)
+    except (OSError, ValueError, TypeError, AttributeError):
+        return None
+    return int(start + asked) if asked > 0 else None
+
+
+def _known_section_starts(state: dict, vod: str) -> set[int]:
+    """Where every section of this VOD the desk already knows about starts: done, queued or failed."""
+    starts = set()
+    for name in ("processed", "skipped", "queue", "failed"):
+        for entry in state.get(name, []):
+            key = str(entry.get("vod", ""))
+            if key.partition("@")[0] == vod:
+                starts.add(_section_start(key))
+    return starts
+
+
 def queue_next_section(state: dict, login: str, vod_key: str) -> str | None:
-    """Queue the rest of a long VOD once. Returns the new key, or None."""
+    """Queue the rest of a long VOD once. Returns the new key, or None.
+
+    The rest never runs into a section already known: when a deadline cut this section short, the
+    queued rest stops (`end`) where the next one begins, so no second of the VOD is read twice.
+    """
     key = next_section_key(login, vod_key)
     if not key:
         return None
@@ -1027,18 +1098,27 @@ def queue_next_section(state: dict, login: str, vod_key: str) -> str | None:
              for e in state.get(name, [])}
     if key in known:
         return None
-    state.setdefault("queue", []).append({
-        "login": login, "vod": key, "queuedAt": datetime.now(timezone.utc).isoformat()})
-    log.info("%s VOD %s filled its section — queued the rest as %s",
-             login, str(vod_key).partition("@")[0], key)
+    vod = str(vod_key).partition("@")[0]
+    start = _section_start(key)
+    item = {"login": login, "vod": key, "queuedAt": datetime.now(timezone.utc).isoformat()}
+    later = sorted(s for s in _known_section_starts(state, vod) if s > start)
+    if later:
+        item["end"] = later[0]
+    state.setdefault("queue", []).append(item)
+    log.info("%s VOD %s filled its section — queued the rest as %s%s",
+             login, vod, key, f" (to {later[0] / 3600:.2f} h)" if later else "")
     return key
 
 
-def queue_unread_sections(state: dict, hours: float | None = None) -> list[str]:
+def queue_unread_sections(state: dict, hours: float | None = None,
+                          live_vods: set[str] | frozenset[str] = frozenset()) -> list[str]:
     """Queue the unread rest of every recent VOD that filled its section.
 
     Before 19 Dec 2026 every Twitch VOD stopped at 6.5 h, whatever the job asked for (run_batch's own
     default overrode VQD_SECTION_SECONDS). This finds those, and any VOD longer than a section since.
+
+    `live_vods` are recordings still being written: their rest is the live reader's, and a section
+    queued here would be read as if the stream had ended.
     """
     window = CATCH_UP_HOURS if hours is None else hours
     floor = datetime.now(timezone.utc) - timedelta(hours=window)
@@ -1052,9 +1132,133 @@ def queue_unread_sections(state: dict, hours: float | None = None) -> list[str]:
             when = when.replace(tzinfo=timezone.utc)
         if when < floor or str(entry.get("login", "")).lower() in ORG_CHANNELS:
             continue
+        if str(entry.get("vod", "")).partition("@")[0] in live_vods:
+            continue
         key = queue_next_section(state, entry.get("login", ""), str(entry.get("vod", "")))
         if key:
             added.append(key)
+    if added:
+        save_state(state)
+    return added
+
+
+def plan_sections(login: str, vod_id: str, seconds: float | None) -> list[str]:
+    """Every section key of a finished VOD of known length, the opening one first.
+
+    One key when sections are not planned (one worker), the length is unknown, or the VOD fits one
+    section; the rest is then found section by section as before.
+    """
+    span = section_seconds()
+    if (not PLAN_SECTIONS or not seconds or login.lower() in ORG_CHANNELS
+            or seconds <= span + SECTION_FULL_SLACK_SECONDS):
+        return [str(vod_id)]
+    keys = [str(vod_id)]
+    start = span
+    while start < seconds - SECTION_FULL_SLACK_SECONDS:
+        keys.append(f"{vod_id}@{start}")
+        start += span
+    return keys
+
+
+def live_read_to(state: dict, login: str, vod: str) -> int:
+    """How far into a live recording the desk has read or queued (seconds)."""
+    read = 0
+    for entry in state.get("processed", []):
+        key = str(entry.get("vod", ""))
+        if key.partition("@")[0] != vod:
+            continue
+        end = entry.get("end")
+        if end is None:
+            end = section_read_end(login, key)
+        read = max(read, int(end or _section_start(key)))
+    for item in state.get("queue", []):
+        key = str(item.get("vod", ""))
+        if key.partition("@")[0] == vod and item.get("end") is not None:
+            read = max(read, int(item["end"]))
+    return read
+
+
+def queue_live_pieces(state: dict, login: str, vod: dict) -> list[str]:
+    """Queue the recording of a stream still on air, up to LIVE_READ_MARGIN_MINUTES before its edge.
+
+    In sections of VQD_SECTION_SECONDS, from where the desk last read. Nothing is queued while less than
+    LIVE_READ_MIN_MINUTES of new recording waits, nor for a section start already done or skipped.
+    """
+    if LIVE_READ_MARGIN_MINUTES <= 0 or login.lower() in ORG_CHANNELS:
+        return []
+    vod_id = str(vod.get("id") or "")
+    recorded = parse_duration(vod.get("duration", "")) or 0
+    if not vod_id or not recorded:
+        return []
+    readable = int(recorded - LIVE_READ_MARGIN_MINUTES * 60)
+    start = live_read_to(state, login, vod_id)
+    if readable - start < LIVE_READ_MIN_MINUTES * 60:
+        return []
+    done = {str(e.get("vod")) for name in ("processed", "skipped")
+            for e in state.get(name, [])}
+    queued = {str(e.get("vod")) for e in state.get("queue", [])}
+    span = section_seconds()
+    added = []
+    while readable - start >= min(LIVE_READ_MIN_MINUTES * 60, span):
+        key = vod_id if start == 0 else f"{vod_id}@{start}"
+        end = min(readable, start + span)
+        if key in done or key in queued:
+            log.warning("%s VOD %s: %s already read or queued — the live reader stops here",
+                        login, vod_id, key)
+            break
+        state.setdefault("queue", []).append({
+            "login": login, "vod": key, "end": end, "live": True,
+            "queuedAt": datetime.now(timezone.utc).isoformat()})
+        added.append(key)
+        start = end
+    if added:
+        log.info("%s is live (%.1f h recorded): queued %s to %.2f h, %d min short of the live edge",
+                 login, recorded / 3600, ", ".join(added), start / 3600, LIVE_READ_MARGIN_MINUTES)
+        save_state(state)
+    return added
+
+
+def queue_after_live(state: dict, login: str, vod_id: str, seconds: float | None) -> list[str]:
+    """A stream read while it was live has ended: queue its unread rest, from where the reading stopped.
+
+    Every section at once when sections are planned and the length is known, so the rest of a long
+    stream runs side by side like any finished VOD; otherwise one section, and the section rule goes on.
+    [] for a VOD that was never read live.
+    """
+    vod = str(vod_id)
+    if not any(str(e.get("vod", "")).partition("@")[0] == vod and e.get("live")
+               for e in state.get("processed", [])):
+        return []
+    if not PLAN_SECTIONS or not seconds:
+        return queue_vod_rest(state, login, vod)
+    start = live_read_to(state, login, vod)
+    known = {str(e.get("vod")) for name in ("processed", "skipped", "queue", "failed")
+             for e in state.get(name, [])}
+    span = section_seconds()
+    added = []
+    while start < seconds - SECTION_FULL_SLACK_SECONDS:
+        key = vod if start == 0 else f"{vod}@{start}"
+        if key not in known:
+            state.setdefault("queue", []).append({
+                "login": login, "vod": key, "queuedAt": datetime.now(timezone.utc).isoformat()})
+            added.append(key)
+        start += span
+    if added:
+        log.info("%s VOD %s has ended (%.1f h): queued the rest, read live to %.2f h, as %s", login, vod,
+                 seconds / 3600, live_read_to(state, login, vod) / 3600, ", ".join(added))
+        save_state(state)
+    return added
+
+
+def queue_vod_rest(state: dict, login: str, vod: str) -> list[str]:
+    """Queue the unread rest of one VOD the desk has read part of (a stream that just ended)."""
+    added = []
+    for entry in list(state.get("processed", [])):
+        key = str(entry.get("vod", ""))
+        if key.partition("@")[0] == str(vod):
+            new = queue_next_section(state, login, key)
+            if new:
+                added.append(new)
     if added:
         save_state(state)
     return added
@@ -2055,26 +2259,40 @@ def catch_up(client: TwitchClient, state: dict) -> list[str]:
         return []
 
     # Who is on air right now — their recordings are not finished.
+    live_known = True
     try:
         live_now = poll_live(client, logins)
     except Exception as exc:  # noqa: BLE001 - never block catch-up on this
         log.warning("could not check live status during catch-up: %s", exc)
         live_now = {}
+        live_known = False
 
     seen = {entry.get("vod") for entry in state.get("processed", [])}
     seen |= {entry.get("vod") for entry in state.get("skipped", [])}
     seen |= {entry.get("vod") for entry in state.get("queue", [])}
-    pending: list[tuple[str, str]] = []
+    pending: list[tuple[str, str, int]] = []
+    live_vods: set[str] = set()
+    live_read: list[str] = []
     for login in logins:
         vods = recent_vods(client, login)
         on_air = live_now.get(login.lower())
         if on_air is not None:
-            vods = vods_before_stream(vods, on_air)
+            finished = vods_before_stream(vods, on_air)
+            recording = [vod for vod in vods if vod not in finished]
+            live_vods.update(str(vod.get("id")) for vod in recording)
+            vods = finished
             log.info("%s is still live — holding the recording in progress, "
                      "%d earlier VOD(s) still eligible", login, len(vods))
+            if recording and is_on_topic(on_air) and queue_live_pieces(state, login, recording[0]):
+                live_read.append(login)
         for vod in vods:
             vod_id = vod["id"]
             if vod_id in seen or already_processed(vod_id):
+                # Read while it was live, and finished since: the rest, from where the reading stopped.
+                # Only when the live check worked: without it a recording still on air looks finished.
+                if live_known and queue_after_live(state, login, vod_id,
+                                                   parse_duration(vod.get("duration", "")) or 0):
+                    live_read.append(login)
                 continue
             # Only recent ones: an old VOD is not last night's news.
             try:
@@ -2088,20 +2306,21 @@ def catch_up(client: TwitchClient, state: dict) -> list[str]:
             minutes = parse_duration(vod.get("duration", "")) or 0
             if minutes and minutes / 60 < MIN_STREAM_MINUTES:
                 continue
-            pending.append((login, vod_id))
+            pending.append((login, vod_id, minutes))
 
-    sections = queue_unread_sections(state)
+    # Without knowing who is live, the rest of a live recording would be queued as if it had ended.
+    sections = queue_unread_sections(state, live_vods=live_vods) if live_known else []
     if not pending:
-        return [e["login"] for e in state.get("queue", []) if e.get("vod") in sections]
+        return [e["login"] for e in state.get("queue", []) if e.get("vod") in sections] + live_read
 
     log.info("catch-up: %d unprocessed VOD(s) from the last %dh",
              len(pending), CATCH_UP_HOURS)
     # Queue rather than process. Catch-up can find six VODs — four hours of
     # transcription — and doing that before the first poll means the watcher
     # is blind for the whole morning.
-    for login, vod_id in pending:
-        enqueue(state, login, vod_id)
-    return [login for login, _ in pending]
+    for login, vod_id, seconds in pending:
+        enqueue_vod(state, login, vod_id, seconds)
+    return [login for login, _, _ in pending] + live_read
 
 
 POLL_GAP_CATCHUP_MINUTES = 10
@@ -2152,7 +2371,7 @@ def sync_heartbeat_from_disk(state: dict) -> None:
             state[key] = fresh[key]
 
 
-def process_with_retry(vod_id: str, login: str, state: dict) -> bool:
+def process_with_retry(vod_id: str, login: str, state: dict, end: float | None = None) -> bool:
     """Process a VOD, and remember it if it fails so it is not lost.
 
     A failure used to drop the VOD silently: TenZ's 11-hour stream hit a
@@ -2162,14 +2381,39 @@ def process_with_retry(vod_id: str, login: str, state: dict) -> bool:
     Permanent failures (subscriber-only, deleted) are recorded as skipped
     rather than queued, so they do not consume retries.
     """
-    ok, reason = process(vod_id, login)
+    ok, reason = process(vod_id, login, end=end) if end is not None else process(vod_id, login)
+    return record_outcome(vod_id, login, state, ok, reason, {"end": end} if end is not None else None)
+
+
+def record_outcome(vod_id: str, login: str, state: dict, ok: bool, reason: str,
+                   item: dict | None = None) -> bool:
+    """Remember what processing one queued VOD (or section) came to. Returns `ok`.
+
+    process_with_retry's second half. The parallel drain runs process() on worker threads and records
+    each result here, on the thread that owns the state, one at a time.
+
+    A piece of a stream that was still live (`item["live"]`) is read on by the live reader from where it
+    stopped, so its rest is not queued here while the streamer is still on air, and a piece that failed is
+    simply read again from the same place, so it never enters the retry list (a retry would not know
+    where the live edge was).
+    """
+    live_piece = bool(item and item.get("live"))
+    # Where this section stops, kept with it when it is held or retried: without it a retry reads a whole
+    # section and runs into the next one.
+    bounds = {key: item[key] for key in ("end", "live") if item and item.get(key) is not None}
     sync_heartbeat_from_disk(state)
     if ok:
-        state.setdefault("processed", []).append({
+        entry = {
             "login": login, "vod": vod_id,
             "batch": str(batch_for(login, vod_id)),
             "at": datetime.now(timezone.utc).isoformat(),
-        })
+        }
+        read_to = section_read_end(login, vod_id)
+        if read_to is not None:
+            entry["end"] = read_to
+        if live_piece:
+            entry["live"] = True
+        state.setdefault("processed", []).append(entry)
         # Also record it in the DB. The pipeline reports results by POSTing to
         # the dashboard, which is a dev server; when it is not running every
         # run ends in "ingest failed: POST /api/worker/transcripts" and the
@@ -2183,9 +2427,19 @@ def process_with_retry(vod_id: str, login: str, state: dict) -> bool:
                            if f.get("vod") != vod_id]
         # A stream longer than one section: the rest goes in the queue now, not never.
         if login.lower() not in ORG_CHANNELS:
-            queue_next_section(state, login, vod_id)
+            if live_piece and login.lower() in {k.lower() for k in state.get("live", {})}:
+                log.info("%s VOD %s: read to %.2f h while still live — the rest is read as it records",
+                         login, str(vod_id).partition("@")[0], (read_to or 0) / 3600)
+            else:
+                queue_next_section(state, login, vod_id)
         save_state(state)
         return True
+
+    if live_piece and reason == "transient":
+        log.warning("%s VOD %s: live piece failed; it is read again from the same second next time",
+                    login, vod_id)
+        save_state(state)
+        return False
 
     if reason == "storage":
         now = datetime.now(timezone.utc)
@@ -2198,7 +2452,7 @@ def process_with_retry(vod_id: str, login: str, state: dict) -> bool:
         if not any(item.get("vod") == vod_id for item in queue):
             queue.append({
                 "login": login, "vod": vod_id,
-                "queuedAt": now.isoformat(),
+                "queuedAt": now.isoformat(), **bounds,
             })
         state["failed"] = [f for f in state.get("failed", [])
                            if f.get("vod") != vod_id]
@@ -2221,7 +2475,7 @@ def process_with_retry(vod_id: str, login: str, state: dict) -> bool:
         if not any(item.get("vod") == vod_id for item in queue):
             queue.append({
                 "login": login, "vod": vod_id,
-                "queuedAt": now.isoformat(),
+                "queuedAt": now.isoformat(), **bounds,
             })
         state["failed"] = [f for f in state.get("failed", [])
                            if f.get("vod") != vod_id]
@@ -2256,6 +2510,7 @@ def process_with_retry(vod_id: str, login: str, state: dict) -> bool:
             # fix can tell "failed on old code" from "genuinely bad VOD".
             "codeVersion": CODE_VERSION,
             "lastTried": datetime.now(timezone.utc).isoformat(),
+            **({"end": bounds["end"]} if "end" in bounds else {}),
         })
     save_state(state)
     log.warning("%s VOD %s failed; queued for retry", login, vod_id)
@@ -2319,7 +2574,7 @@ def retry_failed(state: dict) -> list[str]:
             continue
         log.info("retrying %s VOD %s (attempt %d)",
                  entry["login"], entry["vod"], entry.get("attempts", 0) + 1)
-        succeeded = process_with_retry(entry["vod"], entry["login"], state)
+        succeeded = process_with_retry(entry["vod"], entry["login"], state, end=entry.get("end"))
         if succeeded:
             done.append(entry["login"])
             if entry in failures:
@@ -3248,10 +3503,15 @@ def tick(client: TwitchClient, state: dict, settle_minutes: float) -> list[str]:
             log.warning("no VOD published for %s", login)
             continue
         if already_processed(vod["id"]):
-            log.info("%s VOD %s already processed", login, vod["id"])
+            # Read while it was live: the rest, from where the reading stopped.
+            if (queue_after_live(state, login, vod["id"], parse_duration(vod.get("duration", "")) or 0)
+                    or queue_vod_rest(state, login, vod["id"])):
+                finished.append(login)
+            else:
+                log.info("%s VOD %s already processed", login, vod["id"])
             continue
         # QUEUE it — never process inline. See drain_queue().
-        enqueue(state, login, vod["id"])
+        enqueue_vod(state, login, vod["id"], parse_duration(vod.get("duration", "")) or 0)
         finished.append(login)
 
     state["live"] = was_live
@@ -3289,6 +3549,18 @@ def enqueue(state: dict, login: str, vod_id: str) -> None:
                   "queuedAt": datetime.now(timezone.utc).isoformat()})
     log.info("queued %s VOD %s (%d waiting)", login, vod_id, len(queue))
     save_state(state)
+
+
+def enqueue_vod(state: dict, login: str, vod_id: str, seconds: float | None = None) -> None:
+    """Queue a finished VOD: all its sections at once when its length is known (plan_sections)."""
+    keys = plan_sections(login, vod_id, seconds)
+    if len(keys) > 1:
+        done = {str(e.get("vod")) for name in ("processed", "skipped") for e in state.get(name, [])}
+        keys = [key for key in keys if key == str(vod_id) or key not in done]
+        log.info("%s VOD %s is %.1f h: queued as %d sections of %.1f h", login, vod_id,
+                 (seconds or 0) / 3600, len(keys), section_seconds() / 3600)
+    for key in keys:
+        enqueue(state, login, key)
 
 
 _CAFFEINATE_PROC: subprocess.Popen | None = None
@@ -3374,6 +3646,21 @@ def _vod_number(item: dict) -> int:
         return 0
 
 
+def _newest_first(item: dict) -> tuple[int, int]:
+    """Sort key, newest first: the VOD id, then where in it the section starts.
+
+    A section key used to count as VOD 0, so it went behind everything its streamer had; with planned
+    sections that put a long stream's opening hours ahead of its last ones. The newest hours of the
+    newest stream come first now. Only with several workers; one keeps the old order exactly.
+    """
+    vod, _, start = str(item.get("vod", "")).partition("@")
+    try:
+        number = int(vod)
+    except ValueError:
+        number = 0
+    return number, int(start) if start.isdigit() else 0
+
+
 def order_queue(queue: list[dict]) -> list[dict]:
     """Priority breadth-first: one newest VOD per streamer, then seconds.
 
@@ -3385,13 +3672,17 @@ def order_queue(queue: list[dict]) -> list[dict]:
     groups: dict[str, list[dict]] = {}
     for item in queue:
         groups.setdefault(item.get("login", "").lower(), []).append(item)
+    within = _newest_first if VOD_WORKERS > 1 else _vod_number
     for items in groups.values():
-        items.sort(key=_vod_number, reverse=True)
+        items.sort(key=within, reverse=True)
+
+    def newest(login: str) -> int:
+        return max(_newest_first(item)[0] for item in groups[login]) if VOD_WORKERS > 1 \
+            else _vod_number(groups[login][0])
 
     logins = sorted(
         groups,
-        key=lambda login: (priority_rank(login),
-                           -_vod_number(groups[login][0]), login),
+        key=lambda login: (priority_rank(login), -newest(login), login),
     )
     ordered: list[dict] = []
     depth = 0
@@ -3535,6 +3826,9 @@ def drain_queue(state: dict, budget_seconds: float = 3600) -> list[str]:
     # has to survive a restart that rebuilds the queue from state.
     queue[:] = order_queue(queue)
 
+    if VOD_WORKERS > 1:
+        return _drain_parallel(state, queue, budget_seconds)
+
     # Network for later VODs overlaps the current VOD's serial MLX work.
     # Measured on six real jobs: downloads cost 9-26 min, transcription 14-35,
     # selection 1-4. The watcher previously invoked run_batch with one VOD, so
@@ -3616,6 +3910,108 @@ def drain_queue(state: dict, budget_seconds: float = 3600) -> list[str]:
     if queue:
         log.info("%d VOD(s) still queued — polling before continuing",
                  len(queue))
+    return done
+
+
+def _process_item(item: dict) -> tuple[bool, str]:
+    """process() for one queue item, passing its own end when it has one."""
+    if item.get("end") is not None:
+        return process(item["vod"], item["login"], end=float(item["end"]))
+    return process(item["vod"], item["login"])
+
+
+def _next_startable(queue: list[dict], running: list[dict]) -> dict | None:
+    """The first queued item not already running. One org channel at a time: its panel pass runs in
+    this process, not in a child of its own."""
+    busy = {str(item.get("vod")) for item in running}
+    org_busy = any(str(item.get("login", "")).lower() in ORG_CHANNELS for item in running)
+    for item in queue:
+        if str(item.get("vod")) in busy:
+            continue
+        if org_busy and str(item.get("login", "")).lower() in ORG_CHANNELS:
+            continue
+        return item
+    return None
+
+
+def _drain_parallel(state: dict, queue: list[dict], budget_seconds: float) -> list[str]:
+    """drain_queue with VOD_WORKERS VODs at once.
+
+    The same rules as the one-at-a-time loop: nothing new starts after the budget, a completed item is
+    dropped as stale, a budget or storage hold stops new starts and keeps its item queued. Each worker
+    runs process() (a run_batch child) and nothing else; every result is recorded here, one at a time,
+    on the thread that owns `state`. The queue is re-sorted after each result, so a section a finished
+    one queued takes its turn with everyone else's.
+    """
+    from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+
+    done: list[str] = []
+    deadline = time.monotonic() + budget_seconds
+    running: dict[Any, dict] = {}
+    held = False
+
+    def beat() -> None:
+        if running:
+            state["heartbeatWork"] = ", ".join(
+                f"{item['login']} ({item['vod']})" for item in running.values())
+        else:
+            state.pop("heartbeatWork", None)
+        try:
+            write_heartbeat(state, state.get("live", {}))
+        except Exception:               # a heartbeat must never kill the work
+            pass
+
+    with ThreadPoolExecutor(max_workers=VOD_WORKERS, thread_name_prefix="vod") as pool:
+        while True:
+            while (not held and len(running) < VOD_WORKERS
+                   and time.monotonic() < deadline):
+                item = _next_startable(queue, list(running.values()))
+                if item is None:
+                    break
+                completed_here = any(
+                    entry.get("vod") == item["vod"] for entry in state.get("processed", []))
+                if completed_here or already_processed(item["vod"]):
+                    log.info("%s (%s) already completed — removing stale queue entry",
+                             item["login"], item["vod"])
+                    _acknowledge_queue_item(queue, item)
+                    if (state.get("budgetHold") or {}).get("vod") == item["vod"]:
+                        state.pop("budgetHold", None)
+                    save_state(state)
+                    continue
+                log.info("processing %s (%s) — %d in queue, %d running", item["login"],
+                         item["vod"], len(queue), len(running) + 1)
+                running[pool.submit(_process_item, dict(item))] = item
+                beat()
+            if not running:
+                break
+            finished, _ = wait(list(running), timeout=HEARTBEAT_INTERVAL_SECONDS,
+                               return_when=FIRST_COMPLETED)
+            for future in finished:
+                item = running.pop(future)
+                try:
+                    ok, reason = future.result()
+                except Exception as exc:  # noqa: BLE001 - one VOD's crash must not stop the rest
+                    log.error("%s (%s) crashed: %s", item["login"], item["vod"], exc)
+                    ok, reason = False, "transient"
+                ok = record_outcome(item["vod"], item["login"], state, ok, reason, item)
+                hold = state.get("budgetHold") or {}
+                storage_hold = state.get("storageHold") or {}
+                if item["vod"] in (hold.get("vod"), storage_hold.get("vod")):
+                    held = True
+                    log.info("holding %s (%s) in queue until the %s hold clears", item["login"],
+                             item["vod"], "budget" if hold.get("vod") == item["vod"] else "storage")
+                else:
+                    _acknowledge_queue_item(queue, item)
+                save_state(state)
+                if ok:
+                    done.append(item["login"])
+            if finished:
+                queue[:] = order_queue(queue)
+            beat()
+    state.pop("heartbeatWork", None)
+    save_state(state)
+    if queue:
+        log.info("%d VOD(s) still queued — polling before continuing", len(queue))
     return done
 
 

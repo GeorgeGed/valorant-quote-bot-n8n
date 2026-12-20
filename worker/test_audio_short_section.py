@@ -75,7 +75,7 @@ def test_a_whole_section_passes_and_is_cached(tmp_path, monkeypatch):
     assert got.name == "source.mp4"
     assert len(cached_audio_files(cache)) == 1
     cmd = captured[0]
-    assert cmd[cmd.index("--downloader-args") + 1] == "ffmpeg_i:-seg_max_retry 3"
+    assert cmd[cmd.index("--downloader-args") + 1] == "ffmpeg_i:-seg_max_retry 3 -live_start_index 0"
     assert cmd[cmd.index("--print") + 1] == "before_dl:%(duration)s"
 
 

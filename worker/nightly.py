@@ -31,6 +31,7 @@ import json
 import logging
 import os
 import sys
+import tempfile
 import time
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
@@ -112,6 +113,38 @@ DELIVER_ONLY_WINDOW_HOURS = float(os.environ.get("VQD_DELIVER_ONLY_HOURS", "24")
 # Longer than the job's own timeout (3h25m), so a run still working when the next one fires is seen as
 # working: a VOD download alone is allowed an hour.
 CYCLE_LOCK_MAX_AGE = timedelta(minutes=int(os.environ.get("VQD_CYCLE_LOCK_MINUTES", "210")))
+# A DAYTIME RUN'S VODS MUST FINISH INSIDE THE JOB'S TIMEOUT, NOT ONLY START.
+#
+# drain_everything stops starting VODs CYCLE_BUDGET_MINUTES in, but the VOD started at minute 119 read a
+# whole section: twelve hours took about two, so the run met its 12300 s limit mid-VOD or mid-save, and a
+# run killed before its save keeps nothing. 20 Dec 2026: the 17:00 cycle was stopped at 18:01 for that
+# reason, its Shanks section half read. The cycle now has a work deadline like the morning run's: a VOD
+# started late reads only the part of itself that fits, and its section rule queues the rest.
+CYCLE_WORK_MINUTES = int(os.environ.get("VQD_CYCLE_WORK_MINUTES", str(CYCLE_BUDGET_MINUTES + 30)))
+# When a cycle must be finished, save included. The cycles fire three hours apart and one that finds the
+# last still holding the lock stands down, so a run past 180 minutes costs the next one whole; the job's
+# own limit (12300 s) is later still.
+CYCLE_END_MINUTES = int(os.environ.get("VQD_CYCLE_END_MINUTES", "172"))
+# SAME-DAY TOP-UPS (VQD_DECK_TOP_UP=1).
+#
+# The morning deck was the day's only deck: a stream that finished at 10:00 reached the desk the next
+# morning. 20 Dec 2026, George: Shanks, Zikz, Sentinels and smthlikeyou11 had streamed and were not in it.
+# A daytime cycle that cut new cards now rebuilds that day's deck with them, published under the same
+# day, so decks/<day>.json and latest.json grow through the day. Every card already in the published deck
+# must come back with the same id and text (the Quote Desk's "used" marks hang on them); if one would not,
+# the old deck stays up and the delivery stamps are put back, so the new cards go to the next deck
+# instead. After midnight there is no top-up: the next deck is the morning's.
+TOP_UP = os.environ.get("VQD_DECK_TOP_UP", "") not in ("", "0")
+# A rebuild is the whole day's deck again: enrich took 10-21 s a card (1090 s for 109 cards on 20 Dec,
+# 2182 s for 194 on the 19th), collect 1.5-5 min, render 1-4. A cycle that will top up therefore stops
+# starting VODs at TOP_UP_BUDGET_MINUTES and stops them at TOP_UP_WORK_MINUTES, leaving the build about
+# an hour, and a top-up that would still not fit before CYCLE_END_MINUTES less the save is not started:
+# its cards wait for the next deck.
+TOP_UP_BUDGET_MINUTES = int(os.environ.get("VQD_TOP_UP_BUDGET_MINUTES", "90"))
+TOP_UP_WORK_MINUTES = int(os.environ.get("VQD_TOP_UP_WORK_MINUTES", "100"))
+TOP_UP_SAVE_MINUTES = float(os.environ.get("VQD_TOP_UP_SAVE_MINUTES", "10"))
+TOP_UP_FIXED_MINUTES = float(os.environ.get("VQD_TOP_UP_FIXED_MINUTES", "10"))
+TOP_UP_SECONDS_PER_CARD = float(os.environ.get("VQD_TOP_UP_SECONDS_PER_CARD", "11"))
 
 # The image's entrypoint makes these folders, but a Cloud Run Job that sets `command` replaces the
 # entrypoint, so in the cloud nothing did. On 15 September that cost a whole night: every chunk of
@@ -133,17 +166,85 @@ def prepare_dirs() -> None:
         Path(name).mkdir(parents=True, exist_ok=True)
 
 
-def _sync(src: Path, dst: Path, *, label: str) -> None:
+# COPYING THE STATE WAS A QUARTER OF EVERY DAYTIME RUN.
+#
+# shutil.copytree copies one file at a time and rewrites every one of them. Over the bucket mount each file
+# costs about a fifth of a second whatever its size, so the restore took 11 minutes and the save 37 (20 of
+# them rewriting ~5,800 cached photos that had not changed) on 20 Dec 2026: 48 of a cycle's 205 minutes,
+# while a queue of streams waited. The copy now runs SYNC_WORKERS files at a time, and the save skips a
+# file the bucket already holds unchanged: the same size and the same modification time, which the restore
+# kept (copy2) and the save sets again. Any doubt copies the file, as before.
+SYNC_WORKERS = max(1, int(os.environ.get("VQD_SYNC_WORKERS", "16")))
+# The records of what is done go back to the bucket LAST: the cards and transcripts first. A save cut short
+# after the records would leave the bucket saying a VOD is done while its cards are missing, and nothing
+# would ever read it again. Cut short before them, the next run reads the VOD again and finds its
+# transcript, as after a checkpoint.
+PUSH_ORDER = ["work", "vqd-images/cache/photos", "vqd-data", "desk.db"]
+
+
+def _unchanged(source: os.stat_result, target: Path) -> bool:
+    """True when the target already holds this file: same size, modification time within a second."""
+    try:
+        held = target.stat()
+    except OSError:
+        return False
+    return held.st_size == source.st_size and abs(held.st_mtime - source.st_mtime) < 1.0
+
+
+def _sync(src: Path, dst: Path, *, label: str, skip_unchanged: bool = False) -> dict:
+    """Copy a file or a folder tree, SYNC_WORKERS files at a time. Raises shutil.Error if any file failed."""
     import shutil
+    from concurrent.futures import ThreadPoolExecutor
+
     if not src.exists():
         log.info("%s: nothing to copy from %s", label, src)
-        return
+        return {"copied": 0, "unchanged": 0}
     dst.parent.mkdir(parents=True, exist_ok=True)
-    if src.is_dir():
-        shutil.copytree(src, dst, dirs_exist_ok=True)
-    else:
+    started = time.monotonic()
+    if not src.is_dir():
+        if skip_unchanged and _unchanged(src.stat(), dst):
+            log.info("%s: %s unchanged", label, dst)
+            return {"copied": 0, "unchanged": 1}
         shutil.copy2(src, dst)
-    log.info("%s: %s -> %s", label, src, dst)
+        log.info("%s: %s -> %s", label, src, dst)
+        return {"copied": 1, "unchanged": 0}
+
+    pairs: list[tuple[Path, Path]] = []
+    # Like copytree: every folder is made, even an empty one, and a linked folder is copied as a folder.
+    for root, _dirs, files in os.walk(src, followlinks=True):
+        here = Path(root)
+        there = dst / here.relative_to(src)
+        there.mkdir(parents=True, exist_ok=True)
+        pairs.extend((here / name, there / name) for name in files)
+
+    def copy_one(pair: tuple[Path, Path]) -> tuple[bool, int]:
+        source, target = pair
+        stat = source.stat()
+        if skip_unchanged and _unchanged(stat, target):
+            return False, 0
+        shutil.copy2(source, target)
+        return True, stat.st_size
+
+    copied = unchanged = size = 0
+    errors: list[tuple[str, str, str]] = []
+    with ThreadPoolExecutor(max_workers=SYNC_WORKERS) as pool:
+        futures = [(pool.submit(copy_one, pair), pair) for pair in pairs]
+        for future, (source, target) in futures:
+            try:
+                did, nbytes = future.result()
+            except OSError as exc:
+                errors.append((str(source), str(target), str(exc)))
+                continue
+            if did:
+                copied += 1
+                size += nbytes
+            else:
+                unchanged += 1
+    log.info("%s: %s -> %s (%d copied, %.1f MB, %d unchanged, %.0fs)", label, src, dst, copied,
+             size / 1e6, unchanged, time.monotonic() - started)
+    if errors:
+        raise shutil.Error(errors)
+    return {"copied": copied, "unchanged": unchanged}
 
 
 def pull_state() -> None:
@@ -183,8 +284,10 @@ def push_state() -> None:
         return
     _prune_photo_cache()
     home = Path(os.environ.get("HOME", "/data"))
-    for name in STATE_FILES:
-        _sync(home / name, STATE_MIRROR / name, label="save")
+    names = [name for name in PUSH_ORDER if name in STATE_FILES]
+    names += [name for name in STATE_FILES if name not in names]
+    for name in names:
+        _sync(home / name, STATE_MIRROR / name, label="save", skip_unchanged=True)
 
 
 # What the checkpoint saves: the slow part of a night, its transcripts and card batches (work) and the photo
@@ -248,9 +351,13 @@ def _bucket():
     return storage.Client().bucket(BUCKET)
 
 
-def publish(deck: Path, *, built_at: datetime) -> dict:
-    """Upload the authorized deck and the manifest. Returns what n8n needs."""
-    day = built_at.astimezone(timezone.utc).strftime("%Y-%m-%d")
+def publish(deck: Path, *, built_at: datetime, day: str | None = None) -> dict:
+    """Upload the authorized deck and the manifest. Returns what n8n needs.
+
+    `day` names the deck (decks/<day>.html); by default built_at's UTC date. A daytime top-up passes the
+    morning deck's day, so a rebuild that finishes after midnight still replaces that day's deck.
+    """
+    day = day or built_at.astimezone(timezone.utc).strftime("%Y-%m-%d")
     name = f"{DECK_PREFIX}/{day}.html"
     bucket = _bucket()
 
@@ -438,6 +545,16 @@ def refresh_news_topics() -> str:
 
 def run(publish_only: bool = False, deliver_only: bool = False) -> dict:
     started = datetime.now(timezone.utc)
+    # The morning run holds the cycle lock too, so a daytime cycle that fires while it is still working (a
+    # late rebuild, an overrun) stands down instead of copying the same state at the same time.
+    stamp = _take_lock(started)
+    try:
+        return _run(started, publish_only, deliver_only)
+    finally:
+        _release_lock(stamp)
+
+
+def _run(started: datetime, publish_only: bool, deliver_only: bool) -> dict:
     summary: dict = {"started_at": started.isoformat(timespec="seconds")}
     prepare_dirs()
     pull_state()
@@ -510,6 +627,184 @@ def _cycle_locked(now: datetime) -> bool:
     return now - taken < CYCLE_LOCK_MAX_AGE
 
 
+def _take_lock(started: datetime) -> str | None:
+    """Write the cycle lock for this run; returns what was written (None without a state mirror)."""
+    if not STATE_MIRROR.is_dir():
+        return None
+    stamp = started.isoformat()
+    try:
+        (STATE_MIRROR / CYCLE_LOCK).write_text(stamp)
+    except OSError as exc:
+        log.warning("could not write the cycle lock: %s", exc)
+        return None
+    return stamp
+
+
+def _release_lock(stamp: str | None) -> None:
+    """Remove the cycle lock if it is still this run's (another run may have taken it since)."""
+    if stamp is None:
+        return
+    lock = STATE_MIRROR / CYCLE_LOCK
+    try:
+        if lock.read_text().strip() == stamp:
+            lock.unlink()
+    except OSError:
+        pass
+
+
+# What deliver() stamps on the state when it builds a deck. A top-up whose deck is not published puts these
+# back, or tomorrow's deck would start after cards nobody was shown.
+DECK_STAMP_PREFIXES = ("lastDeck", "volume", "deliveryPeriod", "deliveredOn", "deliveryComplete",
+                       "opened", "publicDeckUrl", "pendingCloudNotifications", "pendingDeck")
+
+
+def _deck_stamps(state: dict) -> dict:
+    return {key: json.loads(json.dumps(value)) for key, value in state.items()
+            if key.startswith(DECK_STAMP_PREFIXES)}
+
+
+def _published_cards(day: str) -> dict[str, str] | None:
+    """{card id: text} of the deck published for `day`, {} when there is none, None when unreadable."""
+    try:
+        blob = _bucket().blob(f"{DECK_PREFIX}/{day}.json")
+        if not blob.exists():
+            return {}
+        data = json.loads(blob.download_as_bytes())
+    except Exception as exc:  # noqa: BLE001 - unreadable means do not risk replacing it
+        log.warning("top-up: could not read the published %s deck: %s", day, exc)
+        return None
+    return {str(card.get("id")): str(card.get("text") or "") for card in data.get("cards", [])
+            if card.get("id")}
+
+
+def _built_cards(deck: Path) -> dict[str, str]:
+    try:
+        data = json.loads(deck.with_suffix(".json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return {str(card.get("id")): str(card.get("text") or "") for card in data.get("cards", [])
+            if card.get("id")}
+
+
+def _new_since_last_deck(state: dict) -> int:
+    """Raw quotes in the VOD sections and clip batches finished since the last deck was built."""
+    try:
+        last = datetime.fromisoformat(state.get("lastDeckAt", ""))
+    except (TypeError, ValueError):
+        return 0
+    if last.tzinfo is None:
+        last = last.replace(tzinfo=timezone.utc)
+    paths = []
+    for entry in list(state.get("processed", [])) + list(state.get("clipLog", [])):
+        try:
+            when = datetime.fromisoformat(entry.get("at", ""))
+        except (TypeError, ValueError, AttributeError):
+            continue
+        if when.tzinfo is None:
+            when = when.replace(tzinfo=timezone.utc)
+        path = entry.get("batch") or entry.get("path")
+        if when > last and path:
+            paths.append(Path(path))
+    return lw.raw_batch_quote_count(paths)
+
+
+def top_up_possible(state: dict, started: datetime) -> bool:
+    """Whether this cycle would top up today's deck: a morning deck stands and the cycle ends before midnight."""
+    if not TOP_UP:
+        return False
+    london = ZoneInfo("Europe/London")
+    finish = (started + timedelta(minutes=CYCLE_END_MINUTES)).astimezone(london)
+    return (state.get("deliveryPeriodOn") == started.astimezone(london).strftime("%Y-%m-%d")
+            == finish.strftime("%Y-%m-%d"))
+
+
+def top_up(started: datetime, deliver, now: datetime | None = None) -> dict:
+    """Rebuild today's deck with what this daytime run cut, keeping every card it already carries.
+
+    `deliver` is live_watch.deliver itself (the cycle replaces the module's with a no-op).
+    """
+    now = now or datetime.now(timezone.utc)
+    if not TOP_UP:
+        return {"skipped": "off"}
+    state = lw.load_state()
+    # deliver() reads a naive clock as London time (the job's TZ), and its "today" decides the delivery
+    # period. The clock is now, not the cycle's start: a cycle that reaches this after midnight leaves
+    # yesterday's deck alone, and its cards open the morning's instead.
+    clock = now.astimezone(ZoneInfo("Europe/London")).replace(tzinfo=None)
+    day = clock.strftime("%Y-%m-%d")
+    if state.get("deliveryPeriodOn") != day:
+        return {"skipped": f"no deck yet for {day}: the next one is the morning's"}
+    new = _new_since_last_deck(state)
+    if not new:
+        return {"skipped": "nothing new since the last deck"}
+    before = _published_cards(day)
+    if before is None:
+        return {"skipped": "published deck unreadable", "new": new}
+    left = (started + timedelta(minutes=CYCLE_END_MINUTES) - now).total_seconds() / 60 \
+        - TOP_UP_SAVE_MINUTES
+    need = TOP_UP_FIXED_MINUTES + (len(before) + new) * TOP_UP_SECONDS_PER_CARD / 60
+    if left < need:
+        log.info("top-up: %d new raw quote(s), but the build needs about %.0f minutes and %.0f are left "
+                 "before the save — they wait for the next deck", new, need, max(0.0, left))
+        return {"skipped": "no time", "new": new, "need_minutes": round(need), "left_minutes": round(left)}
+    stamps = _deck_stamps(state)
+    # The build's own clock. The work deadline is not the deck's (with it, enrich stops 20 minutes in),
+    # and every step must end in time for the save: collect and render get their usual few minutes'
+    # worth, enrich the rest.
+    deadline, lw.PROCESS_DEADLINE = getattr(lw, "PROCESS_DEADLINE", None), None
+    limits = {"VQD_DECK_COLLECT_TIMEOUT": 600, "VQD_DECK_RENDER_TIMEOUT": 900,
+              "VQD_DECK_ENRICH_TIMEOUT": max(600, int((left - TOP_UP_FIXED_MINUTES) * 60))}
+    saved_env = {name: os.environ.get(name) for name in (*limits, "VQD_DECK_KEEP_IDS")}
+    for name, limit in limits.items():
+        if saved_env[name]:
+            limit = min(limit, int(float(saved_env[name])))
+        os.environ[name] = str(limit)
+    # The published cards own anything a newer card repeats (collect_batches.keep_card_ids).
+    handle, keep_ids = tempfile.mkstemp(prefix="deck-keep-", suffix=".json")
+    with os.fdopen(handle, "w", encoding="utf-8") as fh:
+        json.dump(sorted(before), fh)
+    os.environ["VQD_DECK_KEEP_IDS"] = keep_ids
+    log.info("top-up: %d new raw quote(s) since the last deck; rebuilding the %s deck (%d card(s) "
+             "published, %.0f minutes before the save, about %.0f needed)", new, day, len(before), left, need)
+
+    def put_back(reason: str) -> dict:
+        current = lw.load_state()
+        removals = tuple(key for key in current if key.startswith(DECK_STAMP_PREFIXES) and key not in stamps)
+        lw.commit_state_patch(current, stamps, removals=removals)
+        log.warning("top-up: %s — the published deck stays, and the new cards go to the next deck", reason)
+        return {"skipped": reason, "new": new}
+
+    try:
+        deck = deliver(lw.load_state(), force=True, now=clock)
+    except Exception as exc:  # noqa: BLE001 - the stamps go back whatever stopped the build
+        put_back(f"the rebuild failed ({type(exc).__name__}: {exc})")
+        raise
+    finally:
+        lw.PROCESS_DEADLINE = deadline
+        for name, value in saved_env.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+        Path(keep_ids).unlink(missing_ok=True)
+
+    if not deck or not Path(deck).exists():
+        return put_back("the rebuild made no deck")
+    after = _built_cards(Path(deck))
+    lost = [card for card, text in before.items() if after.get(card) != text]
+    if lost:
+        return put_back(f"the rebuild would drop or change {len(lost)} of the {len(before)} published "
+                        f"card(s) ({', '.join(lost[:5])})")
+    try:
+        manifest = publish(Path(deck), built_at=datetime.now(timezone.utc), day=day)
+    except Exception as exc:  # noqa: BLE001
+        put_back(f"the rebuilt deck could not be published ({type(exc).__name__}: {exc})")
+        raise
+    added = len(after) - len(before)
+    log.info("top-up: the %s deck now has %d card(s), %d new", day, len(after), added)
+    return {"published": True, "cards": len(after), "added": added, "manifest": manifest}
+
+
 def clips_only() -> dict:
     """Cut cards from the YouTube inbox and stop. No Twitch, no deck, no send.
 
@@ -540,8 +835,9 @@ def clips_only() -> dict:
 def cycle() -> dict:
     """Process whatever finished since the last run, and nothing else.
 
-    It never builds, sends or stamps a deck. A deck built here would be seen by nobody, yet it would move
-    the watermark and hide these very cards from the morning.
+    It never sends a deck, and builds one only to top up the day's deck that already went out (TOP_UP,
+    see top_up): a deck built here and not published would move the watermark and hide these very cards
+    from the morning, so a top-up that does not publish puts the stamps back.
 
     YouTube and the other video sources are cut here too (13 Nov: George wants ~100 quotes a morning, and
     one 12-minute pass at 05:30 cannot cut a day of clips). The morning deck collects every clip batch
@@ -553,32 +849,40 @@ def cycle() -> dict:
     if STATE_MIRROR.is_dir() and _cycle_locked(started):
         summary["skipped"] = "another run is still working on the state"
         return summary
-    pull_state()
-    lock = STATE_MIRROR / CYCLE_LOCK
-    if STATE_MIRROR.is_dir():
-        lock.write_text(started.isoformat())
+    # Taken before the restore, which is minutes long: a run starting meanwhile must see it.
+    stamp = _take_lock(started)
+    deadline_was = getattr(lw, "PROCESS_DEADLINE", None)
     try:
+        pull_state()
         client_id = os.getenv("TWITCH_CLIENT_ID")
         secret = os.getenv("TWITCH_CLIENT_SECRET")
         if not client_id or not secret:
             raise SystemExit("TWITCH_CLIENT_ID and TWITCH_CLIENT_SECRET must be set")
+        real_deliver = lw.deliver
         lw.deliver = lambda *args, **kwargs: None
         lw.clip_prepass_due = lambda *args, **kwargs: False
+        topping = top_up_possible(lw.load_state(), started)
+        budget = TOP_UP_BUDGET_MINUTES if topping else CYCLE_BUDGET_MINUTES
+        work = TOP_UP_WORK_MINUTES if topping else CYCLE_WORK_MINUTES
+        lw.PROCESS_DEADLINE = started + timedelta(minutes=work)
+        summary["work_until"] = lw.PROCESS_DEADLINE.isoformat(timespec="seconds")
         client = lw.TwitchClient(client_id, secret)
         cycle_result = lw.run_orchestration_cycle(client, lw.load_state(), 0)
         summary["cycle"] = {k: (len(v) if isinstance(v, list) else v) for k, v in cycle_result.items()}
         summary["youtube"] = youtube_pass()
-        summary["drain"] = drain_everything(until=started + timedelta(minutes=CYCLE_BUDGET_MINUTES))
+        summary["drain"] = drain_everything(until=started + timedelta(minutes=budget))
+        try:
+            summary["top_up"] = top_up(started, real_deliver)
+        except Exception as exc:  # noqa: BLE001 - a failed top-up must not cost the cycle's save
+            log.exception("top-up failed; the cycle's work is saved all the same: %s", exc)
+            summary["top_up"] = {"error": f"{type(exc).__name__}: {exc}"}
         # Only a finished cycle is saved. A crashed one leaves the old state, so its VODs are simply
         # picked up again next time instead of being half-recorded.
         push_state()
         summary["ok"] = True
     finally:
-        if STATE_MIRROR.is_dir():
-            try:
-                lock.unlink()
-            except OSError:
-                pass
+        lw.PROCESS_DEADLINE = deadline_was
+        _release_lock(stamp)
     return summary
 
 
