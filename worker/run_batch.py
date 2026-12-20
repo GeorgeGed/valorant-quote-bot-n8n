@@ -64,41 +64,62 @@ WORK_DIR = Path(os.environ.get("VQD_WORK_DIR", "/tmp"))
 # locking two different files is not a lock, and it would fail the same silent
 # way as the bug this replaced. It lives beside the rest of the desk's state.
 TRANSCRIBE_LOCKFILE = Path.home() / "vqd-data" / "transcribe.lock"
+# How many transcriptions may run at once (VQD_TRANSCRIBE_SLOTS). One on the Mac, where MLX holds the GPU.
+# The cloud job transcribes over the API and works several VODs at once (live_watch.VOD_WORKERS): with
+# one slot each VOD would still wait for the last one's transcription. Slot 0 is the old lock file, so
+# a Mac process on the old code and one on this code still exclude each other.
+TRANSCRIBE_SLOTS = max(1, int(os.environ.get("VQD_TRANSCRIBE_SLOTS", "1")))
+
+
+def _slot_path(slot: int) -> Path:
+    return TRANSCRIBE_LOCKFILE if slot == 0 else TRANSCRIBE_LOCKFILE.with_name(
+        f"{TRANSCRIBE_LOCKFILE.name}.{slot}")
 
 
 @contextlib.contextmanager
 def transcribe_lock(timeout: float = 7200):
-    """Hold the machine-wide transcription lock, or wait for it.
+    """Hold one of the machine-wide transcription slots, or wait for one.
 
     Waiting is correct here: the other holder is doing the same work this job
     needs done, and running anyway is how the box ends up in swap. A job that
     waits out the timeout reports honestly rather than piling on.
     """
     TRANSCRIBE_LOCKFILE.parent.mkdir(parents=True, exist_ok=True)
-    handle = open(TRANSCRIBE_LOCKFILE, "a+")
+    handles = [open(_slot_path(slot), "a+") for slot in range(TRANSCRIBE_SLOTS)]
+    handle = None
     deadline = time.monotonic() + timeout
     try:
-        while True:
-            try:
-                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        while handle is None:
+            for candidate in handles:
+                try:
+                    fcntl.flock(candidate, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except OSError:
+                    continue
+                handle = candidate
                 break
-            except OSError:
+            if handle is None:
                 if time.monotonic() >= deadline:
                     raise TimeoutError(
                         "another process has been transcribing for "
                         f"{timeout / 60:.0f} min") from None
                 time.sleep(5)
+        for other in handles:
+            if other is not handle:
+                other.close()
+        handles = [handle]
         handle.seek(0)
         handle.truncate()
         handle.write(f"{os.getpid()} {time.time():.0f}\n")
         handle.flush()
         yield
     finally:
-        try:
-            fcntl.flock(handle, fcntl.LOCK_UN)
-        except OSError:
-            pass
-        handle.close()
+        for held in handles:
+            if held is handle:
+                try:
+                    fcntl.flock(held, fcntl.LOCK_UN)
+                except OSError:
+                    pass
+            held.close()
 
 
 @dataclass

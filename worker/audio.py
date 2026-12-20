@@ -648,7 +648,14 @@ def download_audio(
             # A segment ffmpeg cannot open is skipped without a word unless it may retry.
             # Retries cover a one-off network error; a muted run that never serves is still
             # caught by the length check below.
-            cmd += ["--downloader-args", "ffmpeg_i:-seg_max_retry 3"]
+            #
+            # -live_start_index 0: a stream still on air has a playlist with no end, which ffmpeg
+            # reads as live and starts three segments from its END. Measured on 20 Dec 2026 on a
+            # live Twitch VOD: a section from second 0 came back as the live edge, captured in real
+            # time (720 s took 703 s), and one from second 600 landed 5.4 s off. With this option the
+            # same sections read from the recording's start, exact to the sample, in 11.5 s and
+            # 2.8 s. A finished VOD's playlist ends, and ffmpeg ignores the option for it.
+            cmd += ["--downloader-args", "ffmpeg_i:-seg_max_retry 3 -live_start_index 0"]
 
     cmd.append(url)
 
