@@ -307,3 +307,28 @@ def test_a_two_word_roster_handle_is_read_whole(title):
     """"Moore" alone is nobody and "Rob" alone is a Liquipedia player: the handle is both words."""
     subject = cs.resolve("AloneVal", title, "")
     assert subject.handle == "Rob Moore" and subject.verified
+
+
+# ---------------------------------------------------- speaking verbs found 20 Dec 2026
+
+@pytest.mark.parametrize("channel, title, speaker", [
+    # The AloneVal clip that went to the several-voices path and made no card.
+    ("AloneVal", "Demon1 Asks Chat Which CN Team He Should Join", "demon1"),
+    ("AloneVal", "FNS Debates With Chat", "fns"),
+    ("Sentinels", "Valyn has something to say 😂", "valyn"),
+    ("AloneVal", "Zikz Rates Every VCT Team", "zikz"),
+    ("AloneVal", "Sliggy Argues With Chat About Sentinels", "sliggy"),
+])
+def test_asking_and_debating_chat_are_the_named_man_talking(channel, title, speaker):
+    subject = cs.resolve(channel, title, "")
+    assert subject and not subject.is_panel, subject.refusal
+    assert subject.handle.lower() == speaker
+
+
+@pytest.mark.parametrize("title", [
+    "How To Rank Up Fast Tells You Nothing",
+    "Top 10 Rates of Fire in VALORANT",
+    "The Answers Nobody Gave",
+])
+def test_the_new_verbs_still_need_a_name_in_front_of_them(title):
+    assert not cs.resolve("AloneVal", title, "").handle

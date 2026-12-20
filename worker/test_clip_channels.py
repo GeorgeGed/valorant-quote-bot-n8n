@@ -1195,3 +1195,104 @@ def test_a_reaction_clip_nothing_else_covers_gets_the_caster_note(tmp_path, monk
     assert kept == quotes and gone == 0 and covered is False
     assert render_deck.note_band(cc.CASTERS_NOT_CHECKED, "flag") == "decide"
     assert render_deck.note_label(cc.CASTERS_NOT_CHECKED) == "casters not checked"
+
+
+# ---------------------------------------------------- 20 Dec 2026: what a clip may still make
+
+def test_a_quote_only_in_an_unshipped_twitch_batch_is_still_a_card(tmp_path, monkeypatch):
+    """George, 20 Dec 2026: a clip whose stream shipped nothing must still make its card. The
+    Twitch batch cut this line and no deck carried it, so the clip keeps it; the line a deck did
+    carry is the repeat."""
+    from datetime import datetime, timezone
+    import panel_answers
+
+    unshipped = "PRX are on a great side of the bracket and they will be loving that for sure"
+    shipped = "God, this bottom bracket is stacked, every game in the lower bracket is so good"
+    (tmp_path / "n-sliggytv-2958067982.json").write_text(json.dumps({"words": []}))
+    (tmp_path / "c-sliggytv-2958067982.json").write_text(json.dumps(
+        {"quotes": [{"verbatimQuote": unshipped}, {"verbatimQuote": shipped}]}))
+    monkeypatch.setattr(cc, "WORK_DIR", tmp_path)
+    monkeypatch.setattr(panel_answers, "deck_cards", lambda *a, **k: [
+        ("the 2026-12-19 deck", panel_answers._phrases(f'🎙️ Sliggy 🇬🇧 on the bracket: "{shipped}"'))])
+    clip = {"id": "JKn4xOF0Go8", "title": "Sliggy Reaction to the Kickoff draw",
+            "uploadDate": datetime.now(timezone.utc).strftime("%Y%m%d")}
+    kept, repeats = cc.drop_twitch_repeats(
+        [{"verbatimQuote": unshipped + "."}, {"verbatimQuote": shipped}], clip, "sliggytv")
+    assert [q["verbatimQuote"][:3] for q in kept] == ["PRX"]
+    assert [where for _, where in repeats] == ["the 2026-12-19 deck"]
+
+
+PORTUGUESE = ("Qual o sentido do canizeira ser um player querido por todas as orgs do NA? Porque eu "
+              "fiquei sabendo que a G2 tava ali por volta, a Sentinels, e a NRG tava, não, o ponto "
+              "meu não é nem esse cancelamento dele, eu não sei o que aconteceu ou nada, mas tipo "
+              "assim, o cara ficou ano sem jogar e a galera achou que ele melhorou muito, mano, é que "
+              "tipo assim, eu sinto que ele tem muito hype da comunidade, é fato, para mim isso aqui")
+
+
+def _transcript(tmp_path, text):
+    path = tmp_path / "n-clip-VxD2NrxYUwY.json"
+    path.write_text(json.dumps({"words": [{"text": w, "start": i, "end": i + 0.5}
+                                          for i, w in enumerate(text.split())]}))
+    return path
+
+
+def test_a_clip_that_is_not_english_makes_no_card(tmp_path):
+    """LEV lukxo's Portuguese clip (newsval, 17 Dec) carried the warning and still shipped two cards."""
+    quotes = [{"verbatimQuote": PORTUGUESE[:180]}, {"verbatimQuote": PORTUGUESE[180:]}]
+    kept, why = cc.english_only(quotes, _transcript(tmp_path, PORTUGUESE))
+    assert kept == [] and "not English" in why
+
+
+def test_an_english_clip_drops_only_the_quote_that_is_not_english(tmp_path):
+    english = ("I think that people are crazy underrating LOUD. Even myself. I was thinking about it "
+               "the other day and this kid might be the best up and coming player that we have, like "
+               "do you guys know what he did in Challengers this year, he was on the absolute best team")
+    short = "Mano, é que tipo assim, eu sinto que ele tem muito hype da comunidade, é fato"
+    kept, why = cc.english_only(
+        [{"verbatimQuote": english}, {"verbatimQuote": PORTUGUESE}, {"verbatimQuote": short}],
+        _transcript(tmp_path, (english + " ") * 8 + PORTUGUESE))
+    assert [q["verbatimQuote"] for q in kept] == [english] and "2 quote" in why
+
+
+@pytest.mark.parametrize("line", [
+    "No, no, no, that's not a good idea for them, the team is so much better with him on it",
+    "Like, I don't know, man, they just need a real IGL, you know what I mean? Por favor, guys",
+    "aspas and Less on the same team? That's crazy, that would be the best duo in the world",
+])
+def test_an_english_card_with_a_foreign_word_or_two_is_still_english(line):
+    assert not cc.quote_not_english(line)
+
+
+def test_a_panel_that_is_not_english_is_finished_with_no_card(tmp_path, monkeypatch):
+    import time
+
+    monkeypatch.setattr(cc, "WORK_DIR", tmp_path)
+    monkeypatch.setattr(cc, "stage_inbox_audio", lambda *a: None)
+    (tmp_path / "n-clip-panel123.json").write_text(json.dumps(
+        {"words": [{"text": w} for w in PORTUGUESE.split()]}))
+    done, batches, cards, summary = cc.process_panel(_panel_clip(), "FNATIC", "", time.monotonic() + 900)
+    assert done and batches == [] and cards == 0 and summary["notEnglish"]
+
+
+def test_a_short_is_judged_from_thirty_seconds_and_a_clip_from_forty_five():
+    assert cc.min_seconds({"short": True}) == 30
+    assert cc.min_seconds({}) == 45
+    seen = {"jib_fP4zX_A": {"skipped": "duration", "seconds": 31, "policyVersion": 6}}
+    short = {"id": "jib_fP4zX_A", "seconds": 31, "short": True}
+    assert not cc.already_seen(short, seen) and "jib_fP4zX_A" not in seen
+    seen = {"jib_fP4zX_A": {"skipped": "duration", "seconds": 31, "policyVersion": 6}}
+    assert cc.already_seen(dict(short, short=False), seen)
+
+
+def test_a_several_voices_pass_with_no_card_is_read_again_once_its_title_names_one_speaker():
+    record = {"login": "multi", "cards": 0, "policyVersion": 6}
+    asks = {"id": "WcWcwMISphA", "channel": "AloneVal",
+            "title": "Demon1 Asks Chat Which CN Team He Should Join"}
+    seen = {"WcWcwMISphA": dict(record)}
+    assert not cc.already_seen(asks, seen) and "WcWcwMISphA" not in seen
+    # A compilation still names nobody, so it stays judged; so does one already read under this policy.
+    compilation = {"id": "HdhjtBVI35w", "channel": "im_nb1231",
+                   "title": "M8 Boaster HIT THE CRAZIEST CLUTCH! 29 Minutes of Unbelievable Moments"}
+    assert cc.already_seen(compilation, {"HdhjtBVI35w": dict(record)})
+    assert cc.already_seen(asks, {"WcWcwMISphA": dict(record, policyVersion=cc.CLIP_POLICY_VERSION)})
+    assert cc.already_seen(asks, {"WcWcwMISphA": dict(record, cards=2)})
