@@ -233,7 +233,7 @@ def test_stamp_records_the_fingerprint_and_the_rows_on_the_page(home):
     assert json.loads((home / "published-desk.json").read_text()) == [{"n": 1}, {"n": 2}]
 
 
-def _topup_prep(home, monkeypatch, new, plan):
+def _topup_prep(home, monkeypatch, new, plan, dropped=()):
     _published(home)
     monkeypatch.setattr(morning, "latest_deck", lambda: {"date": morning.today(), "fingerprint": "deck.html:2:bbb"})
     calls = []
@@ -243,7 +243,7 @@ def _topup_prep(home, monkeypatch, new, plan):
 
     def run(args, **kw):
         calls.append(args)
-        (home / "topup.json").write_text(json.dumps({"date": morning.today(), "new": new,
+        (home / "topup.json").write_text(json.dumps({"date": morning.today(), "new": new, "dropped": list(dropped),
                                                      "fingerprint": "deck.html:2:bbb"}))
         (home / "desk-data.json").write_text(json.dumps([{"n": i, "vod": ""} for i in range(1, 118)]))
         (home / "publish-plan.json").write_text(json.dumps(plan))
@@ -298,3 +298,11 @@ def test_top_up_output_passes_the_unattended_guard():
         assert not call["remove"]
         assert guard.claude_artifacts_ok("mcp__claude-artifacts__publish_files",
                                          {"slug": morning.SLUG, "base_version": "v1", "files": call["files"]})
+
+
+def test_a_top_up_that_only_takes_a_card_not_in_english_off_still_publishes_the_page(home, monkeypatch, capsys):
+    _topup_prep(home, monkeypatch, [], {"batches": [], "remove": []}, dropped=[115])
+    assert morning.cmd_prep() == 0
+    out = capsys.readouterr().out
+    assert "TOP-UP OK" in out and "1 card(s) not in English come off the page" in out
+    assert '"as":"index.html"' in out and "NOTHING NEW" not in out
