@@ -394,3 +394,90 @@ def test_the_next_box_reads_the_cloud_transcript_at_the_decks_time(board, monkey
            "text": '🎙️ Sliggy on the level: "Is this a tier 1 matchup? Not at the moment. The double pistol."'}
     assert refresh.follow_ups([row]) == 1
     assert row["after"].startswith("Which two teams")
+
+
+# ---------------------------------------------------------- used marks and top-ups (20 Dec 2026)
+
+TW = "https://www.twitch.tv/videos/"
+
+
+def test_a_cards_key_is_its_video_and_its_quoted_words():
+    a = {"text": '\U0001f399\ufe0f Sliggy on X:\n\n\u201cIt\u2019s  the BEST, honestly.\u201d\n\n[Sliggy Stream, Dec 19]',
+         "vod": TW + "2963336526?t=10s"}
+    b = {"text": '\U0001f399\ufe0f Sliggy \U0001f1ec\U0001f1e7 on another header:\n\n"it\'s the best honestly"', "vod": TW + "2963336526"}
+    assert refresh.quote_words(a["text"]) == ["it's", "the", "best", "honestly"]
+    assert refresh.card_key(a) == refresh.card_key(b)
+    assert refresh.card_key(a).startswith("2963336526-")
+    assert refresh.source_id(YT + "6Z851JRZopM&t=5s") == "yt-6Z851JRZopM"
+    assert refresh.card_key({"text": "x", "vod": TW + "1"}) != refresh.card_key({"text": "x", "vod": TW + "2"})
+
+
+def test_a_recut_of_the_same_passage_is_the_same_passage():
+    said = "so the thing about this team is they never had a real igl and it showed".split()
+    assert refresh.same_passage(said[2:], said)
+    assert not refresh.same_passage("a completely different sentence about maps and agents".split(), said)
+
+
+def _deck_card(n, cid, text, vod, photos=1):
+    import base64
+    jpg = "data:image/jpeg;base64," + base64.b64encode(f"photo-{cid}".encode()).decode()
+    return {"n": n, "id": cid, "speaker": "sliggytv", "text": text, "vod": vod, "files": [jpg] * photos}
+
+
+def test_a_topup_adds_only_new_cards_and_sends_only_their_photos(board, monkeypatch):
+    monkeypatch.setattr(refresh, "follow_ups", lambda rows: 0)
+    day = dt.date(2026, 12, 20)
+    img = board / "pub" / "img"
+    (img / "p1220-00.jpg").write_bytes(b"x" * 60)
+    (board / "published-manifest.json").write_text(json.dumps(["img/p1220-00.jpg"]))
+    old = [{"n": 1, "id": "a", "speaker": "sliggytv", "text": '"one two three four five six"', "vod": TW + "111",
+            "notes": [], "thumbs": [], "images": [{"path": "img/p1220-00.jpg", "offset": 0, "bytes": 30, "pack": 60}]},
+           {"n": 2, "id": "b", "speaker": "sliggytv", "text": '"seven eight nine ten eleven twelve"', "vod": TW + "111",
+            "notes": [], "thumbs": [], "images": [{"path": "img/p1220-00.jpg", "offset": 30, "bytes": 30, "pack": 60}]}]
+    (board / "published-desk.json").write_text(json.dumps(old))
+    (img / "c009-0.jpg").write_bytes(b"left by a top-up that was never stamped")
+    cards = [_deck_card(1, "a2", '"one two three four five six seven"', TW + "111"),       # a re-cut of a
+             _deck_card(2, "new", '"totally different words are spoken here now"', TW + "222", photos=2),
+             _deck_card(3, "b2", '"seven eight nine ten eleven twelve"', TW + "111")]      # b, re-timed
+    rows, new = refresh.topup(cards, day, None, "07:48")
+    assert [r["id"] for r in rows] == ["a", "b", "new"]
+    assert [r["id"] for r in new] == ["new"]
+    assert new[0]["n"] == 3 and new[0]["added"] == "07:48"
+    assert 1 < new[0]["pos"] < 2               # just after card a, which the rebuilt deck ranks above it
+    assert rows[0]["images"] == old[0]["images"] and rows[0]["key"] and rows[0]["pos"] == 1
+    assert sorted(p.name for p in img.iterdir()) == ["p1220-00.jpg", "p1220-01.jpg"]
+    assert (img / "p1220-00.jpg").read_bytes() == b"x" * 60
+    assert [im["path"] for im in new[0]["images"]] == ["img/p1220-01.jpg"] * 2
+    refresh.plan(topup_only=True)
+    plan = json.loads((board / "publish-plan.json").read_text())
+    assert plan == {"batches": [["img/p1220-01.jpg"]], "remove": []}
+    assert json.loads((board / "manifest.json").read_text()) == ["img/p1220-00.jpg", "img/p1220-01.jpg"]
+
+
+def test_a_topup_before_published_desk_exists_starts_from_the_mornings_rows(board, monkeypatch):
+    monkeypatch.setattr(refresh, "follow_ups", lambda rows: 0)
+    morning_rows = [{"n": 1, "id": "a", "speaker": "x", "text": '"one two three four"', "vod": TW + "111",
+                     "notes": ["YouTube card kept from the 2026-12-19 deck (uploaded 2026-12-19): ..."],
+                     "thumbs": [], "images": []}]
+    (board / "desk-data.json").write_text(json.dumps(morning_rows))
+    rows = refresh.published_rows()
+    assert rows[0]["carried"] is True and rows[0]["pos"] == 1 and rows[0]["src"] == "111"
+
+
+def test_a_carried_card_that_recuts_todays_passage_is_not_carried(board):
+    first = row(board, 1, "v1aaaaaaaaa", "2026-11-12")
+    first["text"] = '"we were never going to win that map and everybody knew it"'
+    refresh.with_carry([first], NOV(13))
+    clear_img(board)
+    today = row(board, 1, "v1aaaaaaaaa", "2026-11-12")
+    today["id"] = "id-other"
+    today["text"] = '"we were never going to win that map and everybody knew it honestly"'
+    for r in (first, today):
+        refresh.ensure_key(r)
+    rows = refresh.with_carry([today], NOV(14))
+    assert [r["id"] for r in rows] == ["id-other"]
+
+
+def test_valorant_rows_carry_key_src_and_pos(board):
+    rows = refresh.valorant([{"n": 7, "text": '"words here"', "vod": TW + "42"}], NOV(14))
+    assert rows[0]["src"] == "42" and rows[0]["pos"] == 7 and rows[0]["key"].startswith("42-")

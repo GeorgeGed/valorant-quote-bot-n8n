@@ -306,6 +306,32 @@ body[data-notes="on"] .notes{display:flex}
   text-transform:uppercase;padding:11px 18px;border-radius:999px;box-shadow:var(--shadow-3)}
 #toast[hidden]{display:none}
 
+/* ── used cards, folded groups, new-since labels (George, 20 Dec 2026) ── */
+.tally button{font:inherit;letter-spacing:inherit;text-transform:inherit;color:inherit;background:none;
+  border:0;padding:0;cursor:pointer}
+.tally button:hover b{color:var(--pm-blue-text)}
+.notice{margin:0 0 12px;padding:10px 12px;border:1px solid var(--status-pending);
+  background:var(--status-pending-bg);color:var(--warn-ink);border-radius:8px;font-size:12px;
+  font-weight:600;line-height:1.45}
+.notice[hidden]{display:none}
+details.fold{margin-top:10px}
+details.fold>summary{list-style:none;cursor:pointer;display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;
+  padding:11px 14px;border:1px solid var(--paper-edge);border-radius:8px;background:var(--surface-card)}
+details.fold>summary::-webkit-details-marker{display:none}
+details.fold>summary::before{content:"▸";color:var(--ink-3);font-size:11px;
+  transition:transform 140ms var(--ease-out)}
+details.fold[open]>summary::before{transform:rotate(90deg)}
+details.fold>summary:hover{border-color:var(--pm-blue)}
+details.fold .why{font-size:11.5px;color:var(--ink-3);font-weight:500}
+details.fold>.pmb-col{margin-top:8px}
+.usedwhen{font-size:10px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:var(--status-active)}
+article[data-used="true"]{border-style:dashed}
+article[data-used="true"] .quote{color:var(--ink-3)}
+.pt-pill[data-tone="new"]{--pill:var(--status-paused)}
+#toast{display:flex;align-items:center;gap:12px}
+#toast button{font:inherit;letter-spacing:inherit;text-transform:inherit;color:inherit;background:transparent;
+  border:1px solid currentColor;border-radius:999px;padding:5px 12px;cursor:pointer}
+
 @media (max-width:1024px){
   .pt-sidebar{position:static;width:auto;height:auto;flex-direction:row;align-items:center;
     gap:10px;border-right:0;border-bottom:1px solid rgba(255,255,255,.12);flex-wrap:wrap;
@@ -365,6 +391,7 @@ BODY = """
           <li><b class="tnum" id="t-cards">0</b> cards</li>
           <li><b class="tnum" id="t-streamers">0</b> <span id="t-streamers-label">streamers</span></li>
           <li><b class="tnum" id="t-vod">0</b> <span id="t-vod-label">vods live</span></li>
+          <li id="t-used-li"><button type="button" id="t-used-btn" aria-controls="used"><b class="tnum" id="t-used">0</b> used</button></li>
         </ul>
       </div>
     </div>
@@ -372,8 +399,9 @@ BODY = """
     <div class="bars">
       <input type="search" class="pt-input" id="q" placeholder="Find a word, a name, a note" aria-label="Find">
       <div class="pt-segbar" role="group" aria-label="Sort" id="sort">
-        <button class="pt-seg" data-v="order" aria-pressed="true">Deck order</button>
-        <button class="pt-seg" data-v="mix" aria-pressed="false">Best mixed</button>
+        <button class="pt-seg" data-v="best" aria-pressed="true">Best</button>
+        <button class="pt-seg" data-v="order" aria-pressed="false">Deck order</button>
+        <button class="pt-seg" data-v="mix" aria-pressed="false">Fit mixed</button>
         <button class="pt-seg" data-v="fit" aria-pressed="false">Top fit</button>
         <button class="pt-seg" data-v="chars" aria-pressed="false">Longest</button>
       </div>
@@ -394,7 +422,9 @@ BODY = """
       <span class="count" id="count"></span>
     </div>
 
+    <p class="notice" id="usednote" hidden></p>
     <div id="deck"></div>
+    <div id="used"></div>
   </main>
 </div>
 
@@ -469,7 +499,7 @@ const band = (c, n) => (c.voiceHold && STOP.test(n)) || STOP.test(n) ? "stop"
 const needsSetup = (c) => c.notes.some((n) => /NEEDS SETUP TO POST|NAME THE SUBJECT|SUBJECT ONLY IN THE LEAD-IN/i.test(n));
 const isClean = (c) => !c.voiceHold && !c.notes.some((n) => band(c, n) !== "info");
 
-function card(c) {
+function card(c, u) {
   const link = vodLink(c);
   const shots = (c.thumbs || []).map((t, i) =>
     `<button class="shot" data-lb="${c.n}:${i}" aria-label="Enlarge photo ${i + 1} of card ${c.n}">
@@ -487,12 +517,14 @@ function card(c) {
   // A held card is the only thing worth interrupting for.
   const pills = [];
   if (c.voiceHold) pills.push(`<span class="pt-pill" data-tone="red" data-fill="true">Voice held</span>`);
+  if (c.added && !u) pills.push(`<span class="pt-pill" data-tone="new">New since ${esc(c.added)}</span>`);
   if (c.market && c.market.url) pills.push(`<a class="pt-pill" data-tone="blue" target="_blank" rel="noopener" href="${esc(c.market.url)}">${esc(c.market.title)}${c.market.price != null ? " · " + Math.round(c.market.price * 100) + "¢" : ""}</a>`);
 
-  return `<article data-n="${c.n}" data-held="${c.voiceHold}">
+  return `<article data-n="${c.n}" data-held="${c.voiceHold}" data-used="${!!u}">
     <div class="meta">
       <span class="idx tnum">${c.n}</span>
       <span class="who">${esc(c.speaker)}</span>
+      ${u ? `<span class="sep">·</span><span class="usedwhen">${esc(usedLabel(u, c))}</span>` : ""}
       ${c.office ? `<span class="sep">·</span><span>${esc(c.office)}</span>` : ""}
       ${c.date ? `<span class="sep">·</span><span class="tnum">${esc(c.date)}</span>` : ""}
       ${!link ? "" : pastEnd(c)
@@ -523,6 +555,9 @@ function card(c) {
       <button class="pt-btn pt-btn-ghost" data-copy="${c.n}">Text only</button>
       ${deskKey === "valorant" ? `<button class="pt-btn pt-btn-outline" data-link="${c.n}">${
         linkIn(textOf(c)) ? "New link" : "Add link"}</button>` : ""}
+      ${deskKey !== "valorant" || !c.key ? ""
+        : u ? `<button class="pt-btn pt-btn-outline" data-back="${esc(c.key)}">Move back</button>`
+        : `<button class="pt-btn pt-btn-ghost" data-mark="${c.n}">Mark used</button>`}
     </div>
   </article>`;
 }
@@ -682,31 +717,76 @@ async function mintLink(n) {
   }
 }
 
-// Deck order by default (14 Nov): 22 of George's 41 posted picks sat in the
-// desk's own top 10, against 16 under the speaker-interleaved fit sort.
-// Since 8 Dec deck order also takes turns by streamer (takeTurns below), and
-// each streamer keeps the deck's own order, which is what won on 14 Nov.
-const state = { who: "", sort: "order", group: "none", size: 340, q: "" };
+// ── order ─────────────────────────────────────────────────────────────────
+// "Best" is the default since 20 Dec 2026. George: day-old quotes sat high on the desk, and one
+// streamer had 95 of 115 cards. Measured against his 191 @PolymarketVAL quote posts of
+// 14 Nov-20 Dec (182 matched to a card), the deck's own order is still the best ranking the page
+// can see: 90 of his picks sat in its top 10, the same as the order the desk showed, and a fitted
+// model of subject, length and shelf life added nothing that held up week to week. What did not
+// hold up was the rest of the page: carried YouTube cards took turns with today's streamers, so
+// 36 of them landed in a day's top 20 (25 in the 13-19 Dec decks alone), and he posted carried
+// cards at under half the rate of today's. So:
+//   - today's cards first; carried cards in a closed "Earlier days" group, never on the first screen
+//   - stands alone, then needs setup, then voice doubt; held cards last (he posted no voice doubt
+//     or held card in five weeks, and 7.3% of standalone cards against 1.7% needing setup)
+//   - within that, a card the deck says lasts hours or days goes after the rest (0 of 925 posted)
+//   - then the deck's own order (pos: a top-up's new card sits after the card the rebuilt deck
+//     ranks above it)
+//   - at most 10 cards per streamer in the list (about one in four of the top 40); the rest wait
+//     in a closed "More from <streamer>" group, nothing dropped. 154 of his 182 picks sat in this
+//     order's top 40, against 148 in the old one; 19 would have been inside a closed group.
+// A streamer picked on the left, a search, or "By streamer" shows every card in the same order.
+const CAP = 10;
+const state = { who: "", sort: "best", group: "none", size: 340, q: "" };
+const tier = (c) => (c.voiceHold ? 3 : c.standalone === "stands_alone" ? 0 : c.standalone === "voice_doubt" ? 2 : 1);
+const soon = (c) => (c.shelf === "days" || c.shelf === "hours" ? 1 : 0);
+const isCarried = (c) => !!c.carried || (c.notes || []).some((n) => String(n).startsWith("YouTube card kept from"));
+const rank = (a, b) => tier(a) - tier(b) || soon(a) - soon(b) || (a.pos ?? a.n) - (b.pos ?? b.n) || a.n - b.n;
 
-function visible() {
+function bestOrder(rows, folded) {
+  const today = rows.filter((c) => !isCarried(c) && !c.voiceHold).sort(rank);
+  const earlier = rows.filter((c) => isCarried(c) && !c.voiceHold).sort(rank);
+  const held = rows.filter((c) => c.voiceHold).sort(rank);
+  if (!folded) return { main: [...today, ...earlier, ...held], folds: [] };
+  const main = [], over = new Map(), count = new Map();
+  for (const c of today) {
+    const k = count.get(c.speaker) || 0;
+    if (k < CAP) { main.push(c); count.set(c.speaker, k + 1); continue; }
+    if (!over.has(c.speaker)) over.set(c.speaker, []);
+    over.get(c.speaker).push(c);
+  }
+  // Groups in the order of their best waiting card, which is the order they filled up.
+  const folds = [...over.entries()].map(([who, cs]) => ({ id: "more:" + who, title: "More from " + who,
+    why: `${who} has more than ${CAP} cards today; these are the rest, best first`, cards: cs }));
+  if (earlier.length) folds.push({ id: "earlier", title: "Earlier days",
+    why: "YouTube cards kept from earlier decks, for a few days from upload", cards: earlier });
+  if (held.length) folds.push({ id: "held", title: "Voice held",
+    why: "The desk could not prove who is speaking. Check the VOD before posting", cards: held });
+  return { main, folds };
+}
+
+function view(usedNow) {
   const q = state.q.trim().toLowerCase();
   let out = CARDS.filter((c) => {
+    if (usedNow.get(c.n)) return false;
     if (state.who && c.speaker !== state.who) return false;
     if (q && !(textOf(c) + " " + c.speaker + " " + c.notes.join(" ")).toLowerCase().includes(q))
       return false;
     return true;
   });
+  const sort = state.sort === "best" && deskKey !== "valorant" ? "order" : state.sort;
+  if (sort === "best") return bestOrder(out, !state.who && !q && state.group !== "speaker");
   const by = { fit: (a, b) => b.fit - a.fit || a.n - b.n,
                order: (a, b) => a.n - b.n,
                chars: (a, b) => b.chars - a.chars };
-  out = state.sort === "mix" ? interleave(out)
-      : state.sort === "order" && deskKey === "valorant" ? takeTurns(out.sort(by.order))
-      : out.sort(by[state.sort]);
+  out = sort === "mix" ? interleave(out)
+      : sort === "order" && deskKey === "valorant" ? takeTurns(out.sort(by.order))
+      : out.sort(by[sort]);
   // A card whose speaker the desk could not confirm goes last, whatever the
   // sort says. It is not ready to post and it should not be the first thing on
   // the screen — but it is not deleted either, because the desk has been wrong
   // about these before and a card nobody sees cannot be corrected.
-  return [...out.filter((c) => !c.voiceHold), ...out.filter((c) => c.voiceHold)];
+  return { main: [...out.filter((c) => !c.voiceHold), ...out.filter((c) => c.voiceHold)], folds: [] };
 }
 
 // Sorting purely by score still clusters: fit is a coarse number, so ties fall
@@ -733,16 +813,10 @@ function interleave(rows) {
   return out;
 }
 
-// George, 8 Dec: one watch-party host had 47 of the deck's 61 cards, so the
-// first four screens were one voice. He chose a deck that rotates through every
-// streamer from the top with nothing dropped. Every streamer's first card, then
-// every streamer's second, each streamer's cards in deck order and the
-// streamers in the order of their best card. The worker ships the deck in this
-// order too (standalone.rotate_by_streamer); doing it here as well covers the
-// carried YouTube cards, and a rotated deck rotates to itself. A card the
-// worker judged a voice doubt stays below every postable card, as the deck
-// ships it; visible() then puts the held ones last. VALORANT only: the other
-// tabs keep their own order.
+// "Deck order" (George, 8 Dec): every streamer's first card, then every streamer's second, each
+// streamer's cards in deck order and the streamers in the order of their best card. A card the
+// worker judged a voice doubt stays below every postable card; view() then puts the held ones
+// last. VALORANT only: the other tabs keep their own order.
 function takeTurns(rows) {
   const turns = (list) => {
     const lanes = new Map();
@@ -762,13 +836,34 @@ function takeTurns(rows) {
   return [...turns(rows.filter((c) => !doubt(c))), ...turns(rows.filter(doubt))];
 }
 
+// A closed group keeps its open state across re-renders (a copy re-renders the page).
+const openFolds = new Set();
+document.addEventListener("toggle", (e) => {
+  const d = e.target;
+  if (!(d instanceof HTMLDetailsElement) || !d.classList.contains("fold")) return;
+  if (d.open) openFolds.add(d.dataset.fold); else openFolds.delete(d.dataset.fold);
+}, true);
+function fold(f, inner) {
+  return `<details class="fold" data-fold="${esc(f.id)}" ${openFolds.has(f.id) ? "open" : ""}>
+    <summary><span class="pt-subhead">${esc(f.title)}</span><span class="pt-count tnum">${f.count ?? f.cards.length}</span>
+      <span class="why">${esc(f.why)}</span></summary>
+    <div class="pmb-col"><div class="grid">${inner ?? f.cards.map((c) => card(c)).join("")}</div></div></details>`;
+}
+
 function render() {
-  const rows = visible();
+  const editing = [...document.querySelectorAll('.quote[contenteditable="true"]')].map((q) => {
+    edits.set(Number(q.dataset.q), q.textContent);
+    return q.dataset.q;
+  });
+  const usedNow = new Map(CARDS.map((c) => [c.n, usedOf(c)]));
+  const v = view(usedNow);
+  const shown = v.main.length + v.folds.reduce((n, f) => n + f.cards.length, 0);
   document.documentElement.style.setProperty("--col",
     state.size >= 99999 ? "100%" : state.size + "px");
   let html = "";
-  if (!rows.length) html = `<div class="empty">Nothing matches</div>`;
+  if (!shown) html = `<div class="empty">Nothing matches</div>`;
   else if (state.group === "speaker") {
+    const rows = [...v.main, ...v.folds.flatMap((f) => f.cards)];
     const groups = new Map();
     for (const c of rows) {
       if (!groups.has(c.speaker)) groups.set(c.speaker, []);
@@ -778,19 +873,27 @@ function render() {
     // then grouping by streamer is what buried every other voice under the one
     // with the most cards.
     const order = [...groups.entries()].sort((a, b) =>
-      state.sort === "order" ? a[1][0].n - b[1][0].n
+      state.sort === "order" || state.sort === "best" ? rows.indexOf(a[1][0]) - rows.indexOf(b[1][0])
         : Math.max(...b[1].map((c) => c.fit)) - Math.max(...a[1].map((c) => c.fit)));
     for (const [who, cs] of order) {
       html += `<div class="pmb-col" style="margin-bottom:10px">
         <div class="groupbar"><span class="pt-subhead">${esc(who)}</span>
           <span class="pt-count tnum">${cs.length}</span></div>
-        <div class="grid">${cs.map(card).join("")}</div></div>`;
+        <div class="grid">${cs.map((c) => card(c)).join("")}</div></div>`;
     }
   } else {
-    html = `<div class="pmb-col"><div class="grid">${rows.map(card).join("")}</div></div>`;
+    if (v.main.length) html += `<div class="pmb-col"><div class="grid">${v.main.map((c) => card(c)).join("")}</div></div>`;
+    for (const f of v.folds) html += fold(f);
   }
   $("#deck").innerHTML = html;
-  $("#count").textContent = rows.length + " of " + CARDS.length;
+  renderUsed(usedNow);
+  for (const n of editing) {
+    const q = document.querySelector(`.quote[data-q="${n}"]`);
+    const b = document.querySelector(`button[data-edit="${n}"]`);
+    if (q) q.setAttribute("contenteditable", "true");
+    if (b) b.textContent = "Done";
+  }
+  $("#count").textContent = shown + " of " + CARDS.length;
 }
 
 function tallies() {
@@ -812,19 +915,232 @@ function tallies() {
   // The left rail is the speaker list now. It answers the question this page is
   // actually opened to answer — "what did <person> say today" — which Ready and
   // Held never did.
-  const counts = new Map();
-  for (const c of CARDS) counts.set(c.speaker, (counts.get(c.speaker) || 0) + 1);
-  const rows = [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
-  $("#sidenav").innerHTML = `<div class="navcap">Speakers</div>`
-    + `<button class="pt-sidenav-item" data-who="" data-active="true">All`
-    + `<span class="pt-sidenav-badge tnum">${CARDS.length}</span></button>`
-    + rows.map(([who, n]) =>
-        `<button class="pt-sidenav-item" data-who="${esc(who)}" data-active="false">${esc(who)}`
-        + `<span class="pt-sidenav-badge tnum">${n}</span></button>`).join("");
+  sidenav();
   // The deck's own date, not the first card's VOD date — they differ whenever a
   // card comes off last night's stream, which most of them do.
   $("#eyebrow").textContent = DESKS[deskKey].label + " · " + DECK_DATE;
   $("#foot-date").textContent = DECK_DATE;
+}
+
+// The speaker list counts the cards still on the desk (used ones are in Used).
+function sidenav() {
+  const left = CARDS.filter((c) => !usedOf(c));
+  const counts = new Map();
+  for (const c of left) counts.set(c.speaker, (counts.get(c.speaker) || 0) + 1);
+  if (state.who && !counts.has(state.who)) counts.set(state.who, 0);
+  const rows = [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  $("#sidenav").innerHTML = `<div class="navcap">Speakers</div>`
+    + `<button class="pt-sidenav-item" data-who="" data-active="${!state.who}">All`
+    + `<span class="pt-sidenav-badge tnum">${left.length}</span></button>`
+    + rows.map(([who, n]) =>
+        `<button class="pt-sidenav-item" data-who="${esc(who)}" data-active="${who === state.who}">${esc(who)}`
+        + `<span class="pt-sidenav-badge tnum">${n}</span></button>`).join("");
+}
+
+
+// ── used cards (George, 20 Dec 2026) ──────────────────────────────────────
+// "after I've clicked on it, it then just gets moved to like a separate section where like we
+// already know permanently, okay, I've used this one". Either copy button, or Mark used, moves a
+// card into Used (newest first, closed by default), with Undo for ten seconds; Move back puts it
+// on the desk again. The marks are in the page's shared database, one document per card under
+// used/, so every Mac sees them. A card is known by its source video and quoted words
+// (refresh.py card_key), so the same quote on a later morning is still used, and so is a later
+// card that cuts the same stretch of the same video again (SAME_PASSAGE of its three-word runs).
+// A view with no database keeps the marks in this browser, says so, and hands them to the shared
+// list the next time the desk opens where it works.
+const USED_LOCAL = "qd-used-v1";
+const SAME_PASSAGE = 0.6;
+const USED_SHOWN = 120;
+const used = new Map();       // key -> {key, src, state: "used" | "back", usedAt, how, text, orig, speaker, deck, link}
+const usedTri = new Map();    // key -> the used quote's three-word runs
+const cardTri = new Map();    // card n -> the same for a card on this page
+let usedDb = null, usedMode = "loading", usedTimer = null, usedSynced = false;
+
+function qwords(t) {
+  const s = String(t || "").replace(/\\u2019/g, "'");
+  const m = s.match(/["\\u201c]([\\s\\S]+)["\\u201d]/);
+  const i = s.indexOf("\\n");
+  const body = m ? m[1] : (i >= 0 ? s.slice(i + 1) : s);
+  return body.toLowerCase().match(/[a-z0-9']+/g) || [];
+}
+function tri(w) {
+  const out = new Set();
+  for (let i = 0; i + 2 < w.length; i++) out.add(w[i] + " " + w[i + 1] + " " + w[i + 2]);
+  return out;
+}
+// The mark that covers card c, or null. Its own document decides when it has one ("back" keeps it
+// on the desk even beside a used re-cut); otherwise a used passage from the same video does.
+function usedOf(c) {
+  if (deskKey !== "valorant" || !c || !c.key) return null;
+  const own = used.get(c.key);
+  if (own) return own.state === "used" ? own : null;
+  if (!cardTri.has(c.n)) cardTri.set(c.n, tri(qwords(c.text)));
+  const mine = cardTri.get(c.n);
+  if (!mine.size || !c.src) return null;
+  for (const [k, d] of used) {
+    if (d.state !== "used" || d.src !== c.src) continue;
+    const theirs = usedTri.get(k);
+    if (!theirs || !theirs.size) continue;
+    let both = 0;
+    for (const g of mine) if (theirs.has(g)) both++;
+    if (both / Math.min(mine.size, theirs.size) >= SAME_PASSAGE) return d;
+  }
+  return null;
+}
+function when(iso) {
+  const d = new Date(iso);
+  return isNaN(d) ? "" : d.toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+}
+const HOW = { copy: "text copied", grab: "copied with images", manual: "marked used", post: "posted" };
+function usedLabel(u, c) {
+  return "Used " + when(u.usedAt) + (c && u.key !== c.key ? " · same passage" : "") + (HOW[u.how] ? " · " + HOW[u.how] : "");
+}
+
+function remember(key, doc) {
+  if (doc) { used.set(key, doc); usedTri.set(key, tri(qwords(doc.orig || doc.text))); }
+  else { used.delete(key); usedTri.delete(key); }
+}
+function readLocal() {
+  try { const o = JSON.parse(localStorage.getItem(USED_LOCAL) || "{}"); return o && typeof o === "object" ? o : {}; }
+  catch { return {}; }
+}
+function writeLocal(o) { try { localStorage.setItem(USED_LOCAL, JSON.stringify(o)); } catch {} }
+function keepLocal(key, doc) {
+  const o = readLocal();
+  o[key] = doc || { key, state: "back", usedAt: new Date().toISOString() };
+  writeLocal(o);
+}
+function note(msg) { const n = $("#usednote"); n.textContent = msg || ""; n.hidden = !msg; }
+function dbProblem(e) {
+  const code = (e && e.code) || "unavailable";
+  if (code === "quota_exceeded") return "The shared used list is full, so new marks stay in this browser.";
+  if (code === "not_granted" || code === "capability_disabled" || code === "capability_removed")
+    return "This view has no shared storage, so used marks stay in this browser. Open the desk on claude.ai to share them.";
+  return "Used marks could not reach the shared list (" + code + "). New marks stay in this browser and are saved there next time.";
+}
+function goLocal(msg) {
+  usedMode = "local";
+  clearTimeout(usedTimer);
+  for (const [k, d] of Object.entries(readLocal())) if (d && d.key === k) remember(k, d);
+  note(msg);
+  sidenav(); render();
+}
+
+// One write at a time per document, and only on a click.
+const writing = new Map();
+function save(key, doc) {
+  remember(key, doc);
+  if (usedMode === "local" || !usedDb) { keepLocal(key, doc); return Promise.resolve(); }
+  const ref = usedDb.doc("used/" + key);
+  const run = () => (doc ? ref.set(doc) : ref.delete());
+  const p = (writing.get(key) || Promise.resolve()).then(run, run).catch((e) => {
+    keepLocal(key, doc);
+    note(dbProblem(e));
+  });
+  writing.set(key, p);
+  return p;
+}
+// Marks kept in this browser go to the shared list once it has answered: each one the shared
+// list does not have, or has older.
+function handUp() {
+  if (usedSynced) return;
+  usedSynced = true;
+  const local = readLocal(), left = {};
+  for (const [k, d] of Object.entries(local)) {
+    if (!d || d.key !== k) continue;
+    const there = used.get(k);
+    if (there && String(there.usedAt || "") >= String(d.usedAt || "")) continue;
+    left[k] = d;
+    save(k, d).then(() => {
+      const now = readLocal();
+      if (now[k] && now[k].usedAt === d.usedAt) { delete now[k]; writeLocal(now); }
+    });
+  }
+}
+
+async function startUsed() {
+  let db = null;
+  try { db = await window.claude?.use?.("db"); } catch { db = null; }
+  if (!db) return goLocal("This view has no shared storage, so used marks are kept in this browser only. Open the desk on claude.ai to share them between Macs.");
+  usedDb = db;
+  usedTimer = setTimeout(() => {
+    if (usedMode === "loading") note("Used marks have not loaded yet. Copying still marks cards; the list fills in when it loads.");
+  }, 10000);
+  try {
+    db.collection("used").orderBy("usedAt", "desc").limit(1000).onSnapshot((snap) => {
+      used.clear(); usedTri.clear();
+      for (const d of snap.docs) {
+        const data = d.data();
+        if (data && typeof data === "object") remember(d.id, { ...data, key: d.id });
+      }
+      if (!snap.metadata.fromCache) {
+        usedMode = "shared";
+        clearTimeout(usedTimer);
+        if (!$("#usednote").textContent.startsWith("A used mark")) note("");
+        handUp();
+      }
+      sidenav(); render();
+    }, (e) => { usedDb = null; goLocal(dbProblem(e)); });
+  } catch (e) { usedDb = null; goLocal(dbProblem(e)); }
+}
+
+function docFor(c, how, copied) {
+  return { key: c.key, src: c.src || "", state: "used", usedAt: new Date().toISOString(), how,
+           text: String(copied ?? textOf(c)).slice(0, 4000), orig: String(c.text || "").slice(0, 4000),
+           speaker: String(c.speaker || ""), n: c.n, deck: DECK_DATE, link: vodLink(c) || "" };
+}
+function undoTo(key, prev) { save(key, prev); sidenav(); render(); }
+function markUsed(c, how, copied, msg) {
+  if (deskKey !== "valorant" || !c || !c.key) return msg && toast(msg);
+  if (usedOf(c)) return msg && toast(msg);     // copying a card that is already in Used
+  const prev = used.get(c.key) || null;
+  save(c.key, docFor(c, how, copied));
+  sidenav(); render();
+  toast((msg ? msg + " · " : "") + "moved to Used", { undo: () => undoTo(c.key, prev) });
+}
+function moveBack(key) {
+  const prev = used.get(key) || null;
+  const c = CARDS.find((x) => x.key === key);
+  const base = prev || (c ? docFor(c, "manual") : { key });
+  save(key, { ...base, state: "back", usedAt: new Date().toISOString() });
+  sidenav(); render();
+  toast("Back on the desk", { undo: () => undoTo(key, prev) });
+}
+
+const safeLink = (u) => typeof u === "string" && /^https:\\/\\//.test(u);
+function usedRow(d) {
+  return `<article data-used="true">
+    <div class="meta"><span class="who">${esc(d.speaker)}</span>
+      <span class="sep">·</span><span class="usedwhen">${esc(usedLabel(d))}</span>
+      ${d.deck ? `<span class="sep">·</span><span>${esc(d.deck)}</span>` : ""}
+      ${safeLink(d.link) ? `<span class="sep">·</span><a href="${esc(d.link)}" target="_blank" rel="noopener">Source</a>` : ""}</div>
+    <p class="quote">${esc(d.text)}</p>
+    <div class="acts"><button class="pt-btn pt-btn-outline" data-back="${esc(d.key)}">Move back</button></div>
+  </article>`;
+}
+function renderUsed(usedNow) {
+  const box = $("#used");
+  if (deskKey !== "valorant") { box.innerHTML = ""; $("#t-used-li").hidden = true; return; }
+  $("#t-used-li").hidden = false;
+  const items = [];
+  const here = new Set();
+  for (const c of CARDS) {
+    const u = usedNow.get(c.n);
+    if (!u) continue;
+    items.push({ at: String(u.usedAt || ""), html: card(c, u) });
+    if (u.key === c.key) here.add(c.key);
+  }
+  for (const d of used.values()) {
+    if (d.state === "used" && !here.has(d.key) && !CARDS.some((c) => c.key === d.key))
+      items.push({ at: String(d.usedAt || ""), html: usedRow(d) });
+  }
+  items.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
+  $("#t-used").textContent = items.length;
+  if (!items.length) { box.innerHTML = ""; return; }
+  const more = items.length > USED_SHOWN ? ` The newest ${USED_SHOWN} of ${items.length} are shown.` : "";
+  box.innerHTML = fold({ id: "used", title: "Used", count: items.length,
+    why: "Copied or marked used, newest first. Move back puts a card on the desk again." + more },
+    items.slice(0, USED_SHOWN).map((x) => x.html).join(""));
 }
 
 // ── segmented bars ────────────────────────────────────────────────────────
@@ -861,10 +1177,20 @@ $("#sidenav").addEventListener("click", (e) => {
 });
 
 let toastT;
-function toast(msg) {
+function toast(msg, opts = {}) {
   const t = $("#toast");
-  t.textContent = msg; t.hidden = false;
-  clearTimeout(toastT); toastT = setTimeout(() => { t.hidden = true; }, 2200);
+  t.textContent = "";
+  const words = document.createElement("span");
+  words.textContent = msg;
+  t.append(words);
+  if (opts.undo) {
+    const b = document.createElement("button");
+    b.type = "button"; b.textContent = "Undo";
+    b.addEventListener("click", () => { clearTimeout(toastT); t.hidden = true; opts.undo(); });
+    t.append(b);
+  }
+  t.hidden = false;
+  clearTimeout(toastT); toastT = setTimeout(() => { t.hidden = true; }, opts.undo ? 10000 : 2200);
 }
 
 async function copyText(n) {
@@ -965,7 +1291,9 @@ async function grab(n, btn) {
       : `${saved} of ${good.length} images saved` + (why ? ` (${why})` : "");
   }
   btn.disabled = false; btn.textContent = label;
-  toast([copied ? "text copied" : "text selected — press copy", result].join(" · "));
+  // A card whose text only got selected stays put: moving it would drop the selection.
+  if (!copied) return toast(["text selected — press copy, then Mark used", result].join(" · "));
+  markUsed(c, "grab", textOf(c), ["text copied", result].join(" · "));
 }
 
 document.addEventListener("click", async (e) => {
@@ -1002,8 +1330,21 @@ document.addEventListener("click", async (e) => {
 
   const copyBtn = e.target.closest("button[data-copy]");
   if (copyBtn) {
-    const ok = await copyText(Number(copyBtn.dataset.copy));
-    return toast(ok ? "Text copied" : "Selected — press copy");
+    const n = Number(copyBtn.dataset.copy);
+    const ok = await copyText(n);
+    if (!ok) return toast("Selected — press copy, then Mark used");
+    const c = CARDS.find((x) => x.n === n);
+    return markUsed(c, "copy", textOf(c), "Text copied");
+  }
+  const markBtn = e.target.closest("button[data-mark]");
+  if (markBtn) return markUsed(CARDS.find((x) => x.n === Number(markBtn.dataset.mark)), "manual");
+  const backBtn = e.target.closest("button[data-back]");
+  if (backBtn) return moveBack(backBtn.dataset.back);
+  if (e.target.closest("#t-used-btn")) {
+    openFolds.add("used"); render();
+    const f = document.querySelector('details[data-fold="used"]');
+    if (f) f.scrollIntoView({ behavior: "smooth", block: "start" });
+    return;
   }
 
   const editBtn = e.target.closest("button[data-edit]");
@@ -1051,6 +1392,7 @@ const wanted = (location.hash || "").slice(1);
 if (DESKS[wanted] && DESKS[wanted].cards.length) { deskKey = wanted; CARDS = DESKS[wanted].cards; }
 tallies();
 render();
+startUsed();
 // The viewer can hand the page its #hash after the first paint.
 window.addEventListener("hashchange", () => {
   const k = (location.hash || "").slice(1);

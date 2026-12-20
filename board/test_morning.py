@@ -17,6 +17,11 @@ def home(tmp_path, monkeypatch):
     monkeypatch.setattr(morning, "STATE", tmp_path / "morning")
     monkeypatch.setattr(morning, "STATUS", tmp_path / "morning" / "status.json")
     monkeypatch.setattr(morning, "MARKER", tmp_path / "published-date.txt")
+    monkeypatch.setattr(morning, "PUBLISHED", tmp_path / "published-state.json")
+
+    def offline():
+        raise OSError("tests never read the real latest.json")
+    monkeypatch.setattr(morning, "latest_deck", offline)
     return tmp_path
 
 
@@ -172,3 +177,124 @@ def test_prep_output_passes_the_unattended_guard():
         if call["remove"]:
             inp["remove"] = call["remove"]
         assert guard.claude_artifacts_ok("mcp__claude-artifacts__publish_files", inp)
+
+
+# ---------------------------------------------------------- same-day top-ups (20 Dec 2026)
+
+def _published(home, fingerprint="deck.html:1:aaa", seen=()):
+    morning.MARKER.write_text(morning.today())
+    morning.save_published({"date": morning.today(), "at": "07:48", "fingerprint": fingerprint,
+                            "cards": 115, "seen": list(seen)})
+
+
+def test_check_says_top_up_when_todays_deck_was_rebuilt(home, capsys, monkeypatch):
+    _published(home)
+    monkeypatch.setattr(morning, "latest_deck", lambda: {"date": morning.today(), "cards": 160,
+                                                          "built_at": "18:40", "fingerprint": "deck.html:2:bbb"})
+    assert morning.cmd_check() == 0
+    out = capsys.readouterr().out
+    assert out.startswith("TOP-UP.") and "after the 07:48 publish" in out and "morning prep" in out
+
+
+def test_check_stops_when_the_deck_is_the_one_already_up(home, capsys, monkeypatch):
+    _published(home)
+    monkeypatch.setattr(morning, "latest_deck", lambda: {"date": morning.today(), "fingerprint": "deck.html:1:aaa"})
+    morning.cmd_check()
+    assert "ALREADY PUBLISHED TODAY" in capsys.readouterr().out
+
+
+def test_a_rebuild_with_nothing_new_is_checked_once(home, capsys, monkeypatch):
+    _published(home, seen=["deck.html:2:bbb"])
+    monkeypatch.setattr(morning, "latest_deck", lambda: {"date": morning.today(), "fingerprint": "deck.html:2:bbb"})
+    morning.cmd_check()
+    assert "ALREADY PUBLISHED TODAY" in capsys.readouterr().out
+
+
+def test_before_the_first_new_stamp_the_mornings_fetch_is_the_page(home, capsys, monkeypatch):
+    # 20 Dec 2026: the morning publish predates published-state.json.
+    morning.MARKER.write_text(morning.today())
+    (home / "latest.json").write_text(json.dumps({"date": morning.today(), "fingerprint": "deck.html:1:aaa"}))
+    morning.save_status(state="ready", finished="07:48", cards=115)
+    monkeypatch.setattr(morning, "latest_deck", lambda: {"date": morning.today(), "fingerprint": "deck.html:1:aaa"})
+    morning.cmd_check()
+    assert "ALREADY PUBLISHED TODAY" in capsys.readouterr().out
+    monkeypatch.setattr(morning, "latest_deck", lambda: {"date": morning.today(), "fingerprint": "deck.html:2:bbb"})
+    morning.cmd_check()
+    assert "TOP-UP" in capsys.readouterr().out
+
+
+def test_stamp_records_the_fingerprint_and_the_rows_on_the_page(home):
+    morning.save_status(state="ready")
+    (home / "latest.json").write_text(json.dumps({"date": morning.today(), "fingerprint": "deck.html:2:bbb"}))
+    (home / "desk-data.json").write_text(json.dumps([{"n": 1}, {"n": 2}]))
+    assert morning.cmd_stamp() == 0
+    st = json.loads(morning.PUBLISHED.read_text())
+    assert st["fingerprint"] == "deck.html:2:bbb" and st["cards"] == 2 and st["date"] == morning.today()
+    assert json.loads((home / "published-desk.json").read_text()) == [{"n": 1}, {"n": 2}]
+
+
+def _topup_prep(home, monkeypatch, new, plan):
+    _published(home)
+    monkeypatch.setattr(morning, "latest_deck", lambda: {"date": morning.today(), "fingerprint": "deck.html:2:bbb"})
+    calls = []
+
+    class R:
+        returncode, stdout, stderr = 0, "", ""
+
+    def run(args, **kw):
+        calls.append(args)
+        (home / "topup.json").write_text(json.dumps({"date": morning.today(), "new": new,
+                                                     "fingerprint": "deck.html:2:bbb"}))
+        (home / "desk-data.json").write_text(json.dumps([{"n": i, "vod": ""} for i in range(1, 118)]))
+        (home / "publish-plan.json").write_text(json.dumps(plan))
+        return R()
+    monkeypatch.setattr(morning.subprocess, "run", run)
+    return calls
+
+
+def test_a_top_up_prep_sends_new_packs_and_the_page_and_removes_nothing(home, monkeypatch, capsys):
+    calls = _topup_prep(home, monkeypatch, [116, 117], {"batches": [["img/p1220-16.jpg"]], "remove": []})
+    assert morning.cmd_prep() == 0
+    out = capsys.readouterr().out
+    assert calls[0][-2:] == ["--topup", "07:48"]
+    assert "TOP-UP OK" in out and "2 new card(s) since 07:48" in out and "remove =" not in out
+    assert '"as":"img/p1220-16.jpg"' in out and '"as":"index.html"' in out
+    st = morning.load_status()
+    assert st["state"] == "ready" and st["topup"] and st["new"] == [116, 117]
+
+
+def test_a_top_up_with_nothing_new_publishes_nothing_and_is_not_retried(home, monkeypatch, capsys):
+    _topup_prep(home, monkeypatch, [], {"batches": [], "remove": []})
+    assert morning.cmd_prep() == 0
+    assert "NOTHING NEW" in capsys.readouterr().out
+    morning.cmd_wait()                       # a prep that went to the background says the same
+    assert "NOTHING NEW" in capsys.readouterr().out
+    assert "deck.html:2:bbb" in json.loads(morning.PUBLISHED.read_text())["seen"]
+    assert morning.cmd_stamp() == 1          # nothing was prepared, so nothing to stamp
+    morning.cmd_check()
+    assert "ALREADY PUBLISHED TODAY" in capsys.readouterr().out
+
+
+def test_after_a_top_up_the_name_check_lists_only_the_new_cards(home, capsys):
+    rows = [{"n": 1, "speaker": "a", "text": "Terka said", "notes": ["'Terka' is not in roster.json"]},
+            {"n": 116, "speaker": "b", "text": "Kron said", "notes": ["'Kron' is not in roster.json"]}]
+    (home / "desk-data.json").write_text(json.dumps(rows))
+    morning.save_status(state="ready", topup=True, new=[116])
+    morning.cmd_candidates()
+    out = capsys.readouterr().out
+    assert "#116" in out and "#1 " not in out
+
+
+def test_top_up_output_passes_the_unattended_guard():
+    import importlib.util
+    guard_path = Path.home() / ".claude" / "hooks" / "unattended_guard.py"
+    if not guard_path.exists():
+        pytest.skip("guard hook not installed on this machine")
+    spec = importlib.util.spec_from_file_location("guard", guard_path)
+    guard = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(guard)
+    for call in morning.publish_calls(morning.publish_steps({"batches": [["img/p1220-16.jpg", "img/p1220-17.jpg"]],
+                                                             "remove": []})):
+        assert not call["remove"]
+        assert guard.claude_artifacts_ok("mcp__claude-artifacts__publish_files",
+                                         {"slug": morning.SLUG, "base_version": "v1", "files": call["files"]})
