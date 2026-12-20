@@ -298,14 +298,15 @@ def main() -> int:
             if wants_shorts(source):
                 try:
                     listed_ids = {c["id"] for c in clips}
-                    short_clips = [c for c in shorts(source, known_shorts, slack) if c["id"] not in listed_ids]
+                    # A Short's date is exact (its own page), so it needs none of the listing's slack.
+                    short_clips = [c for c in shorts(source, known_shorts, cutoff) if c["id"] not in listed_ids]
                 except Exception as exc:  # noqa: BLE001 - the Shorts tab cannot stop the videos
                     log(f"{channel}: shorts lookup failed: {str(exc)[:200]}")
             clips = clips + short_clips
             new = [c for c in clips if c["id"] not in have and shortest(c) <= c["seconds"] <= MAX_SECONDS]
             # A known exact date is compared with this run's cutoff, so a window that widens after
             # the Mac has slept still takes it.
-            fresh = [c for c in new if (not c["date"] or c["date"] >= slack)
+            fresh = [c for c in new if (not c["date"] or c["date"] >= (cutoff if c.get("short") else slack))
                      and too_old.get(c["id"], cutoff) >= cutoff]
             log(f"{channel}: {len(clips)} recent ({len(short_clips)} shorts), {len(new)} new, "
                 f"{len(fresh)} inside {days} days")
