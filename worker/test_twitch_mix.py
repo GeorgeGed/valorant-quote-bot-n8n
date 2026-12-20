@@ -394,6 +394,29 @@ def test_nothing_starts_after_the_budget_but_what_runs_finishes(desk, monkeypatc
     assert len(live_watch.load_state()["queue"]) == 2
 
 
+def test_one_worker_reads_a_live_piece_only_to_its_end(desk, monkeypatch):
+    """VQD_VOD_WORKERS=1 is the fallback; a live piece must still stop where it was queued to stop."""
+    monkeypatch.setattr(live_watch, "VOD_WORKERS", 1)
+    monkeypatch.setattr(live_watch, "start_queue_prefetch", lambda queue: None)
+    calls = []
+
+    def process(vod, login, end=None):
+        calls.append((vod, end))
+        return True, ""
+
+    monkeypatch.setattr(live_watch, "process", process)
+    state = snapshot({"queue": [{"login": "shanks_ttv", "vod": "77", "end": 12600.0, "live": True},
+                                {"login": "zikzlol", "vod": "5"}]})
+    live_watch.drain_queue(state, budget_seconds=60)
+    assert sorted(calls) == [("5", None), ("77", 12600.0)]
+
+
+def test_one_worker_never_prefetches_a_live_piece():
+    queue = [{"login": "sliggytv", "vod": "1"}, {"login": "shanks_ttv", "vod": "77", "end": 12600.0, "live": True},
+             {"login": "zikzlol", "vod": "5"}]
+    assert live_watch.prefetch_plan(queue) == ["zikzlol:5"]
+
+
 def test_one_org_channel_vod_at_a_time():
     running = [{"login": "sentinels", "vod": "9"}]
     queue = [{"login": "sentinels", "vod": "8"}, {"login": "zikzlol", "vod": "7"}]
