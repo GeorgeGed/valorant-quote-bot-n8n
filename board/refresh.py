@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import base64
 import datetime as dt
+import hashlib
 import io
 import json
 import os
@@ -246,6 +247,8 @@ def valorant(cards: list[dict], deck_day: dt.date, built: dt.datetime | None = N
             "date": card_date(c.get("text", ""), deck_day) or upload_day(c, deck_day, built),
             "uploaded": upload_day(c, deck_day, built),
             "thumbs": c.get("thumbs", []), "images": images,
+            # pos is the page's order within a tier (build_desk.py bestOrder): the deck's own order.
+            "key": card_key(c), "src": source_id(c.get("vod", "")), "pos": c["n"],
         })
     check_vod_times(rows)
     return rows
@@ -274,6 +277,53 @@ def window_day(row: dict) -> str:
 
 def without_carry_note(notes) -> list:
     return [n for n in notes or [] if not (isinstance(n, str) and n.startswith(CARRY_NOTE))]
+
+
+# A card's lasting name (George, 20 Dec 2026: a card he has used moves to a Used section and
+# stays there). The deck's card id hashes the start second too, and a rebuilt deck can re-time
+# a card by a second, so the key is the source video plus the quoted words, taken from the
+# deck's own text before any name repair. The page computes the same quoted words to spot a
+# later card that re-cuts a passage he already used (build_desk.py qwords()).
+QUOTED = re.compile('["\u201c](.+)["\u201d]', re.S)
+
+
+def quote_words(text: str) -> list[str]:
+    t = (text or "").replace("\u2019", "'")
+    m = QUOTED.search(t)
+    body = m.group(1) if m else t.split("\n", 1)[-1]
+    return re.findall(r"[a-z0-9']+", body.lower())
+
+
+def source_id(vod: str) -> str:
+    m = re.search(r"twitch\.tv/videos/(\d+)", vod or "")
+    if m:
+        return m[1]
+    m = re.search(r"(?:[?&]v=|youtu\.be/|/shorts/|/live/)([\w-]{11})", vod or "")
+    return "yt-" + m[1] if m else "none"
+
+
+def card_key(row: dict) -> str:
+    words = " ".join(quote_words(row.get("text", "")))
+    return source_id(row.get("vod", "")) + "-" + hashlib.sha1(words.encode()).hexdigest()[:12]
+
+
+def ensure_key(row: dict) -> dict:
+    """key and src for a row made before 20 Dec 2026 (a carried card, an older desk-data.json)."""
+    if not row.get("key"):
+        row["key"] = card_key(row)
+    if not row.get("src"):
+        row["src"] = source_id(row.get("vod", ""))
+    return row
+
+
+def trigrams(words: list[str]) -> set:
+    return {" ".join(words[i:i + 3]) for i in range(len(words) - 2)}
+
+
+def same_passage(a: list[str], b: list[str], share: float = 0.6) -> bool:
+    """Two cuts of one stretch of speech: most of the shorter one's three-word runs are in the other."""
+    ta, tb = trigrams(a), trigrams(b)
+    return bool(ta and tb) and len(ta & tb) / min(len(ta), len(tb)) >= share
 
 
 # Today's photos may use this much of a version; the rest is for carried YouTube cards.
@@ -310,13 +360,11 @@ def fit_today(rows: list[dict]) -> list[dict]:
     return kept
 
 
-def with_carry(rows: list[dict], deck_day: dt.date) -> list[dict]:
-    """Keep this deck's YouTube cards for later mornings, and add earlier ones still inside the window.
+def keep_youtube(rows: list[dict], deck_day: dt.date) -> int:
+    """Copy this deck's YouTube cards (photos included) into carry/ for later mornings.
 
-    A card with no upload date is not kept at all. Until 14 Nov 2026 every YouTube card was
-    undated, so each one was written to carry/ and deleted again in the same pass, and the
-    desk never carried a single card.
-    """
+    Runs before pack_photos, while each photo is still its own file. Returns how many had no
+    upload date and so are not kept."""
     (CARRY / "img").mkdir(parents=True, exist_ok=True)
     oldest = (deck_day - dt.timedelta(days=YT_DAYS - 1)).isoformat()
     undated = 0
@@ -330,6 +378,8 @@ def with_carry(rows: list[dict], deck_day: dt.date) -> list[dict]:
         if day < oldest:
             continue
         kept = dict(r)
+        for k in ("added", "carried", "pos"):   # today's page only
+            kept.pop(k, None)
         kept["notes"] = without_carry_note(r.get("notes"))
         kept["images"] = []
         for i, im in enumerate(r.get("images") or []):
@@ -340,8 +390,22 @@ def with_carry(rows: list[dict], deck_day: dt.date) -> list[dict]:
         (CARRY / f"{r['id']}.json").write_text(json.dumps(kept))
     if undated:
         print(f"{undated} YouTube card(s) have no upload date and will not be kept for later mornings")
+    return undated
+
+
+def with_carry(rows: list[dict], deck_day: dt.date) -> list[dict]:
+    """Keep this deck's YouTube cards for later mornings, and add earlier ones still inside the window.
+
+    A card with no upload date is not kept at all. Until 14 Nov 2026 every YouTube card was
+    undated, so each one was written to carry/ and deleted again in the same pass, and the
+    desk never carried a single card.
+    """
+    keep_youtube(rows, deck_day)
+    oldest = (deck_day - dt.timedelta(days=YT_DAYS - 1)).isoformat()
     have = {r.get("id") for r in rows}
     texts = {r.get("text") for r in rows}
+    keys = {r.get("key") for r in rows if r.get("key")}
+    spoken = [(r.get("src"), quote_words(r.get("text", ""))) for r in rows]
     waiting = []
     for path in sorted(CARRY.glob("*.json")):
         try:
@@ -354,6 +418,11 @@ def with_carry(rows: list[dict], deck_day: dt.date) -> list[dict]:
             path.unlink(missing_ok=True)
             continue
         if row.get("id") in have or row.get("text") in texts:
+            continue
+        ensure_key(row)
+        # Today's deck cut the same stretch of the same video again: today's card stands for it.
+        words = quote_words(row.get("text", ""))
+        if row["key"] in keys or any(src == row["src"] and same_passage(words, w) for src, w in spoken):
             continue
         waiting.append(row)
     # The Artifact caps (plan()): a version holds 256MB and the page 16MB, and today's
@@ -370,6 +439,8 @@ def with_carry(rows: list[dict], deck_day: dt.date) -> list[dict]:
         sources = [CARRY / "img" / im["path"] for im in row.get("images") or []]
         sources = [s for s in sources if s.is_file()]
         when = row.pop("carriedFrom", None) or ""
+        # The page keeps carried cards below today's, in their own group (build_desk.py).
+        row["carried"] = when or True
         row["notes"] = without_carry_note(row.get("notes")) + [
             f"{CARRY_NOTE} the {when} deck (uploaded {window_day(row)}): "
             f"YouTube cards stay up for {YT_DAYS} days from upload."]
@@ -384,7 +455,7 @@ def with_carry(rows: list[dict], deck_day: dt.date) -> list[dict]:
             shutil.copyfile(src, IMG / name)
             images.append({"path": f"img/{name}", "bytes": src.stat().st_size})
         row["images"] = images
-        row["n"] = nxt
+        row["n"] = row["pos"] = nxt
         nxt += 1
         photos_left -= photo_bytes
         bytes_left -= cost
@@ -444,7 +515,7 @@ def shrink_thumbs(rows: list[dict], budget: int) -> int:
 PACK = re.compile(r"^p\d{4}-\d{2,3}\.jpg$")
 
 
-def pack_photos(rows: list[dict], deck_day: dt.date) -> int:
+def pack_photos(rows: list[dict], deck_day: dt.date, start: int = 0, clear: bool = True) -> int:
     """Move every card photo into a few pack files and point each image at its bytes.
 
     A pack is the card photos joined end to end (img/p1122-00.jpg ...); the page
@@ -452,10 +523,14 @@ def pack_photos(rows: list[dict], deck_day: dt.date) -> int:
     original file byte for byte. Packs keep the page far under the 511-files-a-version
     cap (576 photos became ~40 packs on 22 Nov). Each image keeps "bytes" (its own
     size) and gains "offset" and "pack" (the whole pack's size, the page's check that
-    a pack is today's and not yesterday's half-replaced one)."""
-    for p in IMG.iterdir():
-        if PACK.match(p.name):
-            p.unlink()
+    a pack is today's and not yesterday's half-replaced one).
+
+    A same-day top-up (topup()) keeps the packs already on the page (clear=False), numbers
+    its own from `start`, and packs only the photos that are still loose files."""
+    if clear:
+        for p in IMG.iterdir():
+            if PACK.match(p.name):
+                p.unlink()
     tag = deck_day.strftime("%m%d")
     packs: list[list[dict]] = []
     cur: list[dict] = []
@@ -466,7 +541,7 @@ def pack_photos(rows: list[dict], deck_day: dt.date) -> int:
         nonlocal cur, buf
         if not cur:
             return
-        name = f"p{tag}-{len(packs):02d}.jpg"
+        name = f"p{tag}-{start + len(packs):02d}.jpg"
         (IMG / name).write_bytes(bytes(buf))
         for im in cur:
             im["path"], im["pack"] = f"img/{name}", len(buf)
@@ -655,8 +730,107 @@ def follow_ups(rows: list[dict]) -> int:
     return done
 
 
-def plan() -> None:
-    """Which files to send, in batches the publish limits allow."""
+# ── same-day top-ups (George, 20 Dec 2026) ───────────────────────────────────
+# The cloud rebuilds the day's deck after the afternoon streams (latest.json keeps the date and
+# changes fingerprint, cards and built_at). A top-up adds that deck's new cards to the page that
+# is already up: every card on it stays, with its photos where they are, nothing is removed, and
+# only the new cards' photo packs are sent. `board/morning check|prep|stamp` drive it.
+# HOME/published-desk.json: the rows on the page now, written by `morning stamp`.
+# HOME/topup.json: what the last top-up added, for morning.py.
+
+
+def published_files() -> set[str]:
+    path = HOME / "published-manifest.json"
+    return set(json.loads(path.read_text())) if path.exists() else set()
+
+
+def published_rows() -> list[dict]:
+    """The cards on the page now. Before the first stamp that wrote published-desk.json
+    (20 Dec 2026), the morning's desk-data.json is that page."""
+    path = HOME / "published-desk.json"
+    if not path.exists():
+        path = HOME / "desk-data.json"
+    rows = [ensure_key(r) for r in json.loads(path.read_text())]
+    for r in rows:
+        r.setdefault("pos", r.get("n"))
+        if "carried" not in r and any(isinstance(x, str) and x.startswith(CARRY_NOTE) for x in r.get("notes") or []):
+            r["carried"] = True
+    return rows
+
+
+def next_pack(published: set[str], deck_day: dt.date) -> int:
+    tag = deck_day.strftime("%m%d")
+    nums = [int(m[1]) for p in published if (m := re.match(rf"img/p{tag}-(\d+)\.jpg$", p))]
+    return max(nums, default=-1) + 1
+
+
+def topup(cards: list[dict], deck_day: dt.date, built: dt.datetime | None, since: str) -> tuple[list[dict], list[dict]]:
+    """The page's rows plus the cards of the rebuilt deck that are not on it yet.
+
+    A card counts as on the page when its key or deck id is there, or when it cuts the same
+    stretch of the same video as a card that is. Each new card sits, in the page's order, just
+    after the card the rebuilt deck ranks above it (pos), and carries `added` = the time of the
+    publish it is new since. Photos already on the page are never sent again."""
+    old = published_rows()
+    published = published_files()
+    # Loose photos and packs that are not on the page (an unstamped top-up's) start over.
+    for p in IMG.iterdir():
+        if p.suffix == ".jpg" and "img/" + p.name not in published:
+            p.unlink()
+    on_page = sum((IMG / q[4:]).stat().st_size for q in published if (IMG / q[4:]).is_file())
+    fresh = valorant(cards, deck_day, built)
+    by_key = {r["key"]: r for r in old}
+    by_id = {r.get("id"): r for r in old if r.get("id")}
+    spoken = [(r.get("src"), quote_words(r.get("text", "")), r) for r in old]
+    new, prev, step = [], 0.0, 0
+    for r in fresh:
+        words = quote_words(r.get("text", ""))
+        hit = by_key.get(r["key"]) or by_id.get(r.get("id")) or next(
+            (o for src, w, o in spoken if src == r["src"] and same_passage(words, w)), None)
+        if hit is not None:
+            prev, step = float(hit.get("pos") or hit.get("n") or 0), 0
+            continue
+        if any(x["src"] == r["src"] and same_passage(words, quote_words(x.get("text", ""))) for x in new):
+            continue
+        step += 1
+        r["pos"] = round(prev + step / 1000, 3)
+        new.append(r)
+    # What the version and the page still hold decides how many new cards fit; best first.
+    photo_room = MAX_VERSION_BYTES - MAX_PAGE_BYTES - on_page
+    kept, used = [], 0
+    for r in sorted(new, key=lambda x: x["n"]):
+        cost = sum(im.get("bytes", 0) for im in r.get("images") or [])
+        if used + cost <= photo_room:
+            kept.append(r)
+            used += cost
+    room = MAX_PAGE_BYTES - PAGE_MARGIN - len(json.dumps(old))
+    shrink_thumbs(kept, max(0, room - (len(json.dumps(kept)) - _thumb_bytes(kept))))
+    while kept and len(json.dumps(kept)) > room:
+        kept.pop()
+    if len(kept) < len(new):
+        print(f"left {len(new) - len(kept)} new card(s) off: the page or the version is full")
+    keep = {id(r) for r in kept}
+    for r in fresh:
+        if id(r) not in keep:
+            for im in r.get("images") or []:
+                (PUB / im["path"]).unlink(missing_ok=True)
+    nxt = max((r.get("n") or 0 for r in old), default=0) + 1
+    for r in kept:
+        r["n"], r["added"] = nxt, since
+        nxt += 1
+    keep_youtube(kept, deck_day)
+    packs = pack_photos(kept, deck_day, start=next_pack(published, deck_day), clear=False)
+    rows = old + kept
+    follow_ups(rows)
+    print(f"top-up: {len(kept)} new card(s) since {since or 'the last publish'}, "
+          f"{len(old)} already on the page, {packs} new photo pack(s)")
+    return rows, kept
+
+
+def plan(topup_only: bool = False) -> None:
+    """Which files to send, in batches the publish limits allow.
+
+    topup_only: send only the files the page does not have yet, and remove nothing."""
     manifest = HOME / "manifest.json"
     # Removals are worked out against what the LAST STAMPED publish put on the page
     # (published-manifest.json, written by `board/morning stamp`), not against the
@@ -665,7 +839,7 @@ def plan() -> None:
     source = published if published.exists() else manifest
     before = set(json.loads(source.read_text())) if source.exists() else set()
     now = sorted("img/" + p.name for p in IMG.iterdir() if p.suffix == ".jpg")
-    remove = sorted(before - set(now))
+    remove = [] if topup_only else sorted(before - set(now))
     page = (PUB / "quote-desk.html").stat().st_size if (PUB / "quote-desk.html").exists() else 0
     # Artifact caps: 511 files per version and 16MB for the page. Fail before any
     # publish rather than halfway through one. The removals are published FIRST
@@ -685,6 +859,8 @@ def plan() -> None:
     budget = MAX_BYTES - page
     batches, cur, size = [], [], 0
     for path in now:
+        if topup_only and path in before:
+            continue
         n = (PUB / path).stat().st_size
         if cur and (len(cur) >= MAX_FILES or size + n > budget):
             batches.append(cur)
@@ -695,15 +871,42 @@ def plan() -> None:
         batches.append(cur)
     (HOME / "publish-plan.json").write_text(json.dumps({"batches": batches, "remove": remove}))
     manifest.write_text(json.dumps(now))
-    print(f"publish plan: {len(now)} images in {len(batches)} batches, {len(remove)} old files to remove")
+    sent = sum(len(b) for b in batches)
+    print(f"publish plan: {sent} images in {len(batches)} batches, {len(remove)} old files to remove"
+          + (f" ({len(now) - sent} already on the page)" if topup_only else ""))
 
 
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--no-fetch", action="store_true")
+    ap.add_argument("--topup", metavar="HH:MM", default=None,
+                    help="add the rebuilt deck's new cards to the page already up, labelled new since HH:MM")
     args = ap.parse_args()
     IMG.mkdir(parents=True, exist_ok=True)
     deck = HOME / "deck.html"
+    if args.topup is not None and not args.no_fetch:
+        latest = json.loads(get(LATEST))
+        print("latest deck:", latest.get("date"), latest.get("cards"), "cards, built", latest.get("built_at"))
+        on_page = json.loads((HOME / "latest.json").read_text()).get("date") if (HOME / "latest.json").exists() else None
+        if latest.get("date") != on_page:
+            print(f"TOP-UP REFUSED: the latest deck is {latest.get('date')}, the page shows {on_page}. "
+                  "A new day's deck needs the full morning build.", file=sys.stderr)
+            return 4
+        deck.write_bytes(get(latest["url"]))
+        day = dt.date.fromisoformat(latest["date"])
+        try:
+            built = dt.datetime.fromisoformat(latest.get("built_at") or "")
+        except ValueError:
+            built = None
+        rows, new = topup(deck_cards(deck.read_text(errors="replace")), day, built, args.topup)
+        (HOME / "latest.json").write_text(json.dumps(latest))
+        (HOME / "desk-data.json").write_text(json.dumps(rows))
+        (HOME / "topup.json").write_text(json.dumps({"date": latest["date"], "since": args.topup, "new": [r["n"] for r in new],
+                                     "fingerprint": latest.get("fingerprint", ""), "cards": len(rows)}))
+        print(len(rows), "valorant cards,", sum(1 for r in rows if "youtube" in r["vod"]), "from YouTube")
+        subprocess.run([sys.executable, str(Path(__file__).with_name("build_desk.py"))], check=True)
+        plan(topup_only=True)
+        return 0
     if not args.no_fetch:
         latest = json.loads(get(LATEST))
         print("latest deck:", latest.get("date"), latest.get("cards"), "cards, built", latest.get("built_at"))
@@ -748,6 +951,8 @@ def main() -> int:
     print(", ".join(f"{len(d['cards'])} {d['label']}" for d in desks), "static cards")
     subprocess.run([sys.executable, str(Path(__file__).with_name("build_desk.py"))], check=True)
     plan()
+    if not args.no_fetch:
+        (HOME / "topup.json").unlink(missing_ok=True)
     return 0
 
 

@@ -9,6 +9,13 @@
     board/morning names 'JSON'     apply confirmed name repairs and rebuild the page
     board/morning stamp            record that today's page is published
 
+Same-day top-ups (20 Dec 2026): once today's page is up, `check` and `prep` also look at
+latest.json's fingerprint. When the cloud has rebuilt today's deck since the last publish,
+check says TOP-UP and prep adds only the cards the page does not have yet (refresh.py
+--topup): nothing on the page moves or goes, only new photo packs are sent, and each new
+card says "New since HH:MM". stamp records the fingerprint, so an unchanged deck is
+published once.
+
 Why it exists: every morning run from 12 to 14 Nov stalled for hours. Each time
 the run improvised its own `python3 -c` to look inside desk-data.json, nobody
 was at the Mac to approve the new command, and the run sat on the permission
@@ -24,6 +31,7 @@ import gzip
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -38,6 +46,7 @@ PUB = HOME / "pub"
 STATE = HOME / "morning"
 STATUS = STATE / "status.json"
 MARKER = HOME / "published-date.txt"
+PUBLISHED = HOME / "published-state.json"   # the last stamped publish: {date, at, fingerprint, cards, seen}
 LATEST = "https://storage.googleapis.com/polymarketval-decks/latest.json"
 DESK = "https://claude.ai/artifact/PDyRgGceFaN67H4ZWXagNV"
 # The same page as the claude-artifacts tools name it. On 3 Dec 2026 the app replaced the
@@ -75,6 +84,38 @@ def published_today() -> bool:
     return MARKER.is_file() and MARKER.read_text().strip() == today()
 
 
+def published_state() -> dict:
+    """What today's last stamped publish showed. Before the first stamp that wrote
+    published-state.json (20 Dec 2026) that is the deck the morning prep fetched."""
+    try:
+        st = json.loads(PUBLISHED.read_text())
+        if st.get("date") == today():
+            return st
+    except (OSError, ValueError):
+        pass
+    try:
+        latest = json.loads((HOME / "latest.json").read_text())
+    except (OSError, ValueError):
+        latest = {}
+    prep = load_status()
+    return {"date": today(), "at": prep.get("finished", "") if prep.get("date") == today() else "",
+            "fingerprint": latest.get("fingerprint", ""), "cards": prep.get("cards"), "seen": []}
+
+
+def save_published(st: dict) -> None:
+    tmp = PUBLISHED.with_suffix(".tmp")
+    tmp.write_text(json.dumps(st))
+    tmp.replace(PUBLISHED)
+
+
+def topup_due(latest: dict) -> bool:
+    """Today's page is up and the cloud has rebuilt today's deck since (a new fingerprint)."""
+    if not published_today() or latest.get("date") != today() or not latest.get("fingerprint"):
+        return False
+    pub = published_state()
+    return latest["fingerprint"] != pub.get("fingerprint") and latest["fingerprint"] not in (pub.get("seen") or [])
+
+
 def latest_deck() -> dict:
     req = urllib.request.Request(LATEST, headers={"User-Agent": "quote-board/1.0", "Cache-Control": "no-cache"})
     with urllib.request.urlopen(req, timeout=30) as r:
@@ -99,6 +140,17 @@ def load_status() -> dict:
 
 def cmd_check() -> int:
     if published_today():
+        try:
+            latest = latest_deck()
+        except Exception:  # noqa: BLE001 - the page is up; a missed top-up waits for the next run
+            latest = {}
+        if topup_due(latest):
+            pub = published_state()
+            print(f"TOP-UP. Today's deck was rebuilt after the {pub.get('at') or 'morning'} publish "
+                  f"(the deck now has {latest.get('cards')} cards, built {latest.get('built_at')}; "
+                  f"the page shows {pub.get('cards') or '?'}).")
+            print(f"Next: {CMD} prep")
+            return 0
         print("ALREADY PUBLISHED TODAY. Stop and reply only: Already published today.")
         return 0
     try:
@@ -183,8 +235,12 @@ def publish_calls(steps: list[dict]) -> list[dict]:
 
 
 def print_prep(st: dict) -> None:
-    print(f"PREP OK at {st['finished']}: deck {st['deck_date']}, {st['cards']} VALORANT cards, "
-          f"{st['youtube']} from YouTube.")
+    if st.get("topup"):
+        print(f"TOP-UP OK at {st['finished']}: {len(st.get('new') or [])} new card(s) since {st.get('since')}, "
+              f"{st['cards']} VALORANT cards on the page now. Nothing on the page is removed.")
+    else:
+        print(f"PREP OK at {st['finished']}: deck {st['deck_date']}, {st['cards']} VALORANT cards, "
+              f"{st['youtube']} from YouTube.")
     if st.get("moved") or st.get("unsure"):
         print(f"VOD times: {st.get('moved', 0)} card(s) moved after checking the stream audio, "
               f"{st.get('unsure', 0)} not confirmed (their notes say why).")
@@ -201,13 +257,68 @@ def print_prep(st: dict) -> None:
         else:
             print("no remove")
     print(f"\nAfter every publish came back with a new version: {CMD} stamp")
-    print(f"Then, for the name check: {CMD} candidates")
+    print(f"Then, for the name check: {CMD} candidates"
+          + (" (it lists the new cards only)" if st.get("topup") else ""))
+
+
+def prep_topup(started: str) -> int:
+    """refresh.py --topup: the rebuilt deck's new cards onto the page that is up."""
+    pub = published_state()
+    if not PUBLISHED.exists() or json.loads(PUBLISHED.read_text()).get("date") != today():
+        save_published(pub)   # the morning's state, before this run fetches a new latest.json
+    since = pub.get("at") or "the morning"
+    try:
+        env = {**os.environ, "QUOTE_BOARD_REFRESH_DEADLINE": str(time.time() + REFRESH_LIMIT)}
+        r = subprocess.run([str(PY), str(REPO / "board" / "refresh.py"), "--topup", since], cwd=REPO, env=env,
+                           capture_output=True, text=True, timeout=REFRESH_LIMIT)
+    except subprocess.TimeoutExpired:
+        save_status(state="failed", started=started, error=f"refresh.py --topup ran over {REFRESH_LIMIT}s")
+        print(f"PREP FAILED: the top-up ran over {REFRESH_LIMIT // 60} minutes and was stopped. "
+              "Stop and report that; the next run will try again.")
+        return 1
+    if r.returncode == 4:   # the deck turned over to a new day while this ran
+        line = "ALREADY PUBLISHED TODAY. Stop and reply only: Already published today."
+        save_status(state="stop", started=started, finished=now(), line=line)
+        print(line)
+        return 0
+    if r.returncode != 0:
+        tail = (r.stderr or r.stdout)[-1200:]
+        save_status(state="failed", started=started, error=tail)
+        print("PREP FAILED: refresh.py --topup exited", r.returncode, "\n" + tail)
+        return 1
+    top = json.loads((HOME / "topup.json").read_text())
+    if not top.get("new"):
+        pub["seen"] = sorted(set(pub.get("seen") or []) | {top.get("fingerprint", "")})
+        save_published(pub)
+        line = (f"NOTHING NEW. The rebuilt deck has no card the page does not show already. "
+                f"Stop and reply only: Deck rebuilt, nothing new since {since}.")
+        save_status(state="stop", started=started, finished=now(), line=line)
+        print(line)
+        return 0
+    rows = json.loads((HOME / "desk-data.json").read_text())
+    plan = json.loads((HOME / "publish-plan.json").read_text())
+    st = {
+        "state": "ready", "started": started, "finished": now(), "topup": True, "since": since,
+        "new": top["new"], "deck_date": top.get("date"), "cards": len(rows),
+        "youtube": sum(1 for x in rows if "youtube" in x.get("vod", "")),
+        "moved": 0, "unsure": 0, "steps": publish_steps(plan),
+    }
+    save_status(**st)
+    print_prep(st)
+    return 0
 
 
 def cmd_prep() -> int:
+    topping = False
     if published_today():
-        print("ALREADY PUBLISHED TODAY. Stop and reply only: Already published today.")
-        return 0
+        try:
+            latest = latest_deck()
+        except Exception:  # noqa: BLE001
+            latest = {}
+        if not topup_due(latest):
+            print("ALREADY PUBLISHED TODAY. Stop and reply only: Already published today.")
+            return 0
+        topping = True
     STATE.mkdir(parents=True, exist_ok=True)
     lock = open(STATE / "prep.lock", "w")
     try:
@@ -217,6 +328,8 @@ def cmd_prep() -> int:
         return 0
     started = now()
     save_status(state="running", started=started)
+    if topping:
+        return prep_topup(started)
     try:
         latest = latest_deck()
     except Exception as e:
@@ -279,6 +392,8 @@ def cmd_wait() -> int:
         print_prep(st)
     elif st.get("state") == "not_ready":
         print(f"DECK NOT READY (latest is {st.get('latest')}). " + not_ready(st.get("latest")))
+    elif st.get("state") == "stop":
+        print(st.get("line"))
     else:
         print("PREP FAILED:", st.get("error"))
     return 0
@@ -290,6 +405,10 @@ def cmd_candidates() -> int:
     except (OSError, ValueError):
         print(f"No desk data yet. Run {CMD} prep first.")
         return 1
+    st = load_status()
+    if st.get("topup") and st.get("date") == today():
+        new = set(st.get("new") or [])
+        rows = [r for r in rows if r.get("n") in new]
     cands = candidates(rows)
     print(f"{len(cands)} card(s) flag possible misheard names. Card text is shown whole; "
           "never open desk-data.json.")
@@ -416,6 +535,9 @@ def cmd_names(arg: str) -> int:
     if r.returncode:
         print("FAILED:", (r.stderr or "")[-800:])
         return 1
+    if published_today():
+        # A later top-up starts from the page's rows: give it the repaired ones.
+        shutil.copyfile(HOME / "desk-data.json", HOME / "published-desk.json")
     print(f"\nRebuilt. Publish once more: get_artifact slug={SLUG} for base_version, then "
           f"publish_files with slug={SLUG}, that base_version and files =\n"
           f"{json.dumps([PAGE_FILE], separators=(',', ':'))}\nand no remove (the photos did not change).")
@@ -432,7 +554,18 @@ def cmd_stamp() -> int:
     planned = HOME / "manifest.json"
     if planned.exists():
         (HOME / "published-manifest.json").write_text(planned.read_text())
-    print(f"Stamped {today()}. Next: {CMD} candidates")
+    # ...and the next top-up starts from these rows and this fingerprint.
+    rows = []
+    if (HOME / "desk-data.json").exists():
+        shutil.copyfile(HOME / "desk-data.json", HOME / "published-desk.json")
+        rows = json.loads((HOME / "desk-data.json").read_text())
+    try:
+        latest = json.loads((HOME / "latest.json").read_text())
+    except (OSError, ValueError):
+        latest = {}
+    save_published({"date": today(), "at": now(), "fingerprint": latest.get("fingerprint", ""),
+                    "cards": len(rows), "seen": []})
+    print(f"Stamped {today()} at {now()}. Next: {CMD} candidates")
     return 0
 
 
