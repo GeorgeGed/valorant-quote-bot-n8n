@@ -3704,7 +3704,10 @@ def prefetch_plan(queue: list[dict], ahead: int = PREFETCH_AHEAD) -> list[str]:
     """
     # An org channel's VOD is transcribed whole by the panel path, never from run_batch's audio cache,
     # so prefetching it fetched hours of audio for nothing.
-    later = [item for item in queue[1:] if str(item.get("login", "")).lower() not in ORG_CHANNELS]
+    # A live piece is not prefetched either: the download has no end of its own and would wait at the
+    # live edge.
+    later = [item for item in queue[1:] if str(item.get("login", "")).lower() not in ORG_CHANNELS
+             and not item.get("live")]
     return [f"{item['login']}:{item['vod']}" for item in later[:ahead]]
 
 
@@ -3879,7 +3882,13 @@ def drain_queue(state: dict, budget_seconds: float = 3600) -> list[str]:
         beater = threading.Thread(target=keep_beating, daemon=True)
         beater.start()
         try:
-            ok = process_with_retry(item["vod"], item["login"], state)
+            # A live piece or a section with a known successor carries its own end. One worker reads
+            # to it as the parallel drain does, or it would run on to the live edge or into the next.
+            end = item.get("end")
+            if end is None:
+                ok = process_with_retry(item["vod"], item["login"], state)
+            else:
+                ok = process_with_retry(item["vod"], item["login"], state, end=float(end))
         finally:
             stop_beating.set()
             beater.join(timeout=5)
