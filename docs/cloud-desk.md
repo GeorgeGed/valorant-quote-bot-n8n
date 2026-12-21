@@ -27,7 +27,8 @@ Bucket `polymarketval-quote-state`, prefix `desk/`:
 - `desk/builds/<build_id>/`: one finished build.
   - `build.json`: the same object as live.json.
   - `cards-<i>.json` for i in 0..parts-1: a JSON array of the desk-data.json rows, in order, sliced
-    so that each file is at most 3,000,000 bytes.
+    so that each file is at most 3,000,000 bytes. The job slices at 1,500,000 (QUOTE_DESK_PART_BYTES),
+    because claude.ai refuses connector answers over an unpublished size.
   - `img/<name>`: this build's photo packs, the files desk-data rows point at as `images[].path`
     (`img/<name>`).
   - `quote-desk.html`: the page build_desk.py made for this build, kept for a manual publish.
@@ -75,15 +76,16 @@ Inputs are validated strictly. A path is never taken from the caller.
 ## The page
 
 - build_desk.py embeds the build it was made from as `const BUILD = {build_id, date, fingerprint,
-  made_at}`. A Mac build has no build.json, so it takes date and fingerprint from latest.json and
-  leaves build_id and made_at null.
+  built_at, made_at}`. A Mac build has no build.json, so it takes date, fingerprint and built_at from
+  latest.json and leaves build_id and made_at null.
 - On load, and when the tab comes back after 5 or more minutes away, the page calls `desk_build()`.
   It swaps in the cloud build in either case:
   - when cloud.date > BUILD.date;
-  - when the dates match, cloud.fingerprint != BUILD.fingerprint and cloud.made_at is after
-    BUILD.made_at (or BUILD.made_at is null). That is a top-up.
+  - when the dates match, cloud.fingerprint != BUILD.fingerprint, and cloud.built_at (the deck's own
+    build time, which a top-up renews) is after BUILD.built_at. That is a top-up.
 
-  The same deck rebuilt in the cloud never replaces the Mac's page, which can carry name repairs.
+  The same deck rebuilt in the cloud never replaces the Mac's page, which can carry name repairs. A
+  Mac-published top-up is never swapped back to an older cloud build. made_at is only shown.
 - Parts are fetched with callTool, at most 3 at a time. Any failure keeps the embedded cards.
 - A swapped-in build's photos come from desk_photo slices (`images[].path` gives the name, plus
   offset and bytes). The embedded build keeps fetching its own files.

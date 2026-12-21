@@ -14,6 +14,10 @@ George, 13 Nov 2026: a new link every time, never a reused one, generated only
 when he clicks a card and says yes. Fallback line when no market fits:
 "Trade on everything CS2 and VALORANT:".
 
+Since 21 Dec 2026 the page also pulls the newest cloud build of the desk through
+three read-only tools, desk_build, desk_part and desk_photo (docs/cloud-desk.md),
+so the desk no longer waits for George's Mac.
+
 Secrets come from Secret Manager as env vars (never in code or logs):
   POLYLINKS_KEY  (polymarket-link-key)   OPENAI_API_KEY (openai-api-key)
   PATH_TOKEN     (desk-links-path): the MCP endpoint is /mcp/<PATH_TOKEN>, so the
@@ -22,6 +26,7 @@ Secrets come from Secret Manager as env vars (never in code or logs):
 
 from __future__ import annotations
 
+import base64
 import json
 import logging
 import os
@@ -30,13 +35,15 @@ import threading
 import time
 import uuid
 from datetime import datetime, timezone
-from typing import Any
-from urllib.parse import urlsplit
+from typing import Annotated, Any
+from urllib.parse import quote, urlsplit
 
 import requests
 from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
-from mcp.types import ToolAnnotations
+from mcp.types import CallToolResult, TextContent, ToolAnnotations
+from pydantic import WithJsonSchema
 from starlette.requests import Request
 from starlette.responses import PlainTextResponse
 
@@ -508,8 +515,10 @@ def create_link(destination: str) -> dict:
 # ── MCP ───────────────────────────────────────────────────────────────────
 server = MCPServer(
     name="Quote Desk Links",
-    instructions="Two tools for the Quote Desk page: suggest_market picks the Polymarket market a "
-                 "quote card is about; mint_link makes a brand-new polymarket.com/r/ short link.",
+    instructions="Tools for the Quote Desk page: suggest_market picks the Polymarket market a "
+                 "quote card is about; mint_link makes a brand-new polymarket.com/r/ short link; "
+                 "desk_build, desk_part and desk_photo hand the page the newest cloud build of the "
+                 "desk (read only, with large answers meant for the page).",
 )
 
 
@@ -761,6 +770,227 @@ async def news_pick(request: Request):
     except Exception as exc:
         log.warning("news pick %s failed: %s", hit[1], type(exc).__name__)
         return JSONResponse({"error": "link failed", "toast": "Could not make the link, tap again"}, status_code=502)
+
+
+# ── The cloud desk: the newest build for the page (21 Dec 2026) ─────────────
+# George, 21 Dec 2026: the desk "must run regardless" of his Mac (that day it waited
+# until 13:16, when the Mac woke from a flat battery). The Cloud Run job
+# quote-desk-build writes every finished build to GCS and the Quote Desk page asks
+# these three read-only tools for the newest one when it is opened. The contract is
+# docs/cloud-desk.md:
+#
+#   gs://polymarketval-quote-state/desk/live.json         the current build, written last
+#   .../desk/builds/<build_id>/build.json                  the same object as live.json
+#   .../desk/builds/<build_id>/cards-<i>.json  (i < parts)  the desk-data rows, in order
+#   .../desk/builds/<build_id>/img/<name>     (packs)       the photo packs, read in slices
+#
+# Nothing else is read and no path comes from the caller: build_id must look like
+# 20261222-071503, part must be below its build.json's parts and name must be one of
+# its packs. Every failure is a ToolError with a short plain sentence, which the page
+# may show; the store's own replies never reach the caller.
+DESK_BUCKET = "polymarketval-quote-state"
+BUILD_ID = re.compile(r"[0-9]{8}-[0-9]{6}")                # fullmatch: ASCII digits, no newline
+PACK_FILE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")  # a bare file name, e.g. p1222-00.jpg
+PHOTO_MAX = 2_000_000    # bytes in one desk_photo slice
+BUILD_TTL = 300.0        # seconds a build's build.json is kept; a finished build never changes
+_builds: dict[str, tuple[float, dict]] = {}
+_blk = threading.Lock()
+_tls = threading.local()
+
+
+def _desk_session() -> requests.Session:
+    """One HTTP session per worker thread: a swapped-in build costs the page one
+    desk_photo call per photo, and those calls reuse their connections to GCS."""
+    s = getattr(_tls, "session", None)
+    if s is None:
+        s = _tls.session = requests.Session()
+    return s
+
+
+def _desk_read(path: str, headers: dict | None = None) -> requests.Response | None:
+    """One object of the bucket (a JSON API media download), or None when it does not exist."""
+    url = f"https://storage.googleapis.com/storage/v1/b/{DESK_BUCKET}/o/{quote(path, safe='')}"
+    try:
+        r = _desk_session().get(url, params={"alt": "media"}, timeout=30,
+                                headers={"Authorization": f"Bearer {_gcs_token()}", **(headers or {})})
+    except (requests.RequestException, KeyError, ValueError) as exc:
+        log.warning("desk read %s failed: %s", path, type(exc).__name__)
+        raise ToolError("the desk store did not answer, try again") from None
+    if r.status_code == 404:
+        return None
+    if r.status_code == 416:  # a range past the end: the pack is shorter than build.json says
+        raise ToolError("that photo pack is shorter than its build says")
+    if r.status_code not in (200, 206):
+        log.warning("desk read %s: HTTP %s", path, r.status_code)
+        raise ToolError("the desk store did not answer, try again")
+    return r
+
+
+def _desk_json(r: requests.Response, what: str) -> Any:
+    try:
+        return json.loads(r.content)
+    except ValueError:
+        raise ToolError(f"{what} is unreadable") from None
+
+
+def _whole(v: Any) -> bool:
+    return isinstance(v, int) and not isinstance(v, bool)
+
+
+def _build_id(v: Any) -> str:
+    if not isinstance(v, str) or not BUILD_ID.fullmatch(v):
+        raise ToolError("build_id must look like 20261222-071503")
+    return v
+
+
+def _build_index(build_id: str) -> dict:
+    """{"parts": n, "packs": {name: size}} from the build's build.json, kept BUILD_TTL seconds."""
+    now = time.monotonic()
+    with _blk:
+        hit = _builds.get(build_id)
+        if hit and now - hit[0] < BUILD_TTL:
+            return hit[1]
+    r = _desk_read(f"desk/builds/{build_id}/build.json")
+    if r is None:
+        raise ToolError(f"there is no desk build {build_id}")
+    b = _desk_json(r, f"build {build_id}")
+    ok = isinstance(b, dict) and b.get("build_id") == build_id and _whole(b.get("parts")) \
+        and b["parts"] >= 0 and isinstance(b.get("packs"), list)
+    sizes: dict[str, int] = {}
+    for p in b["packs"] if ok else []:
+        if not (isinstance(p, dict) and isinstance(p.get("name"), str) and PACK_FILE.fullmatch(p["name"])
+                and _whole(p.get("bytes")) and p["bytes"] >= 0):
+            ok = False
+            break
+        sizes[p["name"]] = p["bytes"]
+    if not ok:
+        log.warning("desk build %s: build.json does not match docs/cloud-desk.md", build_id)
+        raise ToolError(f"build {build_id} is unreadable")
+    index = {"parts": b["parts"], "packs": sizes}
+    with _blk:
+        for k in [k for k, (t, _) in _builds.items() if now - t >= BUILD_TTL]:
+            del _builds[k]
+        _builds[build_id] = (now, index)
+    return index
+
+
+def live_build() -> dict:
+    """desk/live.json as the build job wrote it, or {"build_id": None} before the first build."""
+    r = _desk_read("desk/live.json")
+    if r is None:
+        return {"build_id": None}
+    live = _desk_json(r, "the live build")
+    if not isinstance(live, dict) or not isinstance(live.get("build_id"), str) \
+            or not BUILD_ID.fullmatch(live["build_id"]):
+        log.warning("desk/live.json does not match docs/cloud-desk.md")
+        raise ToolError("the live build is unreadable")
+    return live
+
+
+def build_part(build_id: Any, part: Any) -> dict:
+    build_id = _build_id(build_id)
+    if not _whole(part) or part < 0:
+        raise ToolError("part must be a whole number, 0 or more")
+    n = _build_index(build_id)["parts"]
+    if part >= n:
+        raise ToolError(f"build {build_id} has parts 0 to {n - 1}" if n else f"build {build_id} has no parts")
+    r = _desk_read(f"desk/builds/{build_id}/cards-{part}.json")
+    if r is None:
+        raise ToolError(f"part {part} of build {build_id} is missing")
+    cards = _desk_json(r, f"part {part} of build {build_id}")
+    if not isinstance(cards, list):
+        raise ToolError(f"part {part} of build {build_id} is unreadable")
+    return {"build_id": build_id, "part": part, "cards": cards}
+
+
+CONTENT_RANGE = re.compile(r"bytes ([0-9]+)-([0-9]+)/([0-9]+|\*)")
+
+
+def photo_slice(build_id: Any, name: Any, offset: Any, nbytes: Any) -> dict:
+    """Bytes [offset, offset + nbytes) of one photo pack, through a ranged GCS read."""
+    build_id = _build_id(build_id)
+    if not isinstance(name, str) or not PACK_FILE.fullmatch(name):
+        raise ToolError("name must be a photo pack's file name, like p1222-00.jpg")
+    if not _whole(offset) or offset < 0:
+        raise ToolError("offset must be a whole number, 0 or more")
+    if not _whole(nbytes) or not 1 <= nbytes <= PHOTO_MAX:
+        raise ToolError(f"bytes must be a whole number from 1 to {PHOTO_MAX:,}")
+    size = _build_index(build_id)["packs"].get(name)
+    if size is None:
+        raise ToolError(f"build {build_id} has no photo pack by that name")
+    if offset + nbytes > size:
+        raise ToolError(f"that slice runs past the end of the pack ({size:,} bytes)")
+    r = _desk_read(f"desk/builds/{build_id}/img/{name}",
+                   {"Range": f"bytes={offset}-{offset + nbytes - 1}", "Accept-Encoding": "identity"})
+    if r is None:
+        raise ToolError(f"that photo pack is missing from build {build_id}")
+    data = r.content
+    if r.status_code == 206:
+        # The slice must start where asked, in a pack of the size build.json gives.
+        hit = CONTENT_RANGE.fullmatch((r.headers.get("Content-Range") or "").strip())
+        if not hit or int(hit[1]) != offset or (hit[3] != "*" and int(hit[3]) != size):
+            data = b""
+    elif len(data) == size:  # the store ignored the range and sent the whole pack
+        data = data[offset:offset + nbytes]
+    else:
+        data = b""
+    if len(data) != nbytes:
+        log.warning("desk photo %s/%s: got %d bytes for %d at %d", build_id, name, len(data), nbytes, offset)
+        raise ToolError("that photo pack does not match its build")
+    return {"build_id": build_id, "name": name, "offset": offset, "bytes": nbytes,
+            "data": base64.b64encode(data).decode("ascii")}
+
+
+def _reply(obj: dict) -> CallToolResult:
+    """The answer as one compact JSON text block and no structuredContent. The page
+    reads a call's payload, which is that block parsed (structuredContent would win if
+    it were there), so a 3 MB part or a 2 MB photo slice crosses the connector once
+    instead of twice; claude.ai refuses answers past its size limit (response_too_large)."""
+    try:
+        text = json.dumps(obj, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+    except ValueError:
+        raise ToolError("that part of the build is unreadable") from None
+    return CallToolResult(content=[TextContent(type="text", text=text)])
+
+
+# The page sends plain JSON. Arguments are typed for the schema only and checked in
+# the tools themselves, so "3", 3.0 and true are refused with a short sentence
+# instead of being coerced by pydantic.
+DeskBuildId = Annotated[Any, WithJsonSchema({"type": "string", "pattern": "^[0-9]{8}-[0-9]{6}$",
+                                             "description": "a build_id from desk_build, e.g. 20261222-071503"})]
+DeskPart = Annotated[Any, WithJsonSchema({"type": "integer", "minimum": 0,
+                                          "description": "0 to the build's parts - 1"})]
+DeskPack = Annotated[Any, WithJsonSchema({"type": "string",
+                                          "description": "a photo pack's file name, e.g. p1222-00.jpg: "
+                                                         "a card image's path without img/"})]
+DeskOffset = Annotated[Any, WithJsonSchema({"type": "integer", "minimum": 0,
+                                            "description": "where the slice starts in the pack"})]
+DeskBytes = Annotated[Any, WithJsonSchema({"type": "integer", "minimum": 1, "maximum": PHOTO_MAX,
+                                           "description": "how many bytes, 1 to 2,000,000"})]
+_DESK_HINTS = dict(read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=False)
+
+
+@server.tool(annotations=ToolAnnotations(title="Newest desk build", **_DESK_HINTS))
+def desk_build() -> CallToolResult:
+    """The newest finished cloud build of the Quote Desk: desk/live.json as the build job
+    wrote it ({build_id, date, deck_date, fingerprint, built_at, made_at, kind, since, new,
+    cards, youtube, parts, packs}), or {"build_id": null} when there is none yet."""
+    return _reply(live_build())
+
+
+@server.tool(annotations=ToolAnnotations(title="One part of a desk build", **_DESK_HINTS))
+def desk_part(build_id: DeskBuildId, part: DeskPart) -> CallToolResult:
+    """One slice of a build's cards (desk-data rows, in order): {build_id, part, cards}.
+    part runs from 0 to the build's parts - 1."""
+    return _reply(build_part(build_id, part))
+
+
+@server.tool(annotations=ToolAnnotations(title="Photo bytes from a desk build", **_DESK_HINTS))
+def desk_photo(build_id: DeskBuildId, name: DeskPack, offset: DeskOffset, bytes: DeskBytes) -> CallToolResult:
+    """Bytes [offset, offset + bytes) of one of a build's photo packs, as standard base64:
+    {build_id, name, offset, bytes, data}. A card image gives name (its path without
+    img/), offset and bytes; a slice is at most 2,000,000 bytes and stays inside the pack."""
+    return _reply(photo_slice(build_id, name, offset, bytes))
 
 
 @server.custom_route("/healthz", methods=["GET"])

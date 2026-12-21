@@ -332,6 +332,10 @@ article[data-used="true"] .quote{color:var(--ink-3)}
 #toast button{font:inherit;letter-spacing:inherit;text-transform:inherit;color:inherit;background:transparent;
   border:1px solid currentColor;border-radius:999px;padding:5px 12px;cursor:pointer}
 
+/* ── the cloud desk's one status line (21 Dec 2026) ── */
+.cloudline{margin:10px 0 0;font-size:11.5px;font-weight:500;line-height:1.45;color:var(--ink-3)}
+.cloudline[hidden]{display:none}
+
 @media (max-width:1024px){
   .pt-sidebar{position:static;width:auto;height:auto;flex-direction:row;align-items:center;
     gap:10px;border-right:0;border-bottom:1px solid rgba(255,255,255,.12);flex-wrap:wrap;
@@ -393,6 +397,7 @@ BODY = """
           <li><b class="tnum" id="t-vod">0</b> <span id="t-vod-label">vods live</span></li>
           <li id="t-used-li"><button type="button" id="t-used-btn" aria-controls="used"><b class="tnum" id="t-used">0</b> used</button></li>
         </ul>
+        <p class="cloudline" id="cloudline" role="status" hidden></p>
       </div>
     </div>
 
@@ -435,7 +440,12 @@ BODY = """
 const DESKS = __DATA__;
 let deskKey = "valorant";
 let CARDS = DESKS.valorant.cards;
-const DECK_DATE = "__DECKDATE__";
+let DECK_DATE = "__DECKDATE__";
+// The build these cards came from (docs/cloud-desk.md): {build_id, date, fingerprint, built_at,
+// made_at}. deskBuild is the one on the page now: the cloud check below can swap in a newer build,
+// and then cloudId names it.
+const BUILD = __BUILD__;
+let deskBuild = BUILD, cloudId = null;
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) =>
   ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -594,11 +604,20 @@ function withLink(t, line) {
     : base + "\\n\\n" + line;
 }
 const linkKey = (n) => "qd-link-" + DECK_DATE + "-" + n;
-function rememberLink(n, text) { try { localStorage.setItem(linkKey(n), text); } catch {} }
-function restoreLinks() {
+// ...and by card since the cloud desk (21 Dec 2026): a build swapped in from the cloud can number
+// the same card differently, so it reads and writes only this one, the deck's day plus the card key.
+const cardLinkKey = (c) => "qd-link-" + (deskBuild.date || DECK_DATE) + "-k-" + c.key;
+function rememberLink(n, text) {
+  try {
+    if (!cloudId) localStorage.setItem(linkKey(n), text);
+    const c = DESKS.valorant.cards.find((x) => x.n === n);
+    if (c && c.key) localStorage.setItem(cardLinkKey(c), text);
+  } catch {}
+}
+function restoreLinks(byNumber = true) {
   for (const c of DESKS.valorant.cards) {
     try {
-      const t = localStorage.getItem(linkKey(c.n));
+      const t = (c.key && localStorage.getItem(cardLinkKey(c))) || (byNumber ? localStorage.getItem(linkKey(c.n)) : null);
       // Links saved before the 13 Nov change still carry the scheme.
       if (t && !edits.has(c.n)) edits.set(c.n, t.replace(/https?:\\/\\/(?:www\\.)?(polymarket\\.com\\/r\\/)/g, "$1"));
     } catch {}
@@ -632,10 +651,12 @@ function linkPanel(c) {
   </div>`;
 }
 
-let mcpNs, mcpTried = false;
-async function linksApi() {
-  if (!mcpTried) { mcpTried = true; try { mcpNs = await window.claude?.use?.("mcp"); } catch { mcpNs = null; } }
-  return mcpNs;
+// Resolved once, and every caller waits for that one answer: the cloud check asks on load, so a
+// link clicked meanwhile must not read "no connector" before the answer is in. It can be null.
+let mcpAsk = null;
+function linksApi() {
+  if (!mcpAsk) mcpAsk = Promise.resolve().then(() => window.claude?.use?.("mcp")).then((ns) => ns || null, () => null);
+  return mcpAsk;
 }
 // Each code has its own fix; one catch-all banner would hide it.
 function linkError(e, writing) {
@@ -1238,6 +1259,7 @@ function packBlob(im) {
   return packCache.get(im.path);
 }
 function photoBlob(im) {
+  if (cloudImg.has(im)) return cloudPhoto(im, cloudImg.get(im));
   if (im.offset != null) {
     return packBlob(im).then((b) => (b && b !== "stale"
       ? b.slice(im.offset, im.offset + im.bytes, "image/jpeg") : b));
@@ -1255,7 +1277,13 @@ function prefetch(c) {
   return p;
 }
 
+// A copy in progress holds off a cloud swap, which renumbers cards (busy()).
+let inFlight = 0;
 async function grab(n, btn) {
+  inFlight++;
+  try { return await grabCard(n, btn); } finally { inFlight--; }
+}
+async function grabCard(n, btn) {
   const c = CARDS.find((x) => x.n === n);
   const label = btn.textContent;
   btn.disabled = true; btn.textContent = "Working";
@@ -1331,10 +1359,13 @@ document.addEventListener("click", async (e) => {
   const copyBtn = e.target.closest("button[data-copy]");
   if (copyBtn) {
     const n = Number(copyBtn.dataset.copy);
-    const ok = await copyText(n);
-    if (!ok) return toast("Selected — press copy, then Mark used");
-    const c = CARDS.find((x) => x.n === n);
-    return markUsed(c, "copy", textOf(c), "Text copied");
+    inFlight++;
+    try {
+      const ok = await copyText(n);
+      if (!ok) return toast("Selected — press copy, then Mark used");
+      const c = CARDS.find((x) => x.n === n);
+      return markUsed(c, "copy", textOf(c), "Text copied");
+    } finally { inFlight--; }
   }
   const markBtn = e.target.closest("button[data-mark]");
   if (markBtn) return markUsed(CARDS.find((x) => x.n === Number(markBtn.dataset.mark)), "manual");
@@ -1386,6 +1417,234 @@ try {
   if (t === "dark" || t === "light") document.documentElement.dataset.theme = t;
 } catch {}
 
+// ── the cloud desk (George, 21 Dec 2026: "it must run regardless") ─────────
+// docs/cloud-desk.md. A Cloud Run job builds the desk without the Mac, and Quote Desk Links serves
+// its newest build. When the page opens, and when it comes back into view 5 or more minutes after
+// the last check, it asks for that build and swaps it in when it is newer than the cards on the
+// page: a later deck, or a later top-up of the same deck. The same deck rebuilt in the cloud never
+// replaces the Mac's page, which can carry name repairs. Any failure keeps the cards the page has.
+// desk_photo takes 1..2,000,000 bytes a call, and claude.ai refuses connector answers over a size it
+// does not publish (the cloud job slices parts at 1.5 MB for it), so a slice is read 1,000,000 bytes
+// at a time: about 1.34 MB of base64 an answer.
+const CLOUD_EVERY = 5 * 60 * 1000, PART_CALLS = 3, SLICE_MAX = 2000000, SLICE_CALL = 1000000;
+const RECONNECT = "Reconnect " + LINKS + " in claude.ai Settings → Connectors to load the newest cards";
+const ALLOW = "Allow " + LINKS + " for this page to load the newest cards";
+const cloudImg = new WeakMap();   // a swapped-in card's photo -> the build it belongs to
+const cloudCache = new Map();
+const refused = new Set();        // builds whose cards did not look right: not fetched again
+let lastCheck = 0, checking = false, cloudSaid = "";
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+function cloudLine(msg) { const el = $("#cloudline"); el.textContent = msg || ""; el.hidden = !msg; }
+
+// One retry, and only for an error stamped retryable: after its retryAfterMs, else about 2s.
+async function deskCall(api, tool, args, opts) {
+  const call = () => (opts ? api.callTool(LINKS, tool, args, opts) : api.callTool(LINKS, tool, args));
+  try { return await call(); }
+  catch (e) {
+    if (!e || e.retryable !== true) throw e;
+    const ms = Number(e.retryAfterMs);
+    await pause(Number.isFinite(ms) && ms >= 0 ? Math.min(ms, 60000) : 2000);
+    return call();
+  }
+}
+
+// The contract's rule: a later deck date; or the same date, a new fingerprint, and a deck built
+// later than the one on the page (built_at, which a top-up moves on). So a top-up the Mac published
+// is never swapped back to an older cloud morning build. Anything else keeps the cards. made_at is
+// only shown in the status line.
+const isDay = (s) => typeof s === "string" && /^\\d{4}-\\d{2}-\\d{2}$/.test(s);
+function newer(cloud, cur) {
+  if (!isDay(cloud.date) || !isDay(cur.date)) return false;
+  if (cloud.date !== cur.date) return cloud.date > cur.date;
+  if (typeof cloud.fingerprint !== "string" || !cloud.fingerprint || cloud.fingerprint === cur.fingerprint) return false;
+  return Date.parse(cloud.built_at) > Date.parse(cur.built_at);   // NaN (either unknown) keeps the cards
+}
+
+// A row the page can show: the fields render() reads, and no link a card could carry that is not https.
+const httpsOr = (u) => u == null || u === "" || (typeof u === "string" && /^https:\\/\\//.test(u));
+const THUMB = /^data:image\\/[a-z+.-]+;base64,[A-Za-z0-9+\\/=]*$/i;
+const photoLike = (im) => !!im && typeof im === "object" && typeof im.path === "string"
+  && /^img\\/[A-Za-z0-9._-]+$/.test(im.path) && httpsOr(im.source);
+function cardLike(c) {
+  return !!c && typeof c === "object" && !Array.isArray(c) && Number.isInteger(c.n) && c.n > 0
+    && typeof c.text === "string" && c.text.trim() !== "" && typeof c.speaker === "string"
+    && Array.isArray(c.notes) && (c.key == null || typeof c.key === "string")
+    && (c.thumbs == null || (Array.isArray(c.thumbs) && c.thumbs.every((t) => typeof t === "string" && THUMB.test(t))))
+    && (c.images == null || (Array.isArray(c.images) && c.images.every(photoLike)))
+    && httpsOr(c.vod) && httpsOr(c.link) && (c.market == null || (typeof c.market === "object" && httpsOr(c.market.url)));
+}
+function cardsProblem(rows, cloud) {
+  if (!rows.length) return "the build has no cards";
+  if (Number.isInteger(cloud.cards) && rows.length !== cloud.cards) return rows.length + " of " + cloud.cards + " cards arrived";
+  const seen = new Set();
+  for (let i = 0; i < rows.length; i++) {
+    if (!cardLike(rows[i])) return "row " + i + " does not look like a card";
+    if (seen.has(rows[i].n)) return "two cards are numbered " + rows[i].n;
+    seen.add(rows[i].n);
+  }
+  return "";
+}
+
+// Every part, at most PART_CALLS at a time, in order. One that does not arrive fails them all.
+async function fetchParts(api, cloud) {
+  const n = cloud.parts;
+  if (!Number.isInteger(n) || n < 1 || n > 100) throw { code: "bad_build", message: "parts: " + n };
+  const got = new Array(n);
+  let next = 0, failed = false;
+  const lane = async () => {
+    while (!failed && next < n) {
+      const i = next++;
+      try {
+        const p = ((await deskCall(api, "desk_part", { build_id: cloud.build_id, part: i })) || {}).payload;
+        if (!p || p.build_id !== cloud.build_id || p.part !== i || !Array.isArray(p.cards))
+          throw { code: "bad_part", message: "part " + i + " is not part " + i + " of " + cloud.build_id };
+        got[i] = p.cards;
+      } catch (e) { failed = true; throw e; }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(PART_CALLS, n) }, lane));
+  if (got.some((x) => !Array.isArray(x))) throw { code: "bad_build", message: "a part is missing" };
+  return [].concat(...got);
+}
+
+// A swapped-in build's photos are slices of its packs (images[].path is "img/<pack>"), read through
+// desk_photo, SLICE_CALL bytes a call (a card photo is about 300-500 KB, so one call). A photo kept
+// whole (no offset) is read in one call, and only when it is 2,000,000 bytes or less; otherwise it
+// is unavailable.
+function cloudPhoto(im, id) {
+  const name = im.path.slice(4), whole = im.offset == null;
+  const at = whole ? 0 : im.offset, size = im.bytes;
+  if (!Number.isInteger(size) || size < 1 || !Number.isInteger(at) || at < 0 || (whole && size > SLICE_MAX))
+    return Promise.resolve(null);
+  const k = id + "/" + name + "/" + at + "/" + size;
+  if (!cloudCache.has(k)) {
+    const p = (async () => {
+      const api = await linksApi();
+      if (!api) return null;
+      const pieces = [];
+      const step = whole ? size : SLICE_CALL;
+      for (let from = at; from < at + size; from += step) {
+        const want = Math.min(step, at + size - from);
+        const r = ((await deskCall(api, "desk_photo", { build_id: id, name, offset: from, bytes: want })) || {}).payload;
+        if (!r || r.build_id !== id || r.name !== name || r.offset !== from || r.bytes !== want || typeof r.data !== "string") return null;
+        const bin = atob(r.data);
+        if (bin.length !== want) return null;
+        const u8 = new Uint8Array(want);
+        for (let i = 0; i < want; i++) u8[i] = bin.charCodeAt(i);
+        pieces.push(u8);
+      }
+      return new Blob(pieces, { type: "image/jpeg" });
+    })().catch((e) => { console.warn("Quote Desk: photo " + name + " did not come through the cloud", e); return null; });
+    cloudCache.set(k, p);
+    p.then((b) => { if (!b) cloudCache.delete(k); });   // a later click asks again
+  }
+  return cloudCache.get(k);
+}
+
+// Never swap under George's hands: an edit, an open link request, or a copy that is still running
+// would land on another card once the numbers change.
+function busy() {
+  return inFlight > 0 || !!document.querySelector('.quote[contenteditable="true"]')
+    || [...linkUI.values()].some((u) => u && (u.status === "loading" || u.status === "minting"));
+}
+const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September",
+  "October", "November", "December"];
+function deckDay(iso) {   // "Monday 22 December 2026", as refresh.py writes deck_date.txt
+  const d = new Date(iso + "T12:00:00Z");
+  return DAYS[d.getUTCDay()] + " " + d.getUTCDate() + " " + MONTHS[d.getUTCMonth()] + " " + d.getUTCFullYear();
+}
+function madeAt(iso) {
+  const d = new Date(iso);
+  if (typeof iso !== "string" || isNaN(d)) return "";
+  const hm = d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+  return d.toDateString() === new Date().toDateString() ? hm
+    : d.toLocaleDateString("en-GB", { day: "numeric", month: "short" }) + " " + hm;
+}
+
+function swapIn(cloud, rows) {
+  const was = { rows: DESKS.valorant.cards, cards: CARDS, date: DECK_DATE, build: deskBuild, id: cloudId,
+                edits: new Map(edits), panels: new Map(linkUI), who: state.who };
+  try {
+    // Edits, open link panels and added next lines follow their card by key: two builds of one deck
+    // can number a card differently (carried and top-up cards are numbered on the day).
+    const byKey = new Map(rows.filter((c) => c.key).map((c) => [c.key, c]));
+    const keep = [];
+    for (const c of was.rows) {
+      const to = c.key ? byKey.get(c.key) : null;
+      if (to) keep.push([to, edits.get(c.n), linkUI.get(c.n), c._afterAdded]);
+      edits.delete(c.n); linkUI.delete(c.n);
+    }
+    for (const [to, text, ui, after] of keep) {
+      if (text != null) edits.set(to.n, text);
+      if (ui) linkUI.set(to.n, ui);
+      if (after) to._afterAdded = true;
+    }
+    for (const c of rows) for (const im of c.images || []) cloudImg.set(im, cloud.build_id);
+    DESKS.valorant.cards = rows;
+    if (deskKey === "valorant") {
+      CARDS = rows;
+      if (state.who && !rows.some((c) => c.speaker === state.who)) state.who = "";
+    }
+    DECK_DATE = typeof cloud.deck_date === "string" && cloud.deck_date.trim() ? cloud.deck_date.trim() : deckDay(cloud.date);
+    const str = (v) => (typeof v === "string" && v ? v : null);
+    deskBuild = { build_id: cloud.build_id, date: cloud.date, fingerprint: cloud.fingerprint,
+                  built_at: str(cloud.built_at), made_at: str(cloud.made_at) };
+    cloudId = cloud.build_id;
+    cardTri.clear(); blobCache.clear();
+    restoreLinks(false);
+    $("#synced").textContent = "Built " + DECK_DATE;
+    tallies(); render();
+  } catch (e) {
+    refused.add(cloud.build_id);
+    DESKS.valorant.cards = was.rows; CARDS = was.cards; DECK_DATE = was.date;
+    deskBuild = was.build; cloudId = was.id; state.who = was.who;
+    edits.clear(); for (const [k, v] of was.edits) edits.set(k, v);
+    linkUI.clear(); for (const [k, v] of was.panels) linkUI.set(k, v);
+    cardTri.clear(); blobCache.clear();
+    $("#synced").textContent = "Built " + DECK_DATE;
+    try { tallies(); render(); } catch {}
+    throw e;
+  }
+  const at = madeAt(cloud.made_at);
+  cloudSaid = "Updated from the cloud" + (at ? " · " + at : "");
+  cloudLine(cloudSaid);
+}
+
+async function checkCloud() {
+  if (checking) return;
+  checking = true;
+  lastCheck = Date.now();
+  try {
+    const api = await linksApi();
+    if (!api) return;   // this view has no connector access: the page as published
+    const cloud = ((await deskCall(api, "desk_build", {}, { cache: false })) || {}).payload;
+    if (!cloud || typeof cloud !== "object" || cloud.build_id == null) return cloudLine(cloudSaid);
+    if (!/^\\d{8}-\\d{6}$/.test(String(cloud.build_id))) throw { code: "bad_build", message: "build_id " + cloud.build_id };
+    if (cloud.build_id === deskBuild.build_id || refused.has(cloud.build_id) || !newer(cloud, deskBuild))
+      return cloudLine(cloudSaid);
+    cloudLine("Loading the newest cards from the cloud…");
+    const rows = await fetchParts(api, cloud);
+    const why = cardsProblem(rows, cloud);
+    if (why) { refused.add(cloud.build_id); throw { code: "bad_build", message: why }; }
+    while (busy()) await pause(1000);
+    swapIn(cloud, rows);
+  } catch (e) {
+    const code = (e && e.code) || "";
+    if (code === "needs_reauth" || code === "server_not_connected") cloudLine(RECONNECT);
+    else if (code === "not_in_manifest") cloudLine(ALLOW);
+    else {
+      cloudLine(cloudSaid);
+      console.warn("Quote Desk: kept the cards on the page (" + (code || "error") + ")", (e && e.message) || e);
+    }
+  } finally {
+    checking = false;
+  }
+}
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible" && Date.now() - lastCheck >= CLOUD_EVERY) checkCloud();
+});
+
 document.body.dataset.notes = "off";
 restoreLinks();
 const wanted = (location.hash || "").slice(1);
@@ -1393,6 +1652,7 @@ if (DESKS[wanted] && DESKS[wanted].cards.length) { deskKey = wanted; CARDS = DES
 tallies();
 render();
 startUsed();
+checkCloud();
 // The viewer can hand the page its #hash after the first paint.
 window.addEventListener("hashchange", () => {
   const k = (location.hash || "").slice(1);
@@ -1400,6 +1660,35 @@ window.addEventListener("hashchange", () => {
 });
 </script>
 """
+
+
+BUILD_FIELDS = ("build_id", "date", "fingerprint", "built_at", "made_at")
+
+
+def build_info(home: Path = SP) -> dict:
+    """The build this page is made from, embedded as the page's BUILD (docs/cloud-desk.md).
+
+    The cloud job writes build.json (live.json's object) into the board home before it builds the
+    page. A Mac build has none, so the deck's date, fingerprint and built_at come from latest.json
+    and build_id and made_at stay null. The page swaps in a newer cloud build by comparing its date,
+    fingerprint and built_at with these; made_at is only shown."""
+    path = home / "build.json"
+    made = None
+    if path.exists():
+        try:
+            made = json.loads(path.read_text())
+        except (OSError, ValueError) as exc:
+            print(f"  build.json unreadable ({exc}); the page takes its build from latest.json")
+        if not isinstance(made, dict):
+            made = None
+    if made is None:
+        try:
+            latest = json.loads((home / "latest.json").read_text())
+        except (OSError, ValueError):
+            latest = {}
+        latest = latest if isinstance(latest, dict) else {}
+        made = {k: latest.get(k) for k in ("date", "fingerprint", "built_at")}
+    return {k: made[k] if isinstance(made.get(k), str) and made[k] else None for k in BUILD_FIELDS}
 
 
 def build() -> None:
@@ -1419,7 +1708,10 @@ def build() -> None:
                 desks[desk["key"]] = {"label": desk["label"], "cards": desk["cards"]}
     OUT.parent.mkdir(parents=True, exist_ok=True)
     deck_date = DECK_DATE
-    page = HEAD + BODY.replace("__DATA__", json.dumps(desks, separators=(",", ":"))) \
+    # Before the card data goes in, so no card text can ever be read as the placeholder.
+    made = json.dumps(build_info(SP), separators=(",", ":")).replace("<", "\\u003c")
+    page = HEAD + BODY.replace("__BUILD__", made) \
+                      .replace("__DATA__", json.dumps(desks, separators=(",", ":"))) \
                       .replace("__DECKDATE__", deck_date) \
                       .replace("__BUILT__", deck_date)
     OUT.write_text(page)
