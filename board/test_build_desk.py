@@ -51,28 +51,29 @@ def embedded(page: str) -> dict:
 
 def test_a_mac_page_takes_the_deck_from_latest_json(home, monkeypatch):
     page = built_page(home, monkeypatch)
-    assert embedded(page) == {"build_id": None, "date": "2026-12-21",
-                              "fingerprint": "dec21.html:196088479:174fc4", "made_at": None}
+    assert embedded(page) == {"build_id": None, "date": "2026-12-21", "fingerprint": "dec21.html:196088479:174fc4",
+                              "built_at": "2026-12-21T05:30:20+00:00", "made_at": None}
     assert "__BUILD__" not in page
 
 
 def test_a_cloud_page_takes_its_build_from_build_json(home, monkeypatch):
     (home / "build.json").write_text(json.dumps(CLOUD))
-    # build.json wins over latest.json, and only its four fields ride along (no parts, packs, cards).
+    # build.json wins over latest.json, and only its five fields ride along (no parts, packs, cards).
     assert embedded(built_page(home, monkeypatch)) == {
         "build_id": "20261222-071503", "date": "2026-12-22", "fingerprint": "dec22.html:1:bbb",
-        "made_at": "2026-12-22T07:15:03Z"}
+        "built_at": "2026-12-22T05:30:00+00:00", "made_at": "2026-12-22T07:15:03Z"}
 
 
 def test_a_page_with_neither_file_does_not_know_its_build(home, monkeypatch):
     (home / "latest.json").unlink()
     assert embedded(built_page(home, monkeypatch)) == {
-        "build_id": None, "date": None, "fingerprint": None, "made_at": None}
+        "build_id": None, "date": None, "fingerprint": None, "built_at": None, "made_at": None}
 
 
 def test_an_unreadable_build_json_falls_back_to_latest_json(home, monkeypatch, capsys):
     (home / "build.json").write_text('{"build_id": "2026')
-    assert embedded(built_page(home, monkeypatch))["date"] == "2026-12-21"
+    got = embedded(built_page(home, monkeypatch))
+    assert got["date"] == "2026-12-21" and got["built_at"] == "2026-12-21T05:30:20+00:00" and got["build_id"] is None
     assert "build.json unreadable" in capsys.readouterr().out
 
 

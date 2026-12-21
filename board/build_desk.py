@@ -441,8 +441,9 @@ const DESKS = __DATA__;
 let deskKey = "valorant";
 let CARDS = DESKS.valorant.cards;
 let DECK_DATE = "__DECKDATE__";
-// The build these cards came from (docs/cloud-desk.md). deskBuild is the one on the page now: the
-// cloud check below can swap in a newer build, and then cloudId names it.
+// The build these cards came from (docs/cloud-desk.md): {build_id, date, fingerprint, built_at,
+// made_at}. deskBuild is the one on the page now: the cloud check below can swap in a newer build,
+// and then cloudId names it.
 const BUILD = __BUILD__;
 let deskBuild = BUILD, cloudId = null;
 const $ = (s) => document.querySelector(s);
@@ -1420,9 +1421,8 @@ try {
 // docs/cloud-desk.md. A Cloud Run job builds the desk without the Mac, and Quote Desk Links serves
 // its newest build. When the page opens, and when it comes back into view 5 or more minutes after
 // the last check, it asks for that build and swaps it in when it is newer than the cards on the
-// page: a later deck, or the same deck topped up in the cloud after this page was made. The same
-// deck rebuilt in the cloud never replaces the Mac's page, which can carry name repairs. Any
-// failure keeps the cards the page has.
+// page: a later deck, or a later top-up of the same deck. The same deck rebuilt in the cloud never
+// replaces the Mac's page, which can carry name repairs. Any failure keeps the cards the page has.
 const CLOUD_EVERY = 5 * 60 * 1000, PART_CALLS = 3, SLICE_MAX = 2000000;
 const RECONNECT = "Reconnect " + LINKS + " in claude.ai Settings → Connectors to load the newest cards";
 const ALLOW = "Allow " + LINKS + " for this page to load the newest cards";
@@ -1445,15 +1445,16 @@ async function deskCall(api, tool, args, opts) {
   }
 }
 
-// The contract's rule: a later deck date; or the same date, a new fingerprint, and made after the
-// build on the page (a Mac page has no made_at).
+// The contract's rule: a later deck date; or the same date, a new fingerprint, and a deck built
+// later than the one on the page (built_at, which a top-up moves on). So a top-up the Mac published
+// is never swapped back to an older cloud morning build. Anything else keeps the cards. made_at is
+// only shown in the status line.
 const isDay = (s) => typeof s === "string" && /^\\d{4}-\\d{2}-\\d{2}$/.test(s);
 function newer(cloud, cur) {
-  if (!isDay(cloud.date)) return false;
-  const mine = isDay(cur.date) ? cur.date : "";
-  if (cloud.date !== mine) return cloud.date > mine;
+  if (!isDay(cloud.date) || !isDay(cur.date)) return false;
+  if (cloud.date !== cur.date) return cloud.date > cur.date;
   if (typeof cloud.fingerprint !== "string" || !cloud.fingerprint || cloud.fingerprint === cur.fingerprint) return false;
-  return cur.made_at == null || Date.parse(cloud.made_at) > Date.parse(cur.made_at);
+  return Date.parse(cloud.built_at) > Date.parse(cur.built_at);   // NaN (either unknown) keeps the cards
 }
 
 // A row the page can show: the fields render() reads, and no link a card could carry that is not https.
@@ -1581,8 +1582,9 @@ function swapIn(cloud, rows) {
       if (state.who && !rows.some((c) => c.speaker === state.who)) state.who = "";
     }
     DECK_DATE = typeof cloud.deck_date === "string" && cloud.deck_date.trim() ? cloud.deck_date.trim() : deckDay(cloud.date);
+    const str = (v) => (typeof v === "string" && v ? v : null);
     deskBuild = { build_id: cloud.build_id, date: cloud.date, fingerprint: cloud.fingerprint,
-                  made_at: typeof cloud.made_at === "string" ? cloud.made_at : null };
+                  built_at: str(cloud.built_at), made_at: str(cloud.made_at) };
     cloudId = cloud.build_id;
     cardTri.clear(); blobCache.clear();
     restoreLinks(false);
@@ -1655,15 +1657,16 @@ window.addEventListener("hashchange", () => {
 """
 
 
-BUILD_FIELDS = ("build_id", "date", "fingerprint", "made_at")
+BUILD_FIELDS = ("build_id", "date", "fingerprint", "built_at", "made_at")
 
 
 def build_info(home: Path = SP) -> dict:
     """The build this page is made from, embedded as the page's BUILD (docs/cloud-desk.md).
 
     The cloud job writes build.json (live.json's object) into the board home before it builds the
-    page. A Mac build has none, so the deck's date and fingerprint come from latest.json and
-    build_id and made_at stay null. The page swaps in a newer cloud build by comparing with this."""
+    page. A Mac build has none, so the deck's date, fingerprint and built_at come from latest.json
+    and build_id and made_at stay null. The page swaps in a newer cloud build by comparing its date,
+    fingerprint and built_at with these; made_at is only shown."""
     path = home / "build.json"
     made = None
     if path.exists():
@@ -1679,7 +1682,7 @@ def build_info(home: Path = SP) -> dict:
         except (OSError, ValueError):
             latest = {}
         latest = latest if isinstance(latest, dict) else {}
-        made = {"date": latest.get("date"), "fingerprint": latest.get("fingerprint")}
+        made = {k: latest.get(k) for k in ("date", "fingerprint", "built_at")}
     return {k: made[k] if isinstance(made.get(k), str) and made[k] else None for k in BUILD_FIELDS}
 
 
