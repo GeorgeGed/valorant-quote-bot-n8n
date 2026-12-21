@@ -652,3 +652,20 @@ def test_kept_cards_previews_shrink_before_any_is_left_off(board, monkeypatch, c
     assert [r["id"] for r in rows] == ["id-todayaaaaaa", "k0", "k1", "k2"]
     assert len(json.dumps(rows[1:])) < full // 2
     assert "shrank 6 thumbnails of carried cards" in capsys.readouterr().out
+
+
+def test_a_topup_youtube_or_x_card_keeps_its_upload_window(board, monkeypatch):
+    # The top-up's own morning is one day; a YouTube or X card it added still has its days from upload.
+    post = _deck_card(2, "xpost", '"we were never going to win that map and everybody knew it"', X + "2133696984221643218")
+    post["uploaded"] = "2026-12-20"
+    _evening_topup(board, monkeypatch, [post])
+    assert json.loads((board / "carry" / "xpost.json").read_text())["topupDay"] == "2026-12-20"
+    last = 20 + refresh.YT_DAYS - 1          # beyond the top-up's one morning
+    assert last > 21
+    for day in range(21, last + 1):
+        clear_img(board)
+        carried = refresh.with_carry([], DEC(day))
+        assert [r["id"] for r in carried] == ["xpost"], day
+        assert "X cards stay up" in carried[0]["notes"][-1]
+    clear_img(board)
+    assert refresh.with_carry([], DEC(last + 1)) == []
