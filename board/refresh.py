@@ -91,13 +91,25 @@ def deck_cards(html: str) -> list[dict]:
     return json.loads(html[start:i + 1].replace("<\\/", "</"), strict=False)
 
 
+def twitch_app() -> tuple[str, str]:
+    """The Twitch app's client id and secret.
+
+    The cloud desk job (board/cloud_desk.py, 21 Dec 2026) has no gcloud; Cloud Run hands it the
+    same two Secret Manager secrets as TWITCH_CLIENT_ID and TWITCH_CLIENT_SECRET. On the Mac they
+    are unset and gcloud reads the secrets, as before."""
+    cid, sec = os.environ.get("TWITCH_CLIENT_ID", "").strip(), os.environ.get("TWITCH_CLIENT_SECRET", "").strip()
+    if cid and sec:
+        return cid, sec
+    secret = lambda n: subprocess.run(
+        ["gcloud", "secrets", "versions", "access", "latest", f"--secret={n}"],
+        capture_output=True, text=True, check=True, timeout=30).stdout.strip()
+    return secret("twitch-client-id"), secret("twitch-client-secret")
+
+
 def live_twitch(vods: set[str]) -> set[str] | None:
     """Which Twitch VOD ids still exist, or None if the check could not run."""
     try:
-        secret = lambda n: subprocess.run(
-            ["gcloud", "secrets", "versions", "access", "latest", f"--secret={n}"],
-            capture_output=True, text=True, check=True, timeout=30).stdout.strip()
-        cid, sec = secret("twitch-client-id"), secret("twitch-client-secret")
+        cid, sec = twitch_app()
         body = urllib.parse.urlencode({"client_id": cid, "client_secret": sec, "grant_type": "client_credentials"}).encode()
         tok = json.load(urllib.request.urlopen(urllib.request.Request("https://id.twitch.tv/oauth2/token", data=body), timeout=30))["access_token"]
         alive: set[str] = set()
@@ -711,6 +723,9 @@ def politics(folder: Path = POLITICS, first: int = 1001) -> list[dict]:
 # card shows the next stretch of speech under it, and he can add it in one click.
 STATE_WORK = "gs://polymarketval-quote-state/work"
 TRANSCRIPTS = HOME / "transcripts"
+# The cloud desk job (board/cloud_desk.py) has no gcloud but mounts the state bucket (gcsfuse) here,
+# so it reads <dir>/work/n-*.json as plain files. Unset on the Mac: gcloud lists and copies them.
+STATE_DIR = os.environ.get("QUOTE_BOARD_STATE_DIR", "").strip()
 
 
 def _toks(text: str) -> list[str]:
@@ -726,10 +741,13 @@ def _vod_key(vod: str) -> str:
 
 
 def _transcript_paths() -> dict[str, str]:
-    out = subprocess.run(["gcloud", "storage", "ls", f"{STATE_WORK}/n-*.json"],
-                         capture_output=True, text=True, timeout=max(1.0, min(180, refresh_left() - 60))).stdout
+    if STATE_DIR:
+        urls = [str(p) for p in sorted((Path(STATE_DIR) / "work").glob("n-*.json"))]
+    else:
+        urls = subprocess.run(["gcloud", "storage", "ls", f"{STATE_WORK}/n-*.json"], capture_output=True, text=True,
+                              timeout=max(1.0, min(180, refresh_left() - 60))).stdout.split()
     paths = {}
-    for url in out.split():
+    for url in urls:
         name = url.rsplit("/", 1)[-1][2:-5]            # n-<login>-<vod>.json, n-clip-<id>.json
         paths[name if name.startswith("clip-") else name.rsplit("-", 1)[-1]] = url
     return paths
@@ -803,11 +821,14 @@ def follow_ups(rows: list[dict]) -> int:
                     continue
                 part = local.with_suffix(".part")
                 try:
-                    subprocess.run(["gcloud", "storage", "cp", paths[key], str(part)],
-                                   capture_output=True, timeout=min(120, left))
+                    if paths[key].startswith("gs://"):
+                        subprocess.run(["gcloud", "storage", "cp", paths[key], str(part)],
+                                       capture_output=True, timeout=min(120, left))
+                    else:   # a file on the state bucket's mount (QUOTE_BOARD_STATE_DIR)
+                        shutil.copyfile(paths[key], part)
                     if part.exists():
                         part.replace(local)
-                except subprocess.TimeoutExpired:
+                except (subprocess.TimeoutExpired, OSError):
                     part.unlink(missing_ok=True)
             try:
                 cache[key] = json.loads(local.read_text()).get("words") or []
