@@ -565,6 +565,7 @@ def test_a_topup_card_comes_back_the_next_morning_only(board, monkeypatch, capsy
     assert [r["id"] for r in new] == ["late"]
     kept = json.loads((board / "carry" / "late.json").read_text())
     assert kept["topupDay"] == "2026-12-20" and kept["topupSince"] == "07:48" and "added" not in kept
+    assert not (board / "carry" / "a.json").exists()   # the morning's own card is not kept
     # 21 Dec, 07:05: the morning build starts from a clean photo folder and a deck without the card.
     clear_img(board)
     today = [row(board, 1, "mornaaaaaaa", "2026-12-21")]
