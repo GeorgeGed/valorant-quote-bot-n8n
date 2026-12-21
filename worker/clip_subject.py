@@ -742,3 +742,238 @@ def _verify(subject: Subject, real_name: str = "") -> Subject:
     if not subject.team and person.team:
         subject.team = person.team
     return subject
+
+
+# ----------------------------------------------------------------- X posts ----
+# George, 21 Dec 2026: yes to X videos (worker/x_inbox.py copies the VAL Board's). A post is not a
+# clip title. A clip channel writes "<Name> On <topic>" to mean the man is talking; a league or
+# team account writes the same shapes about a PLAY: "NIZ gets the 1V4 clutch to close out the half",
+# "Laz gets the kill onto Swifty", "Three kills for @ptcishere_". Read with the title rules above,
+# 23 of the 801 video posts the board held for 16-20 Dec named a speaker, and 18 of the 23 were
+# wrong: plays, quote-posts ("Quoting @TrickVAL on ..."), and @nAts__ss read as nAts's YouTube
+# channel. So in a post only SPEECH names a speaker:
+#
+#   "lukxo on SEN canezerra: \"Makes sense...\""     a quoted line given to one name
+#   "\"...\" - @TenZ"                                  the same, after the quote
+#   "@valynfps finally said the thing"                 a verb of speaking (never gets/takes/picks)
+#   "A quick chat with our new IGL, @xavi8k_ !"        a chat, interview or sit-down with one name
+#   "Hear from @TenZ after the win"
+#   "🗣️🗣️ @ToozyVAL 🗣️🗣️"                            a speaking emoji and one name, nothing else
+#   "🎙️ @TenZ on the new map"                          "on" counts only beside a speaking emoji
+#
+# Each name must be a person: a roster handle, or an @account the VAL Board lists as that player's
+# (config/x_accounts.json, George's own list). A listed account whose player the quote roster lacks
+# is kept with the roster's "verify the speaker" note, as a YouTube title's name is: the cloud's
+# roster has no xavi8k or Autumn, and RRQ's chats with both were two of the five days' six. Words in
+# front of the name must be a team, a role or "our": "FIFTY FIFTY's Athena talks about her agents" is
+# a singer, not the roster's Athena. Two speakers named is nobody, and so is a post that labels two
+# voices ("lukxo: ..." then "shaW: ..."), and team voice comms, podcasts, pressers and watch parties.
+# The ACCOUNT is the speaker only when it is a player's own (x_accounts) and the post says the video
+# is him talking (🎙️, "me explaining", Q&A); a pro's own clip of a play carries the casters.
+_X_ACCOUNTS_PATH = Path(__file__).resolve().parent.parent / "config" / "x_accounts.json"
+_X_LINK = re.compile(r"https?://\S+")
+_X_QUOTING = re.compile(r"\bQuoting\s+@\w+\s+on\s+\d{4}-\d{2}-\d{2}\b.*$", re.S)
+_X_HASHTAG = re.compile(r"#\w+")
+_X_SPEECH_EMOJI = re.compile("[\U0001F399\U0001F5E3\U0001F3A4\U0001F4AC]")
+_X_EMOJI = re.compile("[\U0001F000-\U0001FAFF\u2600-\u27BF\u2B00-\u2BFF\uFE0F\u200D\u20E3]+")
+_X_POSSESSIVE = re.compile(r"(?<=\w)['\u2019]s\b", re.I)
+_X_MENTION = re.compile(r"@([A-Za-z0-9_]{1,15})\b")
+_X_NAME = r"[\w.\-]{2,24}"
+_X_ADVERB = r"(?:(?:finally|just|really|actually|officially|now|also|then|openly|candidly|briefly)\s+)?"
+_X_VERB = (
+    r"(?:says?|said|saying|talks?|talked|talking|speaks?|spoke|speaking|explains?|explained|"
+    r"explaining|discuss(?:es|ed|ing)?|reflects?|reflected|reflecting|opens?\s+up|opened\s+up|"
+    r"breaks?\s+down|broke\s+down|weighs?\s+in|answers?|answered|answering|responds?|responded|"
+    r"reacts?|reacted|reacting|tells?|told|recalls?|recalled|admits?|admitted|reveals?|revealed|"
+    r"shares?\s+(?:his|her|their|some|a\s+few)?\s*(?:thoughts|take|story|experience|journey|"
+    r"opinion|views?|feelings)|gives?\s+(?:his|her|their|an?)?\s*(?:thoughts|take|opinion|"
+    r"verdict|honest\s+\w+|update|message)|thoughts\s+on|opinions?\s+on|take\s+on|"
+    r"reactions?\s+to|message\s+to|interview)\b")
+_X_HEAD = r"(?P<head>(?:[\w.\-]+[\s,]+){0,4}?" + _X_NAME + r")"
+_X_VERB_LINE = re.compile(r"^\W*" + _X_HEAD + r"\s+" + _X_ADVERB + _X_VERB, re.I)
+_X_ON_LINE = re.compile(r"^\W*" + _X_HEAD + r"\s+on\b", re.I)
+_X_COLON = re.compile(r'^[^\w@"\n]*(?P<head>[^:"\n]{2,80}?)[ \t]*:[ \t]*\n*[ \t]*"', re.M)
+_X_TRAILING = re.compile(r'"\s*[-\u2013\u2014~]+\s*(?P<head>@?' + _X_NAME + r"(?:\s+" + _X_NAME + r")?)")
+_X_END_MENTION = re.compile(r'"\s*(?P<head>@[A-Za-z0-9_]{2,15})\s*$')
+_X_WITH = re.compile(
+    r"\b(?:chat(?:ting)?|chats|interview(?:ed|ing)?|conversation|sit-?down|catch(?:ing)?[\s-]*up|"
+    r"q\s*&\s*a|a\s+(?:few\s+)?words?|words|minutes?|sat\s+down|sits?\s+down|spoke|spoken|"
+    r"speaking|talked|talking)\s+with\s+(?P<tail>[^.!?\n]{2,80})", re.I)
+_X_FROM = re.compile(r"\b(?:hear|hearing|listen|listening)\s+(?:from|to)\s+(?P<tail>[^.!?\n]{2,80})", re.I)
+_X_LEAD = re.compile(r"^(?:(?:our|the|new|own|very|young|veteran|star|captain|igl|coach|head|"
+                     r"assistant|analyst|player|pro|duelist|controller|initiator|sentinel|flex|"
+                     r"rookie|former|ex|in-game|leader|shotcaller)\b[\s,]*)+", re.I)
+_X_SEVERAL = re.compile(
+    r"\b(?:comms|mic['\u2019]?d\s+up|mic\s+check|voice\s+comms|press\s+conference|presser|"
+    r"media\s+day|podcast|watch\s*-?\s*party|watch\s*-?\s*along|co-?stream|roster\s+(?:talks|reacts|"
+    r"answers|reflects|discuss\w*)|the\s+(?:boys|team|squad|players|roster)\s+(?:talk|react|answer|"
+    r"reflect|discuss)\w*|everyone|we\s+asked|street\s+interview|fans\s+(?:react|answer))\b", re.I)
+# The account speaks only when the post says the VIDEO is him talking. "here my thoughts about not
+# smoking the bomb" (@alexRr, 18 Dec) is his text under a clip of the round, so "my thoughts" is not it.
+_X_SELF_SPEECH = re.compile(
+    r"\b(?:me\s+(?:talking|explaining|answering|reacting)|i\s+(?:talk|talked|explain|explained|"
+    r"answer|answered|sat\s+down|spoke|discuss)\w*\s+(?:about|with|on|why|how|what|your|my)|"
+    r"let\s+me\s+explain|story\s*time|q\s*&\s*a|\bama\b|vlog)\b", re.I)
+_X_STEM = re.compile(r"(?:_+|\d+|val|vlr|fps|ttv|tv|gg|yt|official|lol)$", re.I)
+
+
+@lru_cache(maxsize=1)
+def x_accounts() -> dict[str, str]:
+    """Lower-cased X handle -> roster handle, for accounts that are one player's own."""
+    try:
+        return dict(json.loads(_X_ACCOUNTS_PATH.read_text()).get("accounts") or {})
+    except (OSError, ValueError, AttributeError):
+        return {}
+
+
+@dataclass
+class _XName:
+    handle: str
+    listed: bool                 # on the quote roster; False only for an account the board lists
+
+
+def _x_person(token: str) -> _XName | None:
+    """Who a token names: an @account the board lists, a roster handle, or a stemmed @handle."""
+    from editorial import find_person
+
+    raw = (token or "").strip(" ,:;!?.'\"()[]")
+    if not raw:
+        return None
+    bare = raw.lstrip("@")
+    mapped = x_accounts().get(bare.lower())
+    if mapped:
+        person = find_person(mapped)
+        return _XName(person.handle, True) if person else _XName(mapped, False)
+    person = find_person(bare)
+    if person is None and raw.startswith("@"):
+        stem = bare
+        while True:
+            shorter = _X_STEM.sub("", stem)
+            if shorter == stem or len(shorter) < 2:
+                break
+            stem = shorter
+            person = find_person(stem)
+            if person is not None:
+                break
+    return _XName(person.handle, True) if person else None
+
+
+def _x_from_head(head: str):
+    """The one person a head phrase names: [team] [role words] NAME, nothing else in front."""
+    words = [w for w in re.split(r"[\s,]+", head.strip()) if w.strip(" ,:;!?.'\"()")]
+    if not words:
+        return None
+    lead = _X_LEAD.match(" ".join(words))
+    if lead:
+        words = " ".join(words)[lead.end():].split()
+    team = _leading_team(" ".join(words))
+    if team:
+        words = words[len(team.split()):]
+    words = [w for w in words if not _ROLE.match(w.strip(" ,"))]
+    lead = _X_LEAD.match(" ".join(words))
+    if lead:
+        words = " ".join(words)[lead.end():].split()
+    if not words or len(words) > 2:
+        return None
+    if len(words) == 2:
+        person = _x_person(" ".join(words))      # a two-word handle ("Rob Moore")
+        if person is not None:
+            return person
+        return None
+    return _x_person(words[0])
+
+
+def _x_from_tail(tail: str):
+    """The person right after "with"/"from": role words, then one name. Two names is nobody."""
+    rest = _X_LEAD.sub("", tail.strip(), count=1)
+    team = _leading_team(rest)
+    if team:
+        rest = rest[len(team):]
+    rest = _X_LEAD.sub("", rest.strip(" ,"), count=1)
+    names = re.split(r"\s*(?:,|&|\band\b|\bx\b|\+)\s*", rest.strip(), maxsplit=1)
+    first = names[0].split()
+    if not first:
+        return None, False
+    person = (_x_person(" ".join(first[:2])) if len(first) >= 2 else None) or _x_person(first[0])
+    several = len(names) > 1 and bool(names[1].split()) and _x_person(names[1].split()[0]) is not None
+    return person, several
+
+
+def x_post_text(text: str) -> str:
+    """The post's own words for reading a speaker: links, quoted posts, hashtags and flags out."""
+    body = _X_QUOTING.sub(" ", text or "")
+    body = _X_LINK.sub(" ", body)
+    body = _X_HASHTAG.sub(" ", body)
+    body = body.replace("\u201c", '"').replace("\u201d", '"').replace("\u2018", "'").replace("\u2019", "'")
+    body = _X_POSSESSIVE.sub("", body)
+    return body
+
+
+def resolve_x(account: str, text: str) -> Subject:
+    """Who is talking in an X video post, by the post's own words or its account. See above."""
+    raw = x_post_text(text)
+    if _X_SEVERAL.search(raw) or _MULTI.search(_X_EMOJI.sub(" ", raw)):
+        return Subject(refusal="the post describes several voices (comms, a panel, a watch party)")
+    speech_emoji = bool(_X_SPEECH_EMOJI.search(raw))
+    found: dict[str, tuple[str, str]] = {}           # roster handle -> (basis, evidence)
+
+    def take(person, basis: str, line: str) -> None:
+        if person is not None:
+            found.setdefault(person.handle, (basis, " ".join(line.split())[:140]))
+
+    # A quoted line given to a name, also when the quote starts on the next line ("lukxo on SEN
+    # canezerra :" then the quote). Every short label counts, named on the roster or not: a post
+    # that writes out two voices (RocketBullets, 17 Dec: lukxo's lines, then "shaW: ...") is nobody's.
+    labels = set()
+    for colon in _X_COLON.finditer(_X_EMOJI.sub(" ", raw)):
+        head = re.split(r"\s+on\s+", colon.group("head"), maxsplit=1, flags=re.I)[0].strip()
+        if 1 <= len(head.split()) <= 3:
+            labels.add(head.split()[-1].lower().lstrip("@"))
+        take(_x_from_head(head), "x-post-quote", colon.group(0))
+    if len(labels) > 1:
+        return Subject(refusal=f"the post quotes several voices: {', '.join(sorted(labels))}")
+    for line in re.split(r"\n+|\s\|\s|\s[\u2022\u00b7]\s", raw):
+        plain_line = " ".join(_X_EMOJI.sub(" ", line).split())
+        if not plain_line:
+            continue
+        for pattern in (_X_TRAILING, _X_END_MENTION):
+            for m in pattern.finditer(plain_line):
+                take(_x_from_head(m.group("head")), "x-post-quote", plain_line)
+        verb = _X_VERB_LINE.match(plain_line)
+        if verb:
+            head = verb.group("head")
+            person = _x_from_head(head)
+            if person is None and head.lower().endswith("s") and re.search(
+                    r"\s(?:thoughts|opinions?|take|reactions?|message)\s", plain_line[len(head):] + " ", re.I):
+                person = _x_from_head(head[:-1])     # "Lukxos opinion on ...": a possessive without its '
+            take(person, "x-post-verb", plain_line)
+        for pattern in (_X_WITH, _X_FROM):
+            for m in pattern.finditer(plain_line):
+                person, several = _x_from_tail(m.group("tail"))
+                if several:
+                    return Subject(refusal="the post names several speakers")
+                take(person, "x-post-with", plain_line)
+        if speech_emoji:
+            on = _X_ON_LINE.match(plain_line)
+            if on:
+                take(_x_from_head(on.group("head")), "x-post-emoji", plain_line)
+            words = [w for w in re.split(r"[\s,]+", plain_line) if w.strip(" ,:;!?.'\"()")]
+            if len(words) == 1:
+                take(_x_person(words[0]), "x-post-emoji", plain_line)
+
+    if len(found) > 1:
+        return Subject(refusal=f"the post names several speakers: {', '.join(sorted(found))}")
+    if found:
+        # Unverified only for an account the board lists (_x_person): _verify keeps it with its
+        # "verify the speaker before publishing a byline" note.
+        handle, (basis, evidence) = next(iter(found.items()))
+        return _verify(Subject(handle=handle, basis=basis, evidence=evidence))
+
+    owner = x_accounts().get((account or "").lstrip("@").lower())
+    if owner and (speech_emoji or _X_SELF_SPEECH.search(raw)):
+        subject = _verify(Subject(handle=owner, basis="x-account-owner",
+                                  evidence=f"@{account} is {owner}'s own X account"))
+        subject.notes.append(f"speaker is the account owner ({subject.handle}); "
+                             "others can be heard in a clip, so check the voice before posting")
+        return subject
+    return Subject(refusal="the post does not say who is talking")

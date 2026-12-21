@@ -266,6 +266,15 @@ def is_youtube(row: dict) -> bool:
     return "youtube.com" in (row.get("vod") or "") or "youtu.be" in (row.get("vod") or "")
 
 
+X_POST = re.compile(r"^https://x\.com/\w{1,15}/status/(\d+)")
+
+
+def is_x_post(row: dict) -> bool:
+    """A card cut from an X video post (worker/x_inbox.py, 21 Dec 2026). Carried like a YouTube card:
+    the same clip path, posted far less often than a streamer streams, dated by the post."""
+    return bool(X_POST.match(row.get("vod") or ""))
+
+
 CARRY_NOTE = "YouTube card kept from"   # board/apply_names.py strips notes with this prefix too
 PAGE_MARGIN = 400_000   # bytes the page adds around the card data: template, "after" lines
 
@@ -299,7 +308,10 @@ def source_id(vod: str) -> str:
     if m:
         return m[1]
     m = re.search(r"(?:[?&]v=|youtu\.be/|/shorts/|/live/)([\w-]{11})", vod or "")
-    return "yt-" + m[1] if m else "none"
+    if m:
+        return "yt-" + m[1]
+    m = X_POST.match(vod or "")
+    return "x-" + m[1] if m else "none"
 
 
 def card_key(row: dict) -> str:
@@ -369,7 +381,7 @@ def keep_youtube(rows: list[dict], deck_day: dt.date) -> int:
     oldest = (deck_day - dt.timedelta(days=YT_DAYS - 1)).isoformat()
     undated = 0
     for r in rows:
-        if not is_youtube(r) or not r.get("id"):
+        if not (is_youtube(r) or is_x_post(r)) or not r.get("id"):
             continue
         day = window_day(r)
         if not day:
@@ -451,7 +463,7 @@ def with_carry(rows: list[dict], deck_day: dt.date) -> list[dict]:
         row["carried"] = when or True
         row["notes"] = without_carry_note(row.get("notes")) + [
             f"{CARRY_NOTE} the {when} deck (uploaded {window_day(row)}): "
-            f"YouTube cards stay up for {YT_DAYS} days from upload."]
+            f"{'X' if is_x_post(row) else 'YouTube'} cards stay up for {YT_DAYS} days from upload."]
         cost = len(json.dumps(row)) + 200
         photo_bytes = sum(s.stat().st_size for s in sources)
         if photo_bytes > photos_left or cost > bytes_left:

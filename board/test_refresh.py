@@ -514,3 +514,31 @@ def test_a_topup_takes_a_card_not_in_english_off_the_page(board, monkeypatch, ca
     assert [r["id"] for r in rows] == ["a", "new"]
     assert new[0]["n"] == 3                 # after the card that left: numbers are never reused
     assert "took 1 card(s) not in English off the page: #2 lukxo" in capsys.readouterr().out
+
+
+# ---------------------------------------------------------- X posts (21 Dec 2026)
+
+X = "https://x.com/Sentinels/status/"
+
+
+def test_an_x_card_is_carried_like_a_youtube_card(board):
+    """The X feed's cards come through the same clip path and are posted as rarely, so they stay up
+    for the same days from the post (worker/x_inbox.py)."""
+    card = row(board, 1, "v1", "2026-11-12")
+    card["vod"] = X + "2133696984221643218"
+    assert refresh.is_x_post(card) and not refresh.is_youtube(card)
+    assert refresh.source_id(card["vod"]) == "x-2133696984221643218"
+    assert len(refresh.with_carry([card], NOV(13))) == 1
+    assert (board / "carry" / "id-v1.json").is_file()
+
+    clear_img(board)
+    second = refresh.with_carry([row(board, 1, "other", "2026-11-14")], NOV(14))
+    carried, = [r for r in second if r["id"] == "id-v1"]
+    assert carried["vod"] == X + "2133696984221643218"
+    assert any("X cards stay up" in n for n in carried["notes"])
+
+
+def test_a_twitch_or_other_link_is_not_an_x_post():
+    assert not refresh.is_x_post({"vod": "https://www.twitch.tv/videos/1"})
+    assert not refresh.is_x_post({"vod": "https://x.com/home"})
+    assert refresh.source_id("https://www.twitch.tv/videos/123") == "123"

@@ -190,8 +190,28 @@ MAX_CLIP_SECONDS = int(os.environ.get("VQD_MAX_CLIP_SECONDS", "1200"))
 MIN_SHORT_SECONDS = int(os.environ.get("VQD_MIN_SHORT_SECONDS", "30"))
 
 
+# X video posts (George, 21 Dec 2026: yes to X videos). worker/x_inbox.py copies the VAL Board's
+# into youtube/x-<account>/ and they are read here like any clip channel, with three differences:
+# the speaker comes only from the post's words or its account (clip_subject.resolve_x, never the
+# title rules, which read "NIZ gets the 1V4 clutch" as NIZ talking), X's own language tag must be
+# English or none, and a team's interview cut is judged from 20 seconds (about 50 words). The board
+# keeps 3-120 s videos; measured 16-20 Dec, its English interview posts ran 21-84 s.
+from x_inbox import MIN_SECONDS as MIN_X_SECONDS, english_tag  # noqa: E402  (one rule for both)
+# At most this many X posts transcribed a day, so the feed stays under $0.50 a day. Measured 21 Dec
+# 2026 on a 67-second post: $0.063 (Whisper $0.007, selection $0.026, second pass $0.030); a 120 s
+# post is about $0.08, so five is $0.40 at worst. Measured 16-20 Dec: about one a day passes the
+# speaker rule, so the cap is headroom, not a queue.
+X_PER_DAY = int(os.environ.get("VQD_X_PER_DAY", "5"))
+
+
+def is_x(clip: dict) -> bool:
+    return clip.get("platform") == "x"
+
+
 def min_seconds(clip: dict) -> int:
     """The shortest upload worth judging: a Short (the Mac marks it) is cut tighter than a clip."""
+    if is_x(clip):
+        return MIN_X_SECONDS
     return MIN_SHORT_SECONDS if clip.get("short") else MIN_CLIP_SECONDS
 
 # The speaker is taken from the CREDITS line in the description, which points
@@ -531,7 +551,11 @@ def recent_clips(channel: str, limit: int = 15) -> list[dict]:
                  # Set by the Mac for non-YouTube sources; process_clip falls back to YouTube.
                  **({"url": m["url"]} if m.get("url") else {}),
                  # Set by the Mac for an upload from the Shorts tab (min_seconds).
-                 **({"short": True} if m.get("short") else {})}
+                 **({"short": True} if m.get("short") else {}),
+                 # Set by worker/x_inbox.py for an X post: who posted it, X's language tag, the
+                 # post's own words (the speaker is read from them, clip_subject.resolve_x).
+                 **{k: m[k] for k in ("platform", "account", "lang", "text", "postedAt",
+                                      "originalAuthor") if m.get(k)}}
                 for position, m in enumerate(inbox_entries(channel)[:limit])]
     raw = ytdlp(["--flat-playlist", "--playlist-end", str(limit),
                  "--print", "%(id)s\t%(duration)s\t%(title)s",
@@ -685,8 +709,44 @@ def resolve_to_roster(login: str) -> tuple[str, str]:
     return "", f"{login} does not resolve to a known player"
 
 
+def x_candidate(clip: dict, seen: dict) -> dict | None:
+    """The queue entry for an X post, or None with the reason recorded in `seen`.
+
+    English by X's tag first (the post's words), then the speaker from the post or its account.
+    Neither costs anything; only a post that passes both is transcribed. A post that names nobody
+    is not sent to the several-voices path the YouTube clips have: a team's video of a round is
+    the casters, and nothing in a post can credit them stretch by stretch.
+    """
+    account = clip.get("account") or clip.get("channel", "")
+    lang = str(clip.get("lang") or "").lower()
+    if not english_tag(lang):
+        reason = f"not English: X marks the post '{lang}'"
+    else:
+        subject = clip_subject.resolve_x(account, clip.get("text") or clip.get("title") or "")
+        if subject.handle:
+            notes = [f"X post by @{account} names {subject.handle} as the speaker "
+                     f"({subject.evidence[:90]}); listen before posting", *subject.notes]
+            if clip.get("originalAuthor"):
+                notes.append(f"the video is @{clip['originalAuthor']}'s, posted again by @{account}")
+            return {"clip": clip, "speaker": subject.login or subject.handle, "host": "",
+                    "is_guest": False, "source_host_unverified": False,
+                    "subject_basis": subject.basis, "subject_notes": notes, "x": True}
+        reason = subject.refusal
+    log(f"  skip ({reason}) @{account} {clip['title'][:44]}")
+    seen[clip["id"]] = {"skipped": reason, "policyVersion": CLIP_POLICY_VERSION}
+    return None
+
+
+def x_done_today(seen: dict, now: datetime | None = None) -> int:
+    """X posts transcribed since midnight UTC, for X_PER_DAY."""
+    day = (now or datetime.now(timezone.utc)).strftime("%Y-%m-%d")
+    return sum(1 for r in seen.values()
+               if isinstance(r, dict) and r.get("platform") == "x" and str(r.get("at") or "").startswith(day))
+
+
 def process_clip(clip: dict, login: str, deadline: float,
-                 host: str = "", source_host_unverified: bool = False
+                 host: str = "", source_host_unverified: bool = False,
+                 notes: list[str] | None = None
                  ) -> tuple[bool, int]:
     """Transcribe and select one clip. Returns (ok, cards).
 
@@ -768,6 +828,13 @@ def process_clip(clip: dict, login: str, deadline: float,
             # one of these quotes could not be found. The editor decides; three words on the deck.
             for quote in payload.get("quotes", []):
                 quote.setdefault("_warnings", []).append(CASTERS_NOT_CHECKED)
+    elif is_x(clip):
+        # An X post's video is often cut from a broadcast: words that are also in a VOD or video the
+        # desk holds (the casters, a watch party) are not the named speaker's. No note when nothing
+        # covers it, which is every interview: the post itself names who is talking.
+        payload["quotes"], gone = drop_shared_audio(payload.get("quotes", []), transcript, clip, login)
+        if gone:
+            log(f"    {gone} quote(s) dropped: their words are also in another VOD or video")
     # A clip of a stream the desk reads repeats that stream's Twitch cards: those words were a
     # card already, so the clip adds only what the Twitch pass did not take.
     if os.environ.get("VQD_STREAM_REPEATS", "drop") == "drop":
@@ -781,6 +848,12 @@ def process_clip(clip: dict, login: str, deadline: float,
         quote["streamTitle"] = clip["title"]
         quote["sourceKind"] = "clip"
         quote["clipChannel"] = clip["channel"]
+        if is_x(clip):
+            # The account that posted it, as the card's source names it ("[@Sentinels on X, Dec 20]",
+            # source_credit.credit_line reads the date off the post's id).
+            quote["clipChannel"] = f"@{clip.get('account') or clip['channel']}"
+            quote["clipPlatform"] = "x"
+            quote["clipPostedAt"] = clip.get("postedAt") or ""
         quote["clipTitle"] = clip["title"]
         quote["clipUrl"] = url
         # When the DESK cut this, which is the only date it can vouch for.
@@ -796,8 +869,11 @@ def process_clip(clip: dict, login: str, deadline: float,
         if uploaded:
             quote["clipUploaded"] = uploaded
         quote.setdefault("_warnings", []).append(
-            f"from a {clip['channel']} clip — the stream date is unknown, so "
+            f"from a {clip.get('account') or clip['channel']} clip — the stream date is unknown, so "
             f"the credit line shows the clip's upload date")
+        for note in notes or []:
+            if note not in quote["_warnings"]:
+                quote["_warnings"].append(note)
         if source_host_unverified:
             quote["sourceHostUnverified"] = True
             quote["voiceUnverified"] = True
@@ -923,7 +999,7 @@ def second_pass(first: list[dict], url: str, login: str, title: str,
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--channels", nargs="*", default=CHANNELS)
+    ap.add_argument("--channels", nargs="*", default=CHANNELS + video_sources.x_folders())
     ap.add_argument("--per-channel", type=int, default=10)
     ap.add_argument("--budget-minutes", type=float, default=20)
     ap.add_argument("--dry-run", action="store_true",
@@ -956,6 +1032,11 @@ def main() -> int:
                     "skipped": "duration", "seconds": clip["seconds"],
                     "policyVersion": CLIP_POLICY_VERSION,
                 }
+                continue
+            if is_x(clip):
+                entry = x_candidate(clip, seen)
+                if entry:
+                    candidates.append(entry)
                 continue
 
             # WHO IS TALKING, by the strongest signal the clip carries.
@@ -1075,15 +1156,20 @@ def main() -> int:
         log(f"  {len(candidates)} clip(s) queued: "
             + ", ".join(c["speaker"] for c in candidates[:6]))
 
+    x_today = x_done_today(seen)
     for entry in candidates:
         clip, speaker = entry["clip"], entry["speaker"]
         host, is_guest = entry["host"], entry["is_guest"]
         if time.monotonic() >= deadline:
             log(f"  budget spent — {len(candidates) - len(produced)} clip(s) left")
             break
+        if entry.get("x") and x_today >= X_PER_DAY:
+            log(f"  X cap: {X_PER_DAY} X posts transcribed today; @{clip.get('account')} waits")
+            continue
 
         log(f"  {speaker:12} {clip['seconds']:>4}s"
-            f"{' [guest on ' + host + ']' if is_guest else ''}  "
+            f"{' [guest on ' + host + ']' if is_guest else ''}"
+            f"{' [X @' + str(clip.get('account')) + ']' if entry.get('x') else ''}  "
             f"{clip['title'][:44]}")
         if args.dry_run:
             continue
@@ -1094,12 +1180,17 @@ def main() -> int:
             deadline,
             host=host if is_guest else "",
             source_host_unverified=bool(entry.get("source_host_unverified")),
+            # An X post's own notes (who named the speaker, a repost) go on its cards.
+            **({"notes": entry.get("subject_notes")} if entry.get("x") else {}),
         )
         if not ok:
             log("    deferred for retry; clip was not marked seen")
             continue
         seen[clip["id"]] = {"login": speaker, "cards": cards,
-                            "at": datetime.now(timezone.utc).isoformat()}
+                            "at": datetime.now(timezone.utc).isoformat(),
+                            **({"platform": "x", "basis": entry.get("subject_basis")} if entry.get("x") else {})}
+        if entry.get("x"):
+            x_today += 1
         save_seen(seen)
         total_cards += cards
         log(f"    {cards} card(s)")
