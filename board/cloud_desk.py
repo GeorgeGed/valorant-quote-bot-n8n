@@ -185,7 +185,11 @@ class GcsStore:
             blob.upload_from_string(data, content_type=content_type(name), retry=self._retry)
 
     def copy(self, src: str, dst: str) -> None:
-        self.bucket.copy_blob(self.bucket.blob(src), self.bucket, dst, retry=self._retry)
+        """A copy inside the bucket (objects.rewrite): no byte leaves GCS."""
+        dest, source = self.bucket.blob(dst), self.bucket.blob(src)
+        token, _, _ = dest.rewrite(source, retry=self._retry)
+        while token is not None:
+            token, _, _ = dest.rewrite(source, token=token, retry=self._retry)
 
     def delete(self, name: str, generation: int | None = None) -> None:
         try:
@@ -472,16 +476,20 @@ def make_build(home: Path, build_id: str, made: dt.datetime, status: dict,
     return build, parts
 
 
-def missing_photos(home: Path, build: dict) -> int:
-    rows = json.loads((home / "desk-data.json").read_text())
-    have = {"img/" + p["name"] for p in build["packs"]}
-    return len({im.get("path") for r in rows for im in r.get("images") or [] if im.get("path") not in have})
+def pointed_at(rows: list[dict]) -> set[str]:
+    """Every file the rows' photos point at (images[].path), as names in the build's img/."""
+    return {str(im.get("path") or "") for r in rows for im in r.get("images") or []}
 
 
-def publish(store, cfg: Config, home: Path, build: dict, parts: list[bytes], base: dict | None) -> dict:
+def publish(store, cfg: Config, home: Path, build: dict, parts: list[bytes], base: dict | None,
+            rows: list[dict]) -> dict:
     """<out>builds/<id>/ in full, then <out>live.json LAST: a reader never sees live.json name a build
-    that is still arriving. A top-up's packs that are already in the build it tops up are copied
-    inside the bucket instead of sent again."""
+    that is still arriving, or a card whose photos are not in its build.
+
+    A top-up's packs that are already in the build it tops up are copied inside the bucket instead
+    of sent again. A pack the rows point at that is not on this disk at all (a top-up's morning
+    cards keep pointing at the morning's packs) is copied in from the live build or the build the
+    state was stamped with. Then every images[].path must be in the build, or live.json stays as it was."""
     root = f"{cfg.out}builds/{build['build_id']}/"
     copied = []
 
@@ -494,13 +502,37 @@ def publish(store, cfg: Config, home: Path, build: dict, parts: list[bytes], bas
             store.upload(root + "img/" + name, path=path)
 
     parallel(pack, build["packs"])
+    want = pointed_at(rows)
+    have = {p["name"] for p in build["packs"]}
+    live = json.loads(store.read(cfg.out + "live.json") or b"{}").get("build_id")
+    sources = [b for b in dict.fromkeys((live, (base or {}).get("build_id")))
+               if b and BUILD_ID.match(str(b)) and b != build["build_id"]]
+    brought = []
+    for path in sorted(want):
+        name = path[4:] if path.startswith("img/") else ""
+        if not name or name in have or "/" in name:
+            continue
+        for src in sources:
+            hit = store.stat(f"{cfg.out}builds/{src}/img/{name}")
+            if hit is not None:
+                store.copy(hit.name, root + "img/" + name)
+                build["packs"].append({"name": name, "bytes": hit.size})
+                have.add(name)
+                brought.append(name)
+                break
+    present = {"img/" + o.name[len(root) + 4:] for o in store.list(root + "img/")}
+    lost = sorted(want - present)
+    if lost:
+        raise BuildFailed(f"{len(lost)} photo file(s) the cards point at are not in build {build['build_id']}: "
+                          + ", ".join(lost[:8]) + "; live.json was left as it was")
+    build["packs"].sort(key=lambda p: p["name"])
     parallel(lambda ip: store.upload(f"{root}cards-{ip[0]}.json", data=ip[1]), list(enumerate(parts)))
     store.upload(root + "quote-desk.html", path=home / "pub" / "quote-desk.html")
     body = json.dumps(build, separators=(",", ":")).encode()
     store.upload(root + "build.json", data=body)
     store.upload(cfg.out + "live.json", data=body)
-    return {"copied": len(copied), "sent": len(build["packs"]) - len(copied),
-            "bytes": sum(p["bytes"] for p in build["packs"]) + sum(len(x) for x in parts)}
+    return {"copied": len(copied) + len(brought), "sent": len(build["packs"]) - len(copied) - len(brought),
+            "brought_in": brought, "bytes": sum(p["bytes"] for p in build["packs"]) + sum(len(x) for x in parts)}
 
 
 def prune(store, cfg: Config, keep: set, now: dt.datetime) -> list[str]:
@@ -588,12 +620,17 @@ def run(cfg: Config, store, summary: dict, clock: Clock, m=None, now=utcnow, run
         write_page_build(home, build)
         rebuild_page(home, runner)
     summary.update(kind=build["kind"], build_id=build_id, date=build["date"], cards=build["cards"],
-                   youtube=build["youtube"], parts=build["parts"], packs=len(build["packs"]),
-                   new=len(build["new"]), since=build["since"], missing_photos=missing_photos(home, build),
+                   youtube=build["youtube"], parts=build["parts"], new=len(build["new"]), since=build["since"],
                    fingerprint=build["fingerprint"][-12:])
+    rows = json.loads((home / "desk-data.json").read_text())
     with clock("publish"):
-        summary["sent"] = publish(store, cfg, home, build, parts, base)
-    summary["live"] = True
+        summary["sent"] = publish(store, cfg, home, build, parts, base, rows)
+    summary.update(live=True, packs=len(build["packs"]))
+    if summary["sent"]["brought_in"]:
+        # The stamp's published-manifest.json is every pack of this build, the ones copied in too.
+        names = set(json.loads((home / "manifest.json").read_text()))
+        names |= {"img/" + n for n in summary["sent"]["brought_in"]}
+        (home / "manifest.json").write_text(json.dumps(sorted(names)))
     with clock("save"):
         summary["stamp"] = stamp(m)
         (home / "build.json").unlink(missing_ok=True)

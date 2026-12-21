@@ -404,6 +404,57 @@ def test_a_rebuilt_deck_tops_up_the_cloud_build_and_copies_its_packs(store, home
     assert store.json(STATE + "published-state.json")["fingerprint"] == later["fingerprint"]
 
 
+def morning_then(store, home, tmp_path, capsys, first, packs):
+    """A morning build that is live, and a second board home ready for the next run."""
+    m = morning(home)
+    seed(store, m, published="2026-12-20")
+    m.latest_deck = lambda: deck(m)
+    assert cloud.main(store=store, env=env_for(home), m=m, runner=fake_refresh(m, deck(m), first, packs),
+                      now=lambda: T0) == 0
+    built = summary(capsys)
+    assert built["result"] == "built", built
+    m2 = morning(tmp_path / "qb2")
+    m2.now = lambda: "17:15"
+    return built["build_id"], m2
+
+
+def test_a_pack_the_cards_point_at_but_this_disk_lacks_is_copied_in_from_the_live_build(store, home, tmp_path,
+                                                                                         capsys, clock):
+    first = [card(1, "p1221-00.jpg"), card(2, "p1221-05.jpg")]
+    morning_id, m2 = morning_then(store, home, tmp_path, capsys, first,
+                                  {"p1221-00.jpg": b"0" * 10, "p1221-05.jpg": b"5" * 10})
+    store.put(STATE + "published-manifest.json", json.dumps(["img/p1221-00.jpg"]))   # 05 never reaches the disk
+    later = deck(m2, fp="dec21.html:2:bbb")
+    m2.latest_deck = lambda: later
+    clock.t = T0 + dt.timedelta(hours=10)
+    runner = fake_refresh(m2, later, first + [card(3, "p1221-06.jpg")], {"p1221-06.jpg": b"6" * 10}, new=[3])
+    assert cloud.main(store=store, env=env_for(tmp_path / "qb2"), m=m2, runner=runner, now=clock) == 0
+    out = summary(capsys)
+    assert out["result"] == "built" and out["sent"]["brought_in"] == ["p1221-05.jpg"]
+    build = store.json(OUT + "live.json")
+    root = f"{OUT}builds/{build['build_id']}/"
+    assert [p["name"] for p in build["packs"]] == ["p1221-00.jpg", "p1221-05.jpg", "p1221-06.jpg"]
+    assert ("copy", root + "img/p1221-05.jpg") in store.log and store.objs[root + "img/p1221-05.jpg"][0] == b"5" * 10
+    assert ("put", root + "img/p1221-05.jpg") not in store.log                  # never downloaded and sent again
+    assert "img/p1221-05.jpg" in store.json(STATE + "published-manifest.json")
+
+
+def test_a_card_whose_photos_are_nowhere_keeps_the_old_live_json_and_fails(store, home, tmp_path, capsys, clock):
+    first = [card(1, "p1221-00.jpg")]
+    morning_id, m2 = morning_then(store, home, tmp_path, capsys, first, {"p1221-00.jpg": b"0" * 10})
+    live = store.objs[OUT + "live.json"]
+    later = deck(m2, fp="dec21.html:2:bbb")
+    m2.latest_deck = lambda: later
+    clock.t = T0 + dt.timedelta(hours=10)
+    runner = fake_refresh(m2, later, first + [card(3, "p1221-09.jpg")], {}, new=[3])   # 09 was never written
+    assert cloud.main(store=store, env=env_for(tmp_path / "qb2"), m=m2, runner=runner, now=clock) == 1
+    out = summary(capsys)
+    assert out["result"] == "failed" and "img/p1221-09.jpg" in out["error"]
+    assert store.objs[OUT + "live.json"] == live
+    assert store.json(STATE + "published-state.json")["fingerprint"] == deck(m2)["fingerprint"]   # not stamped
+    assert STATE + ".lock" not in store.objs
+
+
 def test_a_topup_with_nothing_new_is_marked_seen_and_publishes_nothing(store, home, tmp_path, capsys):
     m = morning(home)
     rows = [card(1, "p1221-00.jpg")]
