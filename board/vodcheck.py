@@ -369,6 +369,7 @@ class Card:
         self.leader = False
         self.trouble = ""
         self.cached = False
+        self.place = self.n               # where the desk shows it (desk_order); check() sets it
 
     def done(self, status: str, *, match: Match | None = None, lo: float | None = None,
              hi: float | None = None, why: str = "") -> None:
@@ -383,8 +384,37 @@ def eligible(row: dict) -> bool:
     return bool(TWITCH.search(row.get("vod") or "")) and row.get("alive") is not False
 
 
+DESK_CAP = 10   # build_desk.py's CAP: cards per speaker on the page's main list
+
+
+def desk_order(rows: list[dict]) -> dict[int, int]:
+    """Each row's place on the Quote Desk, keyed by id(row): the main list first, as build_desk.py's
+    bestOrder folds it (today's cards best first, at most DESK_CAP per speaker), then the rest in
+    the same rank. 21 Dec 2026: checking in plain deck order spent the budget on one streamer's
+    11th-20th cards while 8 of the 34 main-list cards went unchecked."""
+    def carried(r: dict) -> bool:
+        return bool(r.get("carried")) or any(
+            re.match(r"(?:YouTube|Top-up) card kept from", str(n)) for n in r.get("notes") or [])
+
+    def rank(r: dict) -> tuple:
+        tier = 3 if r.get("voiceHold") else {"stands_alone": 0, "voice_doubt": 2}.get(r.get("standalone"), 1)
+        soon = 1 if r.get("shelf") in ("days", "hours") else 0
+        n = r.get("n") or 0
+        return (tier, soon, r["pos"] if r.get("pos") is not None else n, n)
+
+    main, rest, count = [], [], collections.Counter()
+    for r in sorted(rows, key=rank):
+        if carried(r) or r.get("voiceHold") or count[r.get("speaker")] >= DESK_CAP:
+            rest.append(r)
+        else:
+            main.append(r)
+            count[r.get("speaker")] += 1
+    return {id(r): i for i, r in enumerate(main + rest)}
+
+
 def first_windows(cards: list[Card]) -> list[tuple[str, int, int, list[Card]]]:
-    """Each card's first window; neighbours on one VOD share a download. Deck order."""
+    """Each card's first window; neighbours on one VOD share a download. Desk order: a window goes
+    as early as the best-placed card in it, so the budget reaches the main list first."""
     groups: list[list] = []
     for c in sorted(cards, key=lambda c: (c.vod, c.at)):
         lo, hi = max(0, c.at - FIRST[0]), c.at + FIRST[1]
@@ -394,7 +424,7 @@ def first_windows(cards: list[Card]) -> list[tuple[str, int, int, list[Card]]]:
             g[3].append(c)
         else:
             groups.append([c.vod, lo, hi, [c]])
-    groups.sort(key=lambda g: min(c.n for c in g[3]))
+    groups.sort(key=lambda g: min(c.place for c in g[3]))
     return [(g[0], g[1], g[2], g[3]) for g in groups]
 
 
@@ -840,6 +870,9 @@ def check(rows: list[dict], *, cache: Path | None = None, budget: float = BUDGET
     cards = [Card(r) for r in rows if eligible(r)]
     if not cards:
         return {}
+    place = desk_order(rows)
+    for c in cards:
+        c.place = place.get(id(c.row), c.n)
     today = today or dt.date.today().isoformat()
     memo = load_cache(cache, today) if cache else {}
     todo = []

@@ -200,6 +200,31 @@ def test_youtube_dead_and_short_cards_are_not_downloaded():
 
 # ---------------------------------------------------------------- never fatal, never slow
 
+def test_the_desk_order_puts_the_main_list_before_one_streamers_overflow():
+    """21 Dec: the first look reached a streamer's 11th-20th cards while main-list cards waited."""
+    rows = [card(i + 1, 1000, Q1, vod=str(200 + i)) for i in range(12)]          # 12 Sliggy cards
+    rows.append(card(13, 1000, Q2, vod="999", speaker="shanks_ttv"))
+    rows.append(card(14, 1000, Q3, vod="998", speaker="tarik", voiceHold=True))
+    rows.append(card(15, 1000, Q6, vod="997", speaker="zikzlol",
+                     notes=["Top-up card kept from the 2026-12-20 deck: shown for one day."]))
+    place = vodcheck.desk_order(rows)
+    assert [r["n"] for r in sorted(rows, key=lambda r: place[id(r)])] == \
+        [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 13, 11, 12, 15, 14]
+
+
+def test_the_check_downloads_the_main_list_first(monkeypatch):
+    monkeypatch.setattr(vodcheck, "FETCHERS", 1)   # one download at a time, in the order asked
+    rows = [card(i + 1, 1000, Q1, vod=str(200 + i)) for i in range(12)]
+    rows.append(card(13, 1000, Q2, vod="999", speaker="shanks_ttv"))
+    speech = {str(200 + i): timeline({1000: Q1}, end=1100) for i in range(12)}
+    speech["999"] = timeline({1000: Q2}, end=1100)
+    vod = FakeVod(speech)
+    run(rows, vod)
+    first = list(dict.fromkeys(v for v, lo, hi in vod.fetches))
+    assert first == [str(200 + i) for i in range(10)] + ["999", "210", "211"]
+    assert all(r["atCheck"] == "ok" for r in rows)
+
+
 def test_out_of_time_leaves_the_rest_with_the_decks_times():
     lock, now = threading.Lock(), [0.0]
 
