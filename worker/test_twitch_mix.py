@@ -705,3 +705,121 @@ def test_a_negative_margin_puts_enrichs_stop_after_its_limit(monkeypatch):
     monkeypatch.setattr(live_watch, "PROCESS_DEADLINE", None)
     monkeypatch.setattr(live_watch, "ENRICH_STOP_MARGIN", -300)
     assert live_watch.enrich_stop_at(3000, now=1000.0) == 1000.0 + 3000 + 300
+
+
+# A cached transcript longer than its section (21 Dec 2026). The sections went from 12 h to 4 h on 20 Dec, and
+# Zikz's opening section reused the 11.8 h transcript a 12-hour job had left: selection read every word of it
+# and timed out three times, and the stream's first four hours were given up.
+
+def _long_transcript(path: Path, hours: float = 11.8, made_with: int = 43200) -> Path:
+    words = [{"text": f"w{at}", "start": float(at), "end": float(at) + 0.4}
+             for at in (0, 100, 1700, 14399, 14400, 30000, 42000) if at < hours * 3600]
+    segments = [
+        {"segmentIndex": 0, "startSeconds": 0.0, "endSeconds": 14410.0, "text": "opening and past it",
+         "words": [w for w in words if w["start"] < 14410]},
+        {"segmentIndex": 1, "startSeconds": 14395.0, "endSeconds": 43200.0, "text": "the rest",
+         "words": [w for w in words if w["start"] >= 14395]},
+    ]
+    path.write_text(json.dumps({
+        "vodUrl": "https://www.twitch.tv/videos/2963335788", "vodId": "2963335788",
+        "streamTitle": "watch party", "processedHours": hours, "sectionStart": 0,
+        "sectionDuration": float(made_with), "chunkFailures": 0, "words": words, "segments": segments,
+        "note": "x" * 1200,            # run_batch reuses only a transcript of more than 1000 bytes
+    }), encoding="utf-8")
+    return path
+
+
+def _select_only(monkeypatch, tmp_path, job):
+    import audio
+    import budget
+
+    class Ledger:
+        def check(self):
+            return None
+
+    calls = []
+
+    def run_step(args, label, _timeout):
+        calls.append(label)
+        if label == "select":
+            job.cards.write_text('{"quotes": []}')
+        return True, ""
+
+    monkeypatch.setattr(run_batch, "WORK_DIR", tmp_path)
+    monkeypatch.setattr(live_watch, "WORK_DIR", tmp_path)
+    monkeypatch.setattr(budget, "default_ledger", lambda: Ledger())
+    monkeypatch.setattr(run_batch, "run_step", run_step)
+    monkeypatch.setattr(audio, "purge_cached_audio", lambda *_a: (0, 0), raising=False)
+    return calls
+
+
+def test_a_longer_cached_transcript_is_cut_to_the_section_before_selection(tmp_path, monkeypatch):
+    job = run_batch.Job("zikzlol", "2963335788", 0, 14400)
+    calls = _select_only(monkeypatch, tmp_path, job)
+    _long_transcript(job.transcript)
+
+    result = run_batch._process_locked(job, timeout=60, force=False, result={}, started=time.monotonic())
+
+    assert result["ok"] is True and result["skipped_transcribe"] is True
+    assert calls == ["select"]                       # no second transcription: the cache is still used
+    data = json.loads(job.transcript.read_text(encoding="utf-8"))
+    assert [w["start"] for w in data["words"]] == [0.0, 100.0, 1700.0, 14399.0]
+    assert (data["sectionStart"], data["sectionDuration"], data["processedHours"]) == (0, 14400, 4.0)
+    assert data["cutFrom"] == {"sectionStart": 0.0, "sectionDuration": 43200.0, "processedHours": 11.8,
+                               "words": 7}
+    # The segment that straddles the end keeps only its words inside; the one after the end is gone.
+    assert [s["segmentIndex"] for s in data["segments"]] == [0, 1]
+    assert [w["start"] for w in data["segments"][0]["words"]] == [0.0, 100.0, 1700.0, 14399.0]
+    assert [w["start"] for w in data["segments"][1]["words"]] == [14399.0]
+    assert data["streamTitle"] == "watch party" and data["vodId"] == "2963335788"
+    # Read to its end, so the rest of the VOD is queued as the next section.
+    assert run_batch.transcript_covers_window(job.transcript, job)
+    assert live_watch.next_section_key("zikzlol", "2963335788") == "2963335788@14400"
+
+
+def test_a_vod_that_ended_inside_the_section_is_not_continued(tmp_path, monkeypatch):
+    job = run_batch.Job("zikzlol", "2963335788", 0, 14400)
+    _select_only(monkeypatch, tmp_path, job)
+    _long_transcript(job.transcript, hours=3.0)
+
+    run_batch._process_locked(job, timeout=60, force=False, result={}, started=time.monotonic())
+
+    data = json.loads(job.transcript.read_text(encoding="utf-8"))
+    assert (data["sectionDuration"], data["processedHours"]) == (14400, 3.0)
+    assert live_watch.next_section_key("zikzlol", "2963335788") is None
+
+
+def test_a_sections_own_transcript_is_left_alone(tmp_path, monkeypatch):
+    job = run_batch.Job("zikzlol", "2963335788", 14400, 14400)
+    _select_only(monkeypatch, tmp_path, job)
+    words = [{"text": "hi", "start": 14401.0, "end": 14401.3}, {"text": "bye", "start": 28000.0, "end": 28000.2}]
+    job.transcript.write_text(json.dumps({"processedHours": 4.0, "sectionStart": 14400, "sectionDuration": 14400,
+                                          "chunkFailures": 0, "words": words}), encoding="utf-8")
+    before = job.transcript.read_bytes()
+
+    assert run_batch.fit_transcript_to_window(job.transcript, job) == ""
+    run_batch._process_locked(job, timeout=60, force=False, result={}, started=time.monotonic())
+    assert job.transcript.read_bytes() == before
+
+
+def test_a_whole_vod_job_is_never_cut(tmp_path, monkeypatch):
+    job = run_batch.Job("zikzlol", "2963335788", 0, 0)
+    monkeypatch.setattr(run_batch, "WORK_DIR", tmp_path)
+    _long_transcript(job.transcript)
+    before = job.transcript.read_bytes()
+    assert run_batch.fit_transcript_to_window(job.transcript, job) == ""
+    assert job.transcript.read_bytes() == before
+
+
+def test_a_transcript_that_cannot_be_cut_is_transcribed_afresh(tmp_path, monkeypatch):
+    job = run_batch.Job("zikzlol", "2963335788", 0, 14400)
+    calls = _select_only(monkeypatch, tmp_path, job)
+    _long_transcript(job.transcript)
+
+    def broken(_path, _job):
+        raise OSError("read-only")
+
+    monkeypatch.setattr(run_batch, "fit_transcript_to_window", broken)
+    result = run_batch._process_locked(job, timeout=60, force=False, result={"skipped_transcribe": False},
+                                       started=time.monotonic())
+    assert calls == ["transcribe", "select"] and result["skipped_transcribe"] is False

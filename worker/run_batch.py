@@ -336,6 +336,85 @@ def transcript_covers_window(path: Path, job: Job) -> bool:
     return made_start + covered >= wanted_end - 240
 
 
+def _word_start(word) -> float | None:
+    try:
+        return float(word["start"])
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def fit_transcript_to_window(path: Path, job: Job) -> str:
+    """Cut a cached transcript that reaches past this job's interval down to the interval.
+
+    Returns what it did ("" when the transcript already is the job's interval). Raises OSError or
+    ValueError when the file cannot be read or written; the caller then transcribes afresh.
+
+    The cache is keyed by VOD and section start, not by length. On 20 Dec 2026 the sections went
+    from 12 h to 4 h, and Zikz's opening section found the 11.8 h transcript a 12-hour job had
+    left: it "covered" the 4-hour window, so selection ran over all 11.8 h and timed out three
+    times (7200 s, then 3600 s twice), and the opening 4 h of the stream was given up. Selection
+    reads every word of the file it is given, so the file has to be the job's interval: words from
+    the job's start to its end, and sectionStart/sectionDuration/processedHours to match, which is
+    also what next_section_key and section_read_end read to queue the rest of the VOD.
+    """
+    data = json.loads(path.read_text(encoding="utf-8"))
+    wanted_start = float(job.section_start)
+    wanted_duration = float(job.section_duration)
+    wanted_end = wanted_start + wanted_duration
+    made_start = float(data.get("sectionStart") or 0)
+    made_with = float(data.get("sectionDuration") or 0)
+    # A zero duration asks for the whole VOD: there is no end to cut at.
+    if wanted_duration <= 0 or (made_start == wanted_start and made_with == wanted_duration):
+        return ""
+    hours = float(data.get("processedHours") or 0)
+    covered_end = made_start + hours * 3600
+
+    def inside(word) -> bool:
+        start = _word_start(word)
+        return start is not None and wanted_start <= start < wanted_end
+
+    words = data.get("words") if isinstance(data.get("words"), list) else []
+    kept = [word for word in words if isinstance(word, dict) and inside(word)]
+    segments = []
+    for segment in data.get("segments") or []:
+        if not isinstance(segment, dict):
+            continue
+        try:
+            seg_start = float(segment.get("startSeconds", 0))
+            seg_end = float(segment.get("endSeconds", seg_start))
+        except (TypeError, ValueError):
+            continue
+        if seg_end <= wanted_start or seg_start >= wanted_end:
+            continue
+        inner = segment.get("words")
+        if isinstance(inner, list) and (seg_start < wanted_start or seg_end > wanted_end):
+            inner = [word for word in inner if isinstance(word, dict) and inside(word)]
+            segment = {**segment, "words": inner,
+                       "text": " ".join(str(word.get("text", "")) for word in inner).strip()}
+        segments.append(segment)
+    data["cutFrom"] = {"sectionStart": made_start, "sectionDuration": made_with,
+                       "processedHours": hours, "words": len(words)}
+    data["sectionStart"] = int(wanted_start)
+    data["sectionDuration"] = int(wanted_duration)
+    data["processedHours"] = round(max(0.0, min(covered_end, wanted_end) - wanted_start) / 3600, 4)
+    data["words"] = kept
+    if "segments" in data:
+        data["segments"] = segments
+    mode = path.stat().st_mode & 0o777
+    handle, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8") as fh:
+            json.dump(data, fh, ensure_ascii=False)
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+    return (f"cut the cached {hours:.1f} h transcript (from {made_start / 3600:.1f} h) to this "
+            f"section's {wanted_start / 3600:.1f}-{wanted_end / 3600:.1f} h: "
+            f"{len(kept)} of {len(words)} words kept")
+
+
 def process(job: Job, timeout: int, force: bool) -> dict:
     """Transcribe then select for one VOD. Never raises.
 
@@ -407,6 +486,15 @@ def _process_locked(job: Job, timeout: int, force: bool,
               and job.transcript.stat().st_size > 1000
               and not force
               and transcript_covers_window(job.transcript, job))
+    if cached:
+        # Selection reads the whole file: a longer cached transcript is cut to this job's interval.
+        try:
+            note = fit_transcript_to_window(job.transcript, job)
+        except (OSError, ValueError, TypeError) as exc:
+            note = f"could not cut the cached transcript ({type(exc).__name__}: {exc}); transcribing afresh"
+            cached = False
+        if note:
+            print(f"  {job.login:18} {note}", flush=True)
 
     if cached:
         result["skipped_transcribe"] = True
