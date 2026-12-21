@@ -446,8 +446,9 @@ def keep_topup(rows: list[dict], deck_day: dt.date) -> int:
         kept["images"] = []
         for i, im in enumerate(r.get("images") or []):
             name = f"{r['id']}-{i}.jpg"
-            shutil.copyfile(PUB / im["path"], CARRY / "img" / name)
-            kept["images"].append({"path": name, "bytes": im.get("bytes", 0)})
+            if (PUB / im["path"]).is_file():   # a missing photo never stops the top-up
+                shutil.copyfile(PUB / im["path"], CARRY / "img" / name)
+                kept["images"].append({"path": name, "bytes": im.get("bytes", 0)})
         kept["carriedFrom"] = kept["topupDay"] = deck_day.isoformat()
         kept["topupSince"] = r.get("added") or ""
         (CARRY / f"{r['id']}.json").write_text(json.dumps(kept))
