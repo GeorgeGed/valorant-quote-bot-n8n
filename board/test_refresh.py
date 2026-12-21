@@ -143,7 +143,7 @@ def test_carried_cards_that_do_not_fit_are_left_off_not_fatal(board, monkeypatch
     assert [r["id"] for r in rows] == ["id-today", "id-c", "id-b"]
     assert sum(im["bytes"] for r in rows for im in r["images"]) <= 180
     assert (board / "carry" / "id-a.json").is_file()   # still in window: tried again tomorrow
-    assert "left 1 carried YouTube card(s) off" in capsys.readouterr().out
+    assert "left 1 carried card(s) off" in capsys.readouterr().out
 
 
 def test_carried_cards_respect_the_page_size_cap(board, monkeypatch):
@@ -542,3 +542,112 @@ def test_a_twitch_or_other_link_is_not_an_x_post():
     assert not refresh.is_x_post({"vod": "https://www.twitch.tv/videos/1"})
     assert not refresh.is_x_post({"vod": "https://x.com/home"})
     assert refresh.source_id("https://www.twitch.tv/videos/123") == "123"
+
+
+# ---------------------------------------------------------- a top-up's cards, one more morning (21 Dec 2026)
+
+DEC = lambda d: dt.date(2026, 12, d)  # noqa: E731
+
+
+def _evening_topup(board, monkeypatch, extra):
+    """The 20 Dec page (one Twitch card), then an evening top-up that adds `extra`."""
+    monkeypatch.setattr(refresh, "follow_ups", lambda rows: 0)
+    page = [{"n": 1, "id": "a", "speaker": "sliggytv", "text": '"one two three four five six"', "vod": TW + "111",
+             "notes": [], "thumbs": [], "images": []}]
+    (board / "published-desk.json").write_text(json.dumps(page))
+    cards = [_deck_card(1, "a", '"one two three four five six"', TW + "111", photos=0)] + extra
+    return refresh.topup(cards, DEC(20), None, "07:48")
+
+
+def test_a_topup_card_comes_back_the_next_morning_only(board, monkeypatch, capsys):
+    rows, new = _evening_topup(board, monkeypatch, [
+        _deck_card(2, "late", '"we were never going to win that map and everybody knew it"', TW + "222")])
+    assert [r["id"] for r in new] == ["late"]
+    kept = json.loads((board / "carry" / "late.json").read_text())
+    assert kept["topupDay"] == "2026-12-20" and kept["topupSince"] == "07:48" and "added" not in kept
+    # 21 Dec, 07:05: the morning build starts from a clean photo folder and a deck without the card.
+    clear_img(board)
+    today = [row(board, 1, "mornaaaaaaa", "2026-12-21")]
+    today[0]["text"] = '"a completely different sentence about maps and agents and the meta"'
+    morning = refresh.with_carry(today, DEC(21))
+    assert [r["id"] for r in morning] == ["id-mornaaaaaaa", "late"]
+    late = morning[1]
+    assert late["carried"] == "2026-12-20" and late["key"] == new[0]["key"]
+    assert late["notes"][-1].startswith("Top-up card kept from the 2026-12-20 top-up (new since 07:48 that day)")
+    assert [im["path"] for im in late["images"]] == ["img/yt-late-0.jpg"]
+    assert (board / "pub" / "img" / "yt-late-0.jpg").is_file()
+    assert "and 1 card(s) a top-up added yesterday" in capsys.readouterr().out
+    # 22 Dec: gone, photos and all (the 21 Dec morning's own YouTube card stays: its window).
+    clear_img(board)
+    assert [r["id"] for r in refresh.with_carry([], DEC(22))] == ["id-mornaaaaaaa"]
+    assert not (board / "carry" / "late.json").exists()
+    assert not (board / "carry" / "img" / "late-0.jpg").exists()
+
+
+def test_the_mornings_own_twitch_cards_are_not_kept(board):
+    twitch = row(board, 1, "x", "2026-12-20")
+    twitch["vod"] = TW + "333"
+    refresh.with_carry([twitch], DEC(20))
+    assert not list((board / "carry").glob("*.json"))
+    clear_img(board)
+    assert refresh.with_carry([], DEC(21)) == []
+
+
+def test_a_kept_topup_card_not_in_english_is_left_off(board, capsys):
+    (board / "carry" / "img").mkdir(parents=True)
+    (board / "carry" / "pt.json").write_text(json.dumps({
+        "n": 9, "id": "pt", "speaker": "lukxo", "text": PT, "vod": TW + "444", "notes": [], "thumbs": [],
+        "images": [], "date": "2026-12-20", "uploaded": "", "carriedFrom": "2026-12-20", "topupDay": "2026-12-20"}))
+    assert refresh.with_carry([], DEC(21)) == []
+    assert "left off 1 carried card(s) not in English: lukxo" in capsys.readouterr().out
+
+
+def test_a_topup_card_never_shows_twice(board, monkeypatch):
+    said = '"we were never going to win that map and everybody knew it"'
+    _evening_topup(board, monkeypatch, [_deck_card(2, "late", said, TW + "222")])
+    # An older kept card cutting the same stretch: the top-up's copy stands for both.
+    (board / "carry" / "old.json").write_text(json.dumps({
+        "n": 7, "id": "old", "speaker": "sliggytv", "text": '"honestly we were never going to win that map and everybody knew it"',
+        "vod": TW + "222", "notes": [], "thumbs": [], "images": [], "date": "2026-12-19", "uploaded": "",
+        "carriedFrom": "2026-12-19", "topupDay": "2026-12-20"}))
+    clear_img(board)
+    assert [r["id"] for r in refresh.with_carry([], DEC(21))] == ["late"]
+    # Today's deck cut it again: today's card stands for it and the kept one stays off.
+    recut = row(board, 1, "tw", "2026-12-21")
+    recut["vod"], recut["text"] = TW + "222", '"we were never going to win that map and everybody knew it, honestly"'
+    refresh.ensure_key(recut)
+    clear_img(board)
+    assert [r["id"] for r in refresh.with_carry([recut], DEC(21))] == ["id-tw"]
+
+
+def test_a_name_repair_does_not_write_the_topup_note_back_to_carry(tmp_path):
+    kept_note = "Top-up card kept from the 2026-12-20 top-up (new since 07:48 that day): a card a top-up adds stays up one more morning."
+    card = {"n": 5, "id": "abc", "text": "Terka said it", "notes": ["'Terka' is not in roster.json", kept_note]}
+    (tmp_path / "desk-data.json").write_text(json.dumps([card]))
+    (tmp_path / "carry").mkdir()
+    (tmp_path / "carry" / "abc.json").write_text(json.dumps({**card, "notes": [], "topupDay": "2026-12-20"}))
+    repairs = tmp_path / "repairs.json"
+    repairs.write_text(json.dumps([{"n": 5, "was": "Terka", "now": "Derke", "flag": ""}]))
+    subprocess.run([sys.executable, str(Path(__file__).with_name("apply_names.py")), str(repairs)],
+                   check=True, capture_output=True, env={**os.environ, "QUOTE_BOARD_HOME": str(tmp_path)})
+    kept = json.loads((tmp_path / "carry" / "abc.json").read_text())
+    assert kept["text"] == "Derke said it" and kept["topupDay"] == "2026-12-20"
+    assert not any(n.startswith("Top-up card kept from") for n in kept["notes"])
+
+
+def test_kept_cards_previews_shrink_before_any_is_left_off(board, monkeypatch, capsys):
+    # 20 Dec: the rebuilt deck's top-up added 123 cards to a 100-card page; the next morning's
+    # deck had 243 of its own, and half the kept cards no longer fit the page at full preview size.
+    (board / "carry" / "img").mkdir(parents=True)
+    for i in range(3):
+        (board / "carry" / f"k{i}.json").write_text(json.dumps({
+            "n": i + 1, "id": f"k{i}", "speaker": "sliggytv", "text": f'"kept card number {i} says something new {i}"',
+            "vod": TW + f"5{i}", "notes": [], "thumbs": [_thumb(seed=i), _thumb(seed=10 + i)], "images": [],
+            "date": "2026-12-20", "uploaded": "", "carriedFrom": "2026-12-20", "topupDay": "2026-12-20"}))
+    full = sum(len(json.dumps(json.loads(p.read_text()))) + 200 for p in (board / "carry").glob("k*.json"))
+    today = [row(board, 1, "todayaaaaaa", "2026-12-21")]
+    monkeypatch.setattr(refresh, "MAX_PAGE_BYTES", refresh.PAGE_MARGIN + len(json.dumps(today)) + full // 2)
+    rows = refresh.with_carry(today, DEC(21))
+    assert [r["id"] for r in rows] == ["id-todayaaaaaa", "k0", "k1", "k2"]
+    assert len(json.dumps(rows[1:])) < full // 2
+    assert "shrank 6 thumbnails of carried cards" in capsys.readouterr().out

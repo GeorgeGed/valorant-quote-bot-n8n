@@ -740,7 +740,7 @@ const CAP = 10;
 const state = { who: "", sort: "best", group: "none", size: 340, q: "" };
 const tier = (c) => (c.voiceHold ? 3 : c.standalone === "stands_alone" ? 0 : c.standalone === "voice_doubt" ? 2 : 1);
 const soon = (c) => (c.shelf === "days" || c.shelf === "hours" ? 1 : 0);
-const isCarried = (c) => !!c.carried || (c.notes || []).some((n) => String(n).startsWith("YouTube card kept from"));
+const isCarried = (c) => !!c.carried || (c.notes || []).some((n) => /^(YouTube|Top-up) card kept from/.test(String(n)));
 const rank = (a, b) => tier(a) - tier(b) || soon(a) - soon(b) || (a.pos ?? a.n) - (b.pos ?? b.n) || a.n - b.n;
 
 function bestOrder(rows, folded) {
@@ -759,7 +759,7 @@ function bestOrder(rows, folded) {
   const folds = [...over.entries()].map(([who, cs]) => ({ id: "more:" + who, title: "More from " + who,
     why: `${who} has more than ${CAP} cards today; these are the rest, best first`, cards: cs }));
   if (earlier.length) folds.push({ id: "earlier", title: "Earlier days",
-    why: "YouTube cards kept from earlier decks, for a few days from upload", cards: earlier });
+    why: "Kept from earlier decks: YouTube cards for a few days from upload, a top-up's cards for one more morning", cards: earlier });
   if (held.length) folds.push({ id: "held", title: "Voice held",
     why: "The desk could not prove who is speaking. Check the VOD before posting", cards: held });
   return { main, folds };
