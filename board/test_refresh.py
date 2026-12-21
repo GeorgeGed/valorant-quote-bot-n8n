@@ -669,3 +669,46 @@ def test_a_topup_youtube_or_x_card_keeps_its_upload_window(board, monkeypatch):
         assert "X cards stay up" in carried[0]["notes"][-1]
     clear_img(board)
     assert refresh.with_carry([], DEC(last + 1)) == []
+
+
+# ---------------------------------------------------------- the cloud desk job (board/cloud_desk.py, 21 Dec 2026)
+
+def test_the_cloud_job_takes_the_twitch_app_from_its_environment_and_the_mac_from_gcloud(monkeypatch):
+    def no_gcloud(*a, **kw):
+        raise AssertionError("gcloud must not run when the job hands over the secrets")
+
+    monkeypatch.setenv("TWITCH_CLIENT_ID", "id-from-env")
+    monkeypatch.setenv("TWITCH_CLIENT_SECRET", "secret-from-env")
+    monkeypatch.setattr(refresh.subprocess, "run", no_gcloud)
+    assert refresh.twitch_app() == ("id-from-env", "secret-from-env")
+
+    asked = []
+    monkeypatch.delenv("TWITCH_CLIENT_ID")
+    monkeypatch.delenv("TWITCH_CLIENT_SECRET")
+    monkeypatch.setattr(refresh.subprocess, "run", lambda cmd, **kw: asked.append(cmd) or subprocess.CompletedProcess(
+        cmd, 0, stdout=cmd[-1].split("=")[1] + "\n"))
+    assert refresh.twitch_app() == ("twitch-client-id", "twitch-client-secret")
+    assert [c[:4] for c in asked] == [["gcloud", "secrets", "versions", "access"]] * 2
+
+
+def test_the_cloud_job_reads_the_transcripts_off_the_state_mount(board, monkeypatch):
+    said = ("Is this a tier 1 matchup? Not at the moment. The double pistol. "
+            "Which two teams are looking most likely to go to kick off?")
+    words = [{"text": t, "start": 100 + i, "end": 100.5 + i} for i, t in enumerate(said.split())]
+    work = board / "state" / "work"
+    work.mkdir(parents=True)
+    (work / "n-sliggytv-123.json").write_text(json.dumps({"words": words}))
+    (work / "batch-123.json").write_text("{}")
+
+    def no_gcloud(*a, **kw):
+        raise AssertionError("the job has no gcloud")
+
+    monkeypatch.setattr(refresh, "STATE_DIR", str(board / "state"))
+    monkeypatch.setattr(refresh, "TRANSCRIPTS", board / "transcripts")
+    monkeypatch.setattr(refresh.subprocess, "run", no_gcloud)
+    assert refresh._transcript_paths() == {"123": str(work / "n-sliggytv-123.json")}
+    row = {"n": 1, "vod": "https://www.twitch.tv/videos/123", "at": 100,
+           "text": '🎙️ Sliggy on the level: "Is this a tier 1 matchup? Not at the moment. The double pistol."'}
+    assert refresh.follow_ups([row]) == 1
+    assert row["after"].startswith("Which two teams")
+    assert (board / "transcripts" / "n-sliggytv-123.json").is_file()

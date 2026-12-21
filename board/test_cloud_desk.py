@@ -1,0 +1,587 @@
+"""board/cloud_desk.py: the Quote Desk built in the cloud (Cloud Run job quote-desk-build, 21 Dec 2026)."""
+import base64
+import datetime as dt
+import hashlib
+import importlib.util
+import json
+import sys
+import threading
+import types
+from pathlib import Path
+
+import pytest
+
+spec = importlib.util.spec_from_file_location("cloud_desk", Path(__file__).with_name("cloud_desk.py"))
+cloud = importlib.util.module_from_spec(spec)
+sys.modules["cloud_desk"] = cloud   # dataclasses look their module up by name
+spec.loader.exec_module(cloud)
+
+UTC = dt.timezone.utc
+T0 = dt.datetime(2026, 12, 21, 7, 15, 3, tzinfo=UTC)
+STATE, OUT = "desk/state-test/", "desk/test/"
+
+
+class FakeStore:
+    """An in-memory bucket with GCS's generation preconditions, recording every write in order."""
+
+    def __init__(self, clock):
+        self.clock = clock
+        self.objs: dict[str, tuple[bytes, int, dt.datetime]] = {}
+        self.gen = 0
+        self.log: list[tuple[str, str]] = []
+        self.mutex = threading.Lock()
+
+    def _put(self, name, data, how):
+        self.gen += 1
+        self.objs[name] = (bytes(data), self.gen, self.clock())
+        self.log.append((how, name))
+        return self.gen
+
+    def put(self, name, data):       # test setup, not logged
+        self.gen += 1
+        self.objs[name] = (data if isinstance(data, bytes) else data.encode(), self.gen, self.clock())
+
+    def json(self, name):
+        return json.loads(self.objs[name][0])
+
+    def list(self, prefix):
+        with self.mutex:
+            return [cloud.Obj(n, len(d), base64.b64encode(hashlib.md5(d).digest()).decode(), c, g)
+                    for n, (d, g, c) in sorted(self.objs.items()) if n.startswith(prefix)]
+
+    def stat(self, name):
+        hits = [o for o in self.list(name) if o.name == name]
+        return hits[0] if hits else None
+
+    def read(self, name):
+        return self.objs[name][0] if name in self.objs else None
+
+    def download(self, name, path):
+        path.write_bytes(self.objs[name][0])
+
+    def upload(self, name, *, path=None, data=None):
+        with self.mutex:
+            self._put(name, path.read_bytes() if path is not None else data, "put")
+
+    def copy(self, src, dst):
+        with self.mutex:
+            self._put(dst, self.objs[src][0], "copy")
+
+    def delete(self, name, generation=None):
+        with self.mutex:
+            if name in self.objs and (generation is None or self.objs[name][1] == generation):
+                del self.objs[name]
+                self.log.append(("delete", name))
+
+    def create(self, name, data, generation=0):
+        with self.mutex:
+            cur = self.objs.get(name)
+            if (cur is None and generation == 0) or (cur is not None and cur[1] == generation):
+                return self._put(name, data, "create")
+            return None
+
+
+class Clock:
+    def __init__(self, t=T0):
+        self.t = t
+
+    def __call__(self):
+        return self.t
+
+
+@pytest.fixture
+def clock():
+    return Clock()
+
+
+@pytest.fixture
+def store(clock):
+    return FakeStore(clock)
+
+
+@pytest.fixture
+def home(tmp_path, monkeypatch):
+    qb = tmp_path / "qb"
+    monkeypatch.setenv("QUOTE_BOARD_HOME", str(qb))
+    return qb
+
+
+def env_for(home):
+    return {"QUOTE_BOARD_HOME": str(home), "QUOTE_DESK_STATE_PREFIX": STATE, "QUOTE_DESK_OUT_PREFIX": OUT}
+
+
+def deck(m, fp="dec21.html:1:aaa", cards=3, date=None):
+    return {"date": date or m.today(), "url": "https://example.invalid/deck.html", "cards": cards,
+            "built_at": "2026-12-21T05:30:20+00:00", "fingerprint": fp}
+
+
+def card(n, pack, offset=0, size=10, vod="https://www.twitch.tv/videos/9"):
+    return {"n": n, "id": f"id{n}", "key": f"k{n}", "text": f'"quote {n}"', "vod": vod,
+            "thumbs": ["data:image/jpeg;base64," + "A" * 200],
+            "images": [{"path": f"img/{pack}", "offset": offset, "bytes": size, "pack": 40}]}
+
+
+def seed(store, m, *, published=None, fp="dec21.html:1:aaa", rows=None, manifest=None, cloud_build=None,
+         carry=True):
+    """A state as the coordinator seeds it from the Mac (or as an earlier cloud run left it)."""
+    store.put(STATE + "latest.json", json.dumps(deck(m, fp)))
+    store.put(STATE + "deck_date.txt", "Monday 21 December 2026")
+    if published:
+        store.put(STATE + "published-date.txt", published + "\n")
+        store.put(STATE + "published-state.json", json.dumps(
+            {"date": published, "at": "13:16", "fingerprint": fp, "cards": len(rows or []), "seen": []}))
+    store.put(STATE + "published-desk.json", json.dumps(rows or []))
+    store.put(STATE + "desk-data.json", json.dumps(rows or []))
+    store.put(STATE + "published-manifest.json", json.dumps(manifest or []))
+    store.put(STATE + "manifest.json", json.dumps(manifest or []))
+    if carry:
+        store.put(STATE + "carry/abc.json", "{}")
+        store.put(STATE + "carry/img/abc-0.jpg", b"jpg")
+    if cloud_build:
+        store.put(STATE + "cloud-build.json", json.dumps(cloud_build))
+
+
+def fake_refresh(m, latest, rows, packs, new=()):
+    """Stands in for refresh.py: writes what it writes into the board home."""
+    calls = []
+
+    def runner(cmd, **kw):
+        calls.append(list(map(str, cmd)))
+        home = m.HOME
+        if (home / "build.json").exists():
+            runner.page_builds.append(json.loads((home / "build.json").read_text()))
+        if str(cmd[-1]).endswith("build_desk.py"):
+            calls[-1].append(json.loads((home / "build.json").read_text())["fingerprint"])
+            return types.SimpleNamespace(returncode=0, stdout="page rebuilt\n", stderr="")
+        img = home / "pub" / "img"
+        img.mkdir(parents=True, exist_ok=True)
+        for name, data in packs.items():
+            (img / name).write_bytes(data)
+        (home / "latest.json").write_text(json.dumps(latest))
+        (home / "desk-data.json").write_text(json.dumps(rows))
+        (home / "pub" / "quote-desk.html").write_text("<!doctype html><title>Quote Desk</title>")
+        names = sorted("img/" + p.name for p in img.iterdir() if p.suffix == ".jpg")
+        (home / "manifest.json").write_text(json.dumps(names))
+        (home / "publish-plan.json").write_text(json.dumps({"batches": [names], "remove": []}))
+        if "--topup" in cmd:
+            (home / "topup.json").write_text(json.dumps({"date": latest["date"], "new": list(new), "dropped": [],
+                                                         "fingerprint": latest["fingerprint"]}))
+        else:
+            (home / "deck_date.txt").write_text("Monday 21 December 2026")
+        return types.SimpleNamespace(returncode=0, stdout="fake refresh: %d cards\n" % len(rows), stderr="")
+
+    runner.calls, runner.page_builds = calls, []
+    return runner
+
+
+def morning(home):
+    m = cloud.load_morning(home)
+    m.now = lambda: "07:15"
+    return m
+
+
+def go(store, home, m, runner=None, clock=None):
+    return cloud.main(store=store, env=env_for(home), m=m, runner=runner, now=clock or (lambda: T0))
+
+
+def summary(capsys):
+    lines = [x for x in capsys.readouterr().out.splitlines() if x.strip()]
+    assert len(lines) == 1, lines
+    return json.loads(lines[0])
+
+
+# ---------------------------------------------------------------- the lock
+
+def test_the_lock_keeps_a_second_run_out_until_the_first_releases_it(store, clock):
+    a, b = cloud.Lock(store, STATE + ".lock", now=clock), cloud.Lock(store, STATE + ".lock", now=clock)
+    assert a.take()
+    assert not b.take()
+    a.release()
+    assert STATE + ".lock" not in store.objs
+    assert b.take()
+
+
+def test_a_lock_older_than_thirty_minutes_is_taken_over_and_its_owner_cannot_free_the_new_one(store, clock):
+    dead = cloud.Lock(store, STATE + ".lock", now=clock)
+    assert dead.take()
+    clock.t = T0 + dt.timedelta(minutes=29)
+    assert not cloud.Lock(store, STATE + ".lock", now=clock).take()
+    clock.t = T0 + dt.timedelta(minutes=31)
+    fresh = cloud.Lock(store, STATE + ".lock", now=clock)
+    assert fresh.take() and fresh.took_over
+    dead.release()                                   # the old generation: deletes nothing
+    assert STATE + ".lock" in store.objs
+    fresh.release()
+    assert STATE + ".lock" not in store.objs
+
+
+def test_a_busy_run_exits_cleanly_and_touches_nothing(store, home, capsys):
+    m = morning(home)
+    seed(store, m, published="2026-12-20")
+    cloud.Lock(store, STATE + ".lock").take()
+    before = dict(store.objs)
+    assert go(store, home, m) == 0
+    assert summary(capsys)["result"] == "busy"
+    assert store.objs == before
+
+
+# ---------------------------------------------------------------- the check
+
+@pytest.fixture
+def m(home):
+    home.mkdir(parents=True)
+    return morning(home)
+
+
+def test_the_check_decides_as_morning_check_does(m):
+    today = m.today()
+    assert cloud.decide(m, deck(m, date="2000-01-01"))[0] is None              # not out yet
+    assert cloud.decide(m, deck(m))[0] == "morning"                            # a new day's deck
+    (m.HOME / "published-date.txt").write_text(today + "\n")
+    m.save_published({"date": today, "at": "07:15", "fingerprint": "dec21.html:1:aaa", "cards": 3, "seen": []})
+    assert cloud.decide(m, deck(m))[0] is None                                 # the deck already built
+    assert cloud.decide(m, deck(m, fp="dec21.html:2:bbb"))[0] == "topup"      # rebuilt since
+    m.save_published({"date": today, "at": "07:15", "fingerprint": "dec21.html:1:aaa", "cards": 3,
+                      "seen": ["dec21.html:2:bbb"]})
+    assert cloud.decide(m, deck(m, fp="dec21.html:2:bbb"))[0] is None          # rebuilt, nothing new: once
+
+
+def test_nothing_new_exits_fast_without_building_or_saving(store, home, capsys):
+    m = morning(home)
+    seed(store, m, published=m.today())
+    m.latest_deck = lambda: deck(m)
+    runner = fake_refresh(m, deck(m), [], {})
+    assert go(store, home, m, runner) == 0
+    out = summary(capsys)
+    assert out["result"] == "nothing new"
+    assert runner.calls == []
+    assert [how for how, _ in store.log] == ["create", "delete"]               # the lock, and nothing else
+    assert not (home / "desk-data.json").exists()                              # only the check's files came down
+
+
+def test_a_deck_not_out_yet_is_not_ready(store, home, capsys):
+    m = morning(home)
+    seed(store, m, published="2026-12-20")
+    m.latest_deck = lambda: deck(m, date="2026-12-20")
+    assert go(store, home, m, fake_refresh(m, deck(m), [], {})) == 0
+    assert summary(capsys)["result"] == "not ready"
+
+
+def test_an_unseeded_state_builds_nothing_and_writes_nothing(store, home, capsys):
+    m = morning(home)
+    assert go(store, home, m) == 2
+    assert summary(capsys)["result"] == "not seeded"
+    assert store.objs == {} and store.log == []
+
+
+# ---------------------------------------------------------------- parts
+
+@pytest.mark.parametrize("limit", [cloud.PART_BYTES, 3_000_000, 400_000])
+def test_parts_keep_the_rows_in_order_and_none_is_over_the_limit(limit):
+    rows = [{"n": i, "text": "x" * (50_000 + 7919 * i % 90_000), "thumbs": ["🎙️ é"]} for i in range(120)]
+    parts = cloud.slice_parts(rows, limit)
+    assert len(parts) > 1
+    assert all(len(p) <= limit for p in parts)
+    assert [r for p in parts for r in json.loads(p)] == rows
+    # A part is cut only when the next row would not fit.
+    for p, nxt in zip(parts, parts[1:]):
+        first = json.dumps(json.loads(nxt)[0], separators=(",", ":")).encode()
+        assert len(p) + 1 + len(first) > limit
+
+
+def test_parts_are_cut_at_1_5mb_unless_the_job_says_lower(tmp_path):
+    assert cloud.PART_BYTES == 1_500_000 and cloud.slice_parts.__defaults__ == (1_500_000,)
+    base = {"QUOTE_BOARD_HOME": str(tmp_path / "qb")}
+    assert cloud.Config.from_env(base).part_bytes == 1_500_000
+    assert cloud.Config.from_env({**base, "QUOTE_DESK_PART_BYTES": "750000"}).part_bytes == 750_000
+    for bad in ("3000001", "99999", "lots"):
+        with pytest.raises(cloud.Refused):
+            cloud.Config.from_env({**base, "QUOTE_DESK_PART_BYTES": bad})
+
+
+def test_a_part_exactly_at_the_limit_is_kept_whole():
+    row = {"n": 1, "text": ""}
+    base = len(json.dumps(row, separators=(",", ":")))
+    row["text"] = "y" * (cloud.PART_BYTES - 2 - base)
+    parts = cloud.slice_parts([row])
+    assert len(parts) == 1 and len(parts[0]) == cloud.PART_BYTES
+    row["text"] += "y"
+    with pytest.raises(cloud.BuildFailed):
+        cloud.slice_parts([row])
+
+
+def test_an_empty_desk_is_one_empty_part():
+    assert cloud.slice_parts([]) == [b"[]"]
+
+
+# ---------------------------------------------------------------- a morning build
+
+def test_a_new_days_deck_is_built_published_with_live_json_last_and_stamped(store, home, capsys):
+    m = morning(home)
+    seed(store, m, published="2026-12-20", manifest=["img/p1220-00.jpg"])
+    latest = deck(m, cards=3)
+    m.latest_deck = lambda: latest
+    rows = [card(1, "p1221-00.jpg"), card(2, "p1221-00.jpg", 10), card(3, "p1221-01.jpg",
+                                                                         vod="https://www.youtube.com/watch?v=abcdefghijk")]
+    runner = fake_refresh(m, latest, rows, {"p1221-00.jpg": b"0" * 20, "p1221-01.jpg": b"1" * 10})
+    assert go(store, home, m, runner) == 0
+    out = summary(capsys)
+    bid = f"{m.today().replace('-', '')}-071503"
+    assert out["result"] == "built" and out["kind"] == "morning" and out["build_id"] == bid
+    root = f"{OUT}builds/{bid}/"
+    build = store.json(OUT + "live.json")
+    assert build == store.json(root + "build.json")
+    assert build["build_id"] == bid and cloud.BUILD_ID.match(bid)
+    assert build["date"] == m.today() and build["deck_date"] == "Monday 21 December 2026"
+    assert build["fingerprint"] == latest["fingerprint"] and build["built_at"] == latest["built_at"]
+    assert build["made_at"] == "2026-12-21T07:15:03Z"
+    assert (build["kind"], build["since"], build["new"]) == ("morning", None, [])
+    assert (build["cards"], build["youtube"], build["parts"]) == (3, 1, 1)
+    assert build["packs"] == [{"name": "p1221-00.jpg", "bytes": 20}, {"name": "p1221-01.jpg", "bytes": 10}]
+    assert json.loads(store.objs[root + "cards-0.json"][0]) == rows
+    assert store.objs[root + "img/p1221-01.jpg"][0] == b"1" * 10
+    assert store.objs[root + "quote-desk.html"][0].startswith(b"<!doctype html>")
+    # live.json is the last thing written for the build: every file it names is already there.
+    writes = [name for how, name in store.log if how in ("put", "copy")]
+    live_at = writes.index(OUT + "live.json")
+    assert set(writes[:live_at]) >= {root + "build.json", root + "cards-0.json", root + "quote-desk.html",
+                                     root + "img/p1221-00.jpg", root + "img/p1221-01.jpg"}
+    assert not any(w.startswith(OUT) for w in writes[live_at + 1:])
+    # Stamped as `morning stamp` does, and the state is back in GCS.
+    assert store.objs[STATE + "published-date.txt"][0].decode().strip() == m.today()
+    assert store.json(STATE + "published-manifest.json") == ["img/p1221-00.jpg", "img/p1221-01.jpg"]
+    assert store.json(STATE + "published-desk.json") == rows
+    pub = store.json(STATE + "published-state.json")
+    assert (pub["fingerprint"], pub["cards"], pub["at"]) == (latest["fingerprint"], 3, "07:15")
+    assert store.json(STATE + "cloud-build.json")["build_id"] == bid
+    assert not any(n.startswith(STATE + p) for n in store.objs for p in ("pub/", "deck.html", "build.json",
+                                                                        "transcripts/"))
+    assert STATE + "carry/img/abc-0.jpg" in store.objs                         # restored and saved back
+    assert STATE + ".lock" not in store.objs
+    assert runner.calls[0][1].endswith("refresh.py") and len(runner.calls) == 1
+    # The page refresh.py builds embeds this build (build_desk.build_info reads HOME/build.json).
+    bd_spec = importlib.util.spec_from_file_location("build_desk_for_test", Path(__file__).with_name("build_desk.py"))
+    build_desk = importlib.util.module_from_spec(bd_spec)
+    bd_spec.loader.exec_module(build_desk)
+    assert runner.page_builds == [{k: build[k] for k in build_desk.BUILD_FIELDS}]
+    assert not (home / "build.json").exists()
+
+
+def test_a_build_names_the_deck_refresh_fetched_when_it_changed_after_the_check(store, home, capsys):
+    m = morning(home)
+    seed(store, m, published="2026-12-20")
+    m.latest_deck = lambda: deck(m)
+    newer = deck(m, fp="dec21.html:9:zzz")
+    runner = fake_refresh(m, newer, [card(1, "p1221-00.jpg")], {"p1221-00.jpg": b"0" * 10})
+    assert go(store, home, m, runner) == 0
+    assert summary(capsys)["result"] == "built"
+    assert store.json(OUT + "live.json")["fingerprint"] == newer["fingerprint"]
+    assert runner.calls[-1][-2].endswith("build_desk.py") and runner.calls[-1][-1] == newer["fingerprint"]
+
+
+# ---------------------------------------------------------------- top-ups
+
+def test_a_rebuilt_deck_tops_up_the_cloud_build_and_copies_its_packs(store, home, tmp_path, capsys, clock):
+    m = morning(home)
+    first = [card(1, "p1221-00.jpg"), card(2, "p1221-00.jpg", 10)]
+    seed(store, m, published="2026-12-20")
+    m.latest_deck = lambda: deck(m)
+    assert go(store, home, m, fake_refresh(m, deck(m), first, {"p1221-00.jpg": b"0" * 20})) == 0
+    morning_id = summary(capsys)["build_id"]
+
+    home2 = tmp_path / "qb2"
+    m2 = morning(home2)
+    later = deck(m2, fp="dec21.html:2:bbb", cards=4)
+    m2.latest_deck = lambda: later
+    rows = first + [card(3, "p1221-01.jpg")]
+    runner = fake_refresh(m2, later, rows, {"p1221-01.jpg": b"1" * 10}, new=[3])
+    clock.t = T0 + dt.timedelta(hours=10)
+    m2.now = lambda: "17:15"
+    assert cloud.main(store=store, env=env_for(home2), m=m2, runner=runner, now=clock) == 0
+    out = summary(capsys)
+    assert out["result"] == "built" and out["kind"] == "topup"
+    assert runner.calls[0][-2:] == ["--topup", "07:15"]
+    build = store.json(OUT + "live.json")
+    assert (build["kind"], build["since"], build["new"], build["cards"]) == ("topup", "07:15", [3], 3)
+    assert [p["name"] for p in build["packs"]] == ["p1221-00.jpg", "p1221-01.jpg"]
+    root = f"{OUT}builds/{build['build_id']}/"
+    assert ("copy", root + "img/p1221-00.jpg") in store.log                   # copied inside the bucket
+    assert ("put", root + "img/p1221-01.jpg") in store.log                    # only the new pack is sent
+    assert store.objs[root + "img/p1221-00.jpg"][0] == b"0" * 20
+    assert f"{OUT}builds/{morning_id}/build.json" in store.objs                # the morning build stays
+    assert store.json(STATE + "published-state.json")["fingerprint"] == later["fingerprint"]
+
+
+def morning_then(store, home, tmp_path, capsys, first, packs):
+    """A morning build that is live, and a second board home ready for the next run."""
+    m = morning(home)
+    seed(store, m, published="2026-12-20")
+    m.latest_deck = lambda: deck(m)
+    assert cloud.main(store=store, env=env_for(home), m=m, runner=fake_refresh(m, deck(m), first, packs),
+                      now=lambda: T0) == 0
+    built = summary(capsys)
+    assert built["result"] == "built", built
+    m2 = morning(tmp_path / "qb2")
+    m2.now = lambda: "17:15"
+    return built["build_id"], m2
+
+
+def test_a_pack_the_cards_point_at_but_this_disk_lacks_is_copied_in_from_the_live_build(store, home, tmp_path,
+                                                                                         capsys, clock):
+    first = [card(1, "p1221-00.jpg"), card(2, "p1221-05.jpg")]
+    morning_id, m2 = morning_then(store, home, tmp_path, capsys, first,
+                                  {"p1221-00.jpg": b"0" * 10, "p1221-05.jpg": b"5" * 10})
+    store.put(STATE + "published-manifest.json", json.dumps(["img/p1221-00.jpg"]))   # 05 never reaches the disk
+    later = deck(m2, fp="dec21.html:2:bbb")
+    m2.latest_deck = lambda: later
+    clock.t = T0 + dt.timedelta(hours=10)
+    runner = fake_refresh(m2, later, first + [card(3, "p1221-06.jpg")], {"p1221-06.jpg": b"6" * 10}, new=[3])
+    assert cloud.main(store=store, env=env_for(tmp_path / "qb2"), m=m2, runner=runner, now=clock) == 0
+    out = summary(capsys)
+    assert out["result"] == "built" and out["sent"]["brought_in"] == ["p1221-05.jpg"]
+    build = store.json(OUT + "live.json")
+    root = f"{OUT}builds/{build['build_id']}/"
+    assert [p["name"] for p in build["packs"]] == ["p1221-00.jpg", "p1221-05.jpg", "p1221-06.jpg"]
+    assert ("copy", root + "img/p1221-05.jpg") in store.log and store.objs[root + "img/p1221-05.jpg"][0] == b"5" * 10
+    assert ("put", root + "img/p1221-05.jpg") not in store.log                  # never downloaded and sent again
+    assert "img/p1221-05.jpg" in store.json(STATE + "published-manifest.json")
+
+
+def test_a_card_whose_photos_are_nowhere_keeps_the_old_live_json_and_fails(store, home, tmp_path, capsys, clock):
+    first = [card(1, "p1221-00.jpg")]
+    morning_id, m2 = morning_then(store, home, tmp_path, capsys, first, {"p1221-00.jpg": b"0" * 10})
+    live = store.objs[OUT + "live.json"]
+    later = deck(m2, fp="dec21.html:2:bbb")
+    m2.latest_deck = lambda: later
+    clock.t = T0 + dt.timedelta(hours=10)
+    runner = fake_refresh(m2, later, first + [card(3, "p1221-09.jpg")], {}, new=[3])   # 09 was never written
+    assert cloud.main(store=store, env=env_for(tmp_path / "qb2"), m=m2, runner=runner, now=clock) == 1
+    out = summary(capsys)
+    assert out["result"] == "failed" and "img/p1221-09.jpg" in out["error"]
+    assert store.objs[OUT + "live.json"] == live
+    assert store.json(STATE + "published-state.json")["fingerprint"] == deck(m2)["fingerprint"]   # not stamped
+    assert STATE + ".lock" not in store.objs
+
+
+def test_live_json_that_cannot_be_read_names_no_build_and_photo_less_rows_need_no_file(store):
+    cfg = types.SimpleNamespace(out=OUT)          # live_build reads only the output prefix
+    assert cloud.live_build(store, cfg) is None
+    for body in (b"{not json", b"[1, 2]", b'{"build_id": "../x"}', b'{"build_id": 7}'):
+        store.put(OUT + "live.json", body)
+        assert cloud.live_build(store, cfg) is None
+    store.put(OUT + "live.json", json.dumps({"build_id": "20261221-071503"}))
+    assert cloud.live_build(store, cfg) == "20261221-071503"
+    rows = [{"images": [{"path": "img/a.jpg"}, {"path": ""}, {}, "img/x.jpg"]}, {"images": None}, {}]
+    assert cloud.pointed_at(rows) == {"img/a.jpg"}
+
+
+def test_a_topup_with_nothing_new_is_marked_seen_and_publishes_nothing(store, home, tmp_path, capsys):
+    m = morning(home)
+    rows = [card(1, "p1221-00.jpg")]
+    seed(store, m, published="2026-12-20")
+    m.latest_deck = lambda: deck(m)
+    assert go(store, home, m, fake_refresh(m, deck(m), rows, {"p1221-00.jpg": b"0" * 10})) == 0
+    summary(capsys)
+    live = store.objs[OUT + "live.json"]
+
+    m2 = morning(tmp_path / "qb2")
+    later = deck(m2, fp="dec21.html:2:bbb")
+    m2.latest_deck = lambda: later
+    assert cloud.main(store=store, env=env_for(tmp_path / "qb2"), m=m2,
+                      runner=fake_refresh(m2, later, rows, {}, new=[]), now=lambda: T0) == 0
+    assert summary(capsys)["result"] == "nothing new"
+    assert store.objs[OUT + "live.json"] == live
+    assert store.json(STATE + "published-state.json")["seen"] == [later["fingerprint"]]
+
+
+def test_a_topup_on_a_state_from_the_mac_builds_the_whole_deck(store, home, capsys):
+    m = morning(home)
+    seed(store, m, published=m.today(), rows=[card(1, "p1221-00.jpg")], manifest=["img/p1221-00.jpg"])
+    later = deck(m, fp="dec21.html:2:bbb")
+    m.latest_deck = lambda: later
+    runner = fake_refresh(m, later, [card(1, "p1221-00.jpg"), card(2, "p1221-00.jpg", 10)],
+                          {"p1221-00.jpg": b"0" * 20})
+    assert go(store, home, m, runner) == 0
+    out = summary(capsys)
+    assert out["result"] == "built" and out["kind"] == "morning" and "rebuilt" in out
+    assert "--topup" not in runner.calls[0]
+    assert store.json(OUT + "live.json")["cards"] == 2
+
+
+def test_a_failed_refresh_publishes_nothing_and_keeps_the_state(store, home, capsys):
+    m = morning(home)
+    seed(store, m, published="2026-12-20")
+    m.latest_deck = lambda: deck(m)
+    before = dict(store.objs)
+
+    def broken(cmd, **kw):
+        return types.SimpleNamespace(returncode=3, stdout="", stderr="OVER CAP: 600 photo files")
+
+    assert go(store, home, m, broken) == 1
+    out = summary(capsys)
+    assert out["result"] == "failed" and "OVER CAP" in out["error"]
+    assert store.objs == before                                               # lock released, nothing else
+
+
+# ---------------------------------------------------------------- prune
+
+def test_prune_drops_builds_older_than_three_days_but_never_the_live_one(store, clock):
+    cfg = cloud.Config(home=Path("/nonexistent"), state=STATE, out=OUT)
+    old, live_old, recent = "20261217-071500", "20261216-071500", "20261220-071500"
+    clock.t = T0 - dt.timedelta(days=5)
+    for bid in (old, live_old):
+        store.put(f"{OUT}builds/{bid}/build.json", "{}")
+        store.put(f"{OUT}builds/{bid}/img/p1217-00.jpg", b"x")
+    store.put(f"{OUT}builds/notes/readme.txt", "kept: not a build folder")
+    clock.t = T0 - dt.timedelta(days=1)
+    store.put(f"{OUT}builds/{recent}/build.json", "{}")
+    gone = cloud.prune(store, cfg, {live_old}, T0)
+    assert gone == [old]
+    assert not any(n.startswith(f"{OUT}builds/{old}/") for n in store.objs)
+    assert f"{OUT}builds/{live_old}/img/p1217-00.jpg" in store.objs
+    assert f"{OUT}builds/{recent}/build.json" in store.objs
+    assert f"{OUT}builds/notes/readme.txt" in store.objs
+
+
+# ---------------------------------------------------------------- state and settings
+
+def test_the_state_leaves_out_what_every_run_rebuilds():
+    keep = ["published-date.txt", "carry/abc.json", "carry/img/abc-0.jpg", "morning/status.json", "vodcheck.json"]
+    drop = ["deck.html", "pub/quote-desk.html", "pub/img/p1221-00.jpg", "transcripts/n-x-1.json", "build.json",
+            ".lock", "morning/prep.lock", "published-state.tmp", "../x", "a//b", ""]
+    assert all(cloud.state_name(x) for x in keep)
+    assert not any(cloud.state_name(x) for x in drop)
+
+
+def test_saving_the_state_mirrors_deletions_but_never_touches_the_lock(store, tmp_path):
+    store.put(STATE + ".lock", "{}")
+    store.put(STATE + "carry/old.json", "{}")
+    store.put(STATE + "latest.json", "{}")
+    (tmp_path / "carry").mkdir()
+    (tmp_path / "latest.json").write_text("{}")
+    (tmp_path / "carry" / "new.json").write_text("{}")
+    (tmp_path / "deck.html").write_text("big")
+    got = cloud.save_state(store, STATE, tmp_path)
+    assert got == {"sent": 1, "deleted": 1, "files": 2}
+    assert set(store.objs) == {STATE + ".lock", STATE + "latest.json", STATE + "carry/new.json"}
+
+
+def test_settings_refuse_the_macs_desk_a_used_folder_and_overlapping_prefixes(tmp_path):
+    with pytest.raises(cloud.Refused):
+        cloud.Config.from_env({})
+    with pytest.raises(cloud.Refused):
+        cloud.Config.from_env({"QUOTE_BOARD_HOME": str(Path.home() / "quote-board")})
+    (tmp_path / "used").mkdir()
+    (tmp_path / "used" / "x").write_text("x")
+    with pytest.raises(cloud.Refused):
+        cloud.Config.from_env({"QUOTE_BOARD_HOME": str(tmp_path / "used")})
+    with pytest.raises(cloud.Refused):
+        cloud.Config.from_env({"QUOTE_BOARD_HOME": str(tmp_path / "qb"), "QUOTE_DESK_STATE_PREFIX": "desk/",
+                               "QUOTE_DESK_OUT_PREFIX": "desk/"})
+    with pytest.raises(cloud.Refused):
+        cloud.Config.from_env({"QUOTE_BOARD_HOME": str(tmp_path / "qb"), "QUOTE_DESK_STATE_PREFIX": "../x"})
+    cfg = cloud.Config.from_env({"QUOTE_BOARD_HOME": str(tmp_path / "qb")})
+    assert (cfg.state, cfg.out, cfg.bucket) == ("desk/state/", "desk/", "polymarketval-quote-state")
+    cfg = cloud.Config.from_env({"QUOTE_BOARD_HOME": str(tmp_path / "qb"), "QUOTE_DESK_STATE_PREFIX": STATE,
+                                 "QUOTE_DESK_OUT_PREFIX": "/desk/test"})
+    assert (cfg.state, cfg.out) == (STATE, OUT)
