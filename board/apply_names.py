@@ -39,9 +39,11 @@ for c in cards.values():
     if c.get("id") and kept.is_file():
         row = json.loads(kept.read_text())
         if row.get("text") != c["text"]:
-            # Not the "YouTube card kept from ..." note: refresh.py adds it fresh each morning,
-            # so writing it back stacked one more copy on the card every day it was carried.
+            # Not the "YouTube card kept from ..." or "Top-up card kept from ..." note: refresh.py
+            # adds it fresh each morning, so writing it back stacked one more copy on the card
+            # every day it was carried.
             row["text"] = c["text"]
             row["notes"] = [n for n in c["notes"]
-                            if not (isinstance(n, str) and n.startswith("YouTube card kept from"))]
+                            if not (isinstance(n, str)
+                                    and n.startswith(("YouTube card kept from", "Top-up card kept from")))]
             kept.write_text(json.dumps(row))

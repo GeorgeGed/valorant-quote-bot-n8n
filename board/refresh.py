@@ -275,7 +275,13 @@ def is_x_post(row: dict) -> bool:
     return bool(X_POST.match(row.get("vod") or ""))
 
 
+def upload_windowed(row: dict) -> bool:
+    """A card that stays up for YT_DAYS days from its upload (keep_youtube, carry_alive)."""
+    return is_youtube(row) or is_x_post(row)
+
+
 CARRY_NOTE = "YouTube card kept from"   # board/apply_names.py strips notes with this prefix too
+TOPUP_NOTE = "Top-up card kept from"    # ...and this one (a top-up's card, kept one more morning)
 PAGE_MARGIN = 400_000   # bytes the page adds around the card data: template, "after" lines
 
 
@@ -285,7 +291,20 @@ def window_day(row: dict) -> str:
 
 
 def without_carry_note(notes) -> list:
-    return [n for n in notes or [] if not (isinstance(n, str) and n.startswith(CARRY_NOTE))]
+    return [n for n in notes or [] if not (isinstance(n, str) and n.startswith((CARRY_NOTE, TOPUP_NOTE)))]
+
+
+def carry_alive(row: dict, deck_day: dt.date, oldest: str) -> bool:
+    """Whether a card in carry/ may still be shown on deck_day's page.
+
+    A YouTube or X card: YT_DAYS days from its upload. A card a same-day top-up added (topupDay):
+    the morning after that top-up too, whatever it is (George, 21 Dec 2026, below)."""
+    try:
+        if row.get("topupDay") and deck_day <= dt.date.fromisoformat(row["topupDay"]) + dt.timedelta(days=1):
+            return True
+    except (TypeError, ValueError):   # a damaged file: judged as a YouTube card, or cleared
+        pass
+    return upload_windowed(row) and window_day(row) >= oldest
 
 
 # A card's lasting name (George, 20 Dec 2026: a card he has used moves to a Used section and
@@ -381,7 +400,7 @@ def keep_youtube(rows: list[dict], deck_day: dt.date) -> int:
     oldest = (deck_day - dt.timedelta(days=YT_DAYS - 1)).isoformat()
     undated = 0
     for r in rows:
-        if not (is_youtube(r) or is_x_post(r)) or not r.get("id"):
+        if not upload_windowed(r) or not r.get("id"):
             continue
         day = window_day(r)
         if not day:
@@ -405,6 +424,38 @@ def keep_youtube(rows: list[dict], deck_day: dt.date) -> int:
     return undated
 
 
+# George, 21 Dec 2026: a card that a same-day top-up adds in the evening was gone the next
+# morning. The 05:30 deck leaves out every card already published (VQD_DECK_KEEP_IDS) and only
+# YouTube cards were carried, so an evening card he had not used that night never came back.
+# A top-up's cards are now kept in carry/ for the next morning, in the same "Earlier days" group
+# as carried YouTube cards and through the same English check and dedupe; then they go.
+def keep_topup(rows: list[dict], deck_day: dt.date) -> int:
+    """Copy a top-up's new cards (photos included) into carry/ for the next morning.
+
+    Runs in topup() before pack_photos, while each photo is still its own file. A YouTube
+    card that keep_youtube() already kept keeps its window too (carry_alive)."""
+    (CARRY / "img").mkdir(parents=True, exist_ok=True)
+    done = 0
+    for r in rows:
+        if not r.get("id"):
+            continue
+        kept = dict(r)
+        for k in ("added", "carried", "pos"):   # today's page only
+            kept.pop(k, None)
+        kept["notes"] = without_carry_note(r.get("notes"))
+        kept["images"] = []
+        for i, im in enumerate(r.get("images") or []):
+            name = f"{r['id']}-{i}.jpg"
+            if (PUB / im["path"]).is_file():   # a missing photo never stops the top-up
+                shutil.copyfile(PUB / im["path"], CARRY / "img" / name)
+                kept["images"].append({"path": name, "bytes": im.get("bytes", 0)})
+        kept["carriedFrom"] = kept["topupDay"] = deck_day.isoformat()
+        kept["topupSince"] = r.get("added") or ""
+        (CARRY / f"{r['id']}.json").write_text(json.dumps(kept))
+        done += 1
+    return done
+
+
 def with_carry(rows: list[dict], deck_day: dt.date) -> list[dict]:
     """Keep this deck's YouTube cards for later mornings, and add earlier ones still inside the window.
 
@@ -418,13 +469,13 @@ def with_carry(rows: list[dict], deck_day: dt.date) -> list[dict]:
     texts = {r.get("text") for r in rows}
     keys = {r.get("key") for r in rows if r.get("key")}
     spoken = [(r.get("src"), quote_words(r.get("text", ""))) for r in rows]
-    waiting, foreign = [], []
+    candidates, foreign = [], []
     for path in sorted(CARRY.glob("*.json")):
         try:
             row = json.loads(path.read_text())
         except (OSError, ValueError):
             continue
-        if window_day(row) < oldest:   # '' (undated) sorts first, so it goes too
+        if not carry_alive(row, deck_day, oldest):   # an undated YouTube card ('') goes too
             for im in row.get("images") or []:
                 (CARRY / "img" / im["path"]).unlink(missing_ok=True)
             path.unlink(missing_ok=True)
@@ -441,6 +492,15 @@ def with_carry(rows: list[dict], deck_day: dt.date) -> list[dict]:
         words = quote_words(row.get("text", ""))
         if row["key"] in keys or any(src == row["src"] and same_passage(words, w) for src, w in spoken):
             continue
+        candidates.append((row, words))
+    # Two kept cards can cut the same stretch too (a YouTube card and a top-up's re-cut of it):
+    # the one kept most recently stands for both, so no card shows twice.
+    candidates.sort(key=lambda rw: rw[0].get("carriedFrom") or "", reverse=True)
+    waiting, taken = [], []
+    for row, words in candidates:
+        if any(o["key"] == row["key"] or (o["src"] == row["src"] and same_passage(words, w)) for o, w in taken):
+            continue
+        taken.append((row, words))
         waiting.append(row)
     if foreign:
         print(f"left off {len(foreign)} carried card(s) not in English: "
@@ -453,6 +513,14 @@ def with_carry(rows: list[dict], deck_day: dt.date) -> list[dict]:
     photos_left = MAX_VERSION_BYTES - MAX_PAGE_BYTES - sum(
         im.get("bytes", 0) for r in rows for im in r.get("images") or [])
     bytes_left = MAX_PAGE_BYTES - PAGE_MARGIN - len(json.dumps(rows))
+    # An evening top-up can add 100+ cards to a morning deck of 240: their page previews alone
+    # would not fit beside today's cards. Kept cards sit in a closed group, so their previews
+    # shrink first (the photos he downloads stay full size); only what still does not fit is left off.
+    need = sum(len(json.dumps(r)) + 200 for r in waiting)
+    if need > bytes_left:
+        shrunk = shrink_thumbs(waiting, max(0, _thumb_bytes(waiting) - (need - bytes_left)))
+        if shrunk:
+            print(f"shrank {shrunk} thumbnails of carried cards so they fit beside today's")
     nxt = max((r.get("n") or 0 for r in rows), default=0) + 1
     added, left_off = [], 0
     for row in waiting:
@@ -461,9 +529,15 @@ def with_carry(rows: list[dict], deck_day: dt.date) -> list[dict]:
         when = row.pop("carriedFrom", None) or ""
         # The page keeps carried cards below today's, in their own group (build_desk.py).
         row["carried"] = when or True
-        row["notes"] = without_carry_note(row.get("notes")) + [
-            f"{CARRY_NOTE} the {when} deck (uploaded {window_day(row)}): "
-            f"{'X' if is_x_post(row) else 'YouTube'} cards stay up for {YT_DAYS} days from upload."]
+        if upload_windowed(row) and window_day(row) >= oldest:
+            note = (f"{CARRY_NOTE} the {when} deck (uploaded {window_day(row)}): "
+                    f"{'X' if is_x_post(row) else 'YouTube'} cards stay up for {YT_DAYS} days from upload.")
+        else:
+            since = row.get("topupSince")
+            note = (f"{TOPUP_NOTE} the {row.get('topupDay') or when} top-up"
+                    + (f" (new since {since} that day)" if since else "")
+                    + ": a card a top-up adds stays up one more morning.")
+        row["notes"] = without_carry_note(row.get("notes")) + [note]
         cost = len(json.dumps(row)) + 200
         photo_bytes = sum(s.stat().st_size for s in sources)
         if photo_bytes > photos_left or cost > bytes_left:
@@ -481,9 +555,11 @@ def with_carry(rows: list[dict], deck_day: dt.date) -> list[dict]:
         bytes_left -= cost
         added.append(row)
     if added:
-        print(f"carried {len(added)} YouTube card(s) from earlier decks (window {YT_DAYS} days from upload)")
+        late = sum(1 for r in added if any(str(n).startswith(TOPUP_NOTE) for n in r["notes"]))
+        print(f"carried {len(added) - late} YouTube card(s) from earlier decks (window {YT_DAYS} days from upload)"
+              + (f" and {late} card(s) a top-up added yesterday" if late else ""))
     if left_off:
-        print(f"left {left_off} carried YouTube card(s) off today's page: the Artifact size caps are full")
+        print(f"left {left_off} carried card(s) off today's page: the Artifact size caps are full")
     return rows + added
 
 
@@ -773,7 +849,8 @@ def published_rows() -> list[dict]:
     rows = [ensure_key(r) for r in json.loads(path.read_text())]
     for r in rows:
         r.setdefault("pos", r.get("n"))
-        if "carried" not in r and any(isinstance(x, str) and x.startswith(CARRY_NOTE) for x in r.get("notes") or []):
+        if "carried" not in r and any(isinstance(x, str) and x.startswith((CARRY_NOTE, TOPUP_NOTE))
+                                      for x in r.get("notes") or []):
             r["carried"] = True
     return rows
 
@@ -846,6 +923,7 @@ def topup(cards: list[dict], deck_day: dt.date, built: dt.datetime | None, since
         r["n"], r["added"] = nxt, since
         nxt += 1
     keep_youtube(kept, deck_day)
+    keep_topup(kept, deck_day)   # ...and every one of them for tomorrow morning
     packs = pack_photos(kept, deck_day, start=next_pack(published, deck_day), clear=False)
     rows = old + kept
     follow_ups(rows)
