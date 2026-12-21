@@ -39,6 +39,12 @@ YOUTUBE_URL_ALLOWLIST = re.compile(
 )
 
 
+# An X post (21 Dec 2026). Its video is never fetched here: worker/x_inbox.py copied it from the VAL
+# Board into the clip inbox, and clip_channels.stage_inbox_audio put that copy in the audio cache under
+# this URL. No copy cached is an error, never a yt-dlp call, which would be a request to X.
+X_POST_URL_ALLOWLIST = re.compile(r"^https://x\.com/[A-Za-z0-9_]{1,15}/status/\d{5,25}$")
+
+
 class AudioError(RuntimeError):
     """Download or transcode failure, already sanitized for logging."""
 
@@ -113,7 +119,8 @@ def validate_vod_url(url: str) -> str:
     separately so a malformed Twitch URL cannot pass as a YouTube one.
     """
     candidate = url.strip() if isinstance(url, str) else ""
-    if VOD_URL_ALLOWLIST.match(candidate) or YOUTUBE_URL_ALLOWLIST.match(candidate):
+    if (VOD_URL_ALLOWLIST.match(candidate) or YOUTUBE_URL_ALLOWLIST.match(candidate)
+            or X_POST_URL_ALLOWLIST.match(candidate)):
         return candidate
     raise AudioError("refusing to process a URL outside the source allowlist")
 
@@ -668,6 +675,8 @@ def download_audio(
             log.info("using cached audio for %s (%.1f MB)", url,
                      cached.stat().st_size / 1e6)
             return _materialize_cached_audio(cached, dest_dir)
+        if X_POST_URL_ALLOWLIST.match(url):
+            raise AudioError("an X post is read only from its inbox copy, and none is cached")
 
         log.info("downloading audio for %s", url)
         # yt-dlp spawns ffmpeg as a grandchild. subprocess.run(timeout=...) kills

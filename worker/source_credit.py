@@ -64,6 +64,28 @@ INTERVIEW_SHOWS = {
 CLIP_CHANNELS = {"aloneval", "valocook", "newsval", "news valorant"}
 
 
+# An X post (21 Dec 2026, worker/x_inbox.py). Its id says when it was posted: X ids are snowflakes,
+# milliseconds since X's epoch in the bits above 22. So the date is read off the URL, and nothing
+# ever asks X (yt-dlp on an x.com URL would). The credit names the account that posted it, since
+# the post is the source George links: "[@Sentinels on X, Dec 20]".
+X_POST_URL = re.compile(r"^https://x\.com/(?P<account>[A-Za-z0-9_]{1,15})/status/(?P<id>\d{5,25})")
+X_EPOCH_MS = 1288834974657
+
+
+def x_post_timestamp(url: str) -> int | None:
+    """Unix seconds an X post went up, from its id alone; None when the URL is not a post."""
+    m = X_POST_URL.match(url or "")
+    if not m:
+        return None
+    ms = (int(m.group("id")) >> 22) + X_EPOCH_MS
+    return ms // 1000 if ms > X_EPOCH_MS else None
+
+
+def x_post_label(url: str) -> str:
+    m = X_POST_URL.match(url or "")
+    return f"@{m.group('account')} on X" if m else ""
+
+
 class DateUnavailable(RuntimeError):
     """The stream date could not be established, so no credit line is written."""
 
@@ -117,6 +139,8 @@ def _save_cache(data: dict) -> None:
 
 def fetch_upload_timestamp(vod_url: str, timeout: int = 90) -> int | None:
     """Unix upload time for a VOD, or None. Cached: the answer never changes."""
+    if X_POST_URL.match(vod_url or ""):
+        return x_post_timestamp(vod_url)
     cache = _load_cache()
     if vod_url in cache:
         entry = cache[vod_url]
@@ -184,6 +208,8 @@ def credit_line(speaker: str, vod_url: str, uploader: str = "") -> str:
     timestamp = fetch_upload_timestamp(vod_url)
     if timestamp is None:
         return ""
+    if X_POST_URL.match(vod_url or ""):
+        return f"[{x_post_label(vod_url)}, {format_date(pacific_date(timestamp))}]"
     if not uploader:
         uploader = cached_uploader(vod_url)
     label = source_label(speaker, uploader)

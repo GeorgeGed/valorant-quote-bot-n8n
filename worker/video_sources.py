@@ -24,6 +24,11 @@ panel     true for a source where several people talk on every upload (a team
           for per-answer attribution (worker/panel_answers.py), like a presser.
 
 VQD_CLIP_CHANNELS, when set, still overrides the folder list on either side.
+
+X POSTS (21 Dec 2026) are not listed here. worker/x_inbox.py copies the VAL Board's X video posts
+into youtube/x-<account>/ every 10 minutes, one folder per account, and the accounts are whatever
+the board reads, so the cloud finds those folders in the inbox itself (x_folders). VQD_X_FEED=0
+turns them off without a rebuild.
 """
 
 from __future__ import annotations
@@ -34,6 +39,8 @@ import re
 from pathlib import Path
 
 CONFIG = Path(__file__).resolve().parent.parent / "config" / "video_sources.json"
+# Not "x": the Mac must never list or fetch X (that would be X's own pages and API). X posts come
+# only from the VAL Board through worker/x_inbox.py, so an "x" row here is ignored like any typo.
 PLATFORMS = ("youtube", "tiktok", "twitchclips", "kick")
 _FALLBACK = [{"platform": "youtube", "handle": h}
              for h in ("AloneVal", "ValoCook", "newsval", "alotalksesports")]
@@ -84,6 +91,20 @@ def folders() -> list[str]:
     if env:
         return [c.strip() for c in env.split(",") if c.strip()]
     return [s["folder"] for s in load()]
+
+
+def x_folders(inbox: str | Path | None = None) -> list[str]:
+    """The inbox folders worker/x_inbox.py fills (youtube/x-<account>), sorted; [] when off or absent."""
+    if os.environ.get("VQD_X_FEED", "1") == "0":
+        return []
+    root = inbox if inbox is not None else os.environ.get("VQD_YOUTUBE_INBOX")
+    if not root:
+        return []
+    try:
+        return sorted(p.name for p in Path(root).iterdir()
+                      if p.is_dir() and re.fullmatch(r"x-[a-z0-9_]+", p.name))
+    except OSError:
+        return []
 
 
 def panels() -> set[str]:
