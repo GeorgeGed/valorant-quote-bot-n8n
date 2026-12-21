@@ -823,3 +823,15 @@ def test_a_transcript_that_cannot_be_cut_is_transcribed_afresh(tmp_path, monkeyp
     result = run_batch._process_locked(job, timeout=60, force=False, result={"skipped_transcribe": False},
                                        started=time.monotonic())
     assert calls == ["transcribe", "select"] and result["skipped_transcribe"] is False
+
+
+def test_cards_left_out_for_want_of_photos_are_named():
+    import render_deck
+    cards = [{"_streamer": "zikzlol", "imagesComplete": True},
+             {"_streamer": "rob moore", "imagesComplete": False},
+             {"speaker": "Rob Moore", "imagesComplete": False},
+             {"_streamer": "tarik"}]
+    kept, note = render_deck.split_incomplete(cards)
+    assert kept == cards[:1]
+    assert note == "  3 card(s) left out for want of two photos: rob moore x1, Rob Moore x1, tarik x1"
+    assert render_deck.split_incomplete(cards[:1]) == (cards[:1], "")

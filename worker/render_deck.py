@@ -1544,6 +1544,25 @@ def card_age_days(card: dict, today: date | None = None) -> float | None:
     return None
 
 
+def split_incomplete(cards: list[dict]) -> tuple[list[dict], str]:
+    """The cards that have both images, and a line naming whose cards did not ("" when none).
+
+    --only-complete used to drop them without a word. On 21 Dec 2026 a Rob Moore card from the
+    Sentinels broadcast went that way (Riot hold only two-shots of him, and he has no Liquipedia page),
+    and the deck said 244 rendered and 243 on the page with nothing in between.
+    """
+    kept = [card for card in cards if card.get("imagesComplete")]
+    if len(kept) == len(cards):
+        return kept, ""
+    who: dict[str, int] = {}
+    for card in cards:
+        if not card.get("imagesComplete"):
+            name = str(card.get("_streamer") or card.get("speaker") or "?")
+            who[name] = who.get(name, 0) + 1
+    return kept, (f"  {len(cards) - len(kept)} card(s) left out for want of two photos: "
+                  + ", ".join(f"{name} x{count}" for name, count in sorted(who.items(), key=lambda kv: -kv[1])))
+
+
 def drop_stale(cards: list[dict], max_age_days: float,
                today: date | None = None) -> tuple[list, list]:
     """Split cards into (fresh, [(stale_card, age_days), ...]).
@@ -1616,7 +1635,9 @@ def main() -> int:
     data = json.loads(Path(args.batch).read_text(encoding="utf-8"))
     cards = data["quotes"]
     if args.only_complete:
-        cards = [c for c in cards if c.get("imagesComplete")]
+        cards, note = split_incomplete(cards)
+        if note:
+            print(note)
     if args.max_age_days:
         cards, dropped = drop_stale(cards, args.max_age_days)
         for card, age in dropped:
