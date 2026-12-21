@@ -1423,7 +1423,10 @@ try {
 // the last check, it asks for that build and swaps it in when it is newer than the cards on the
 // page: a later deck, or a later top-up of the same deck. The same deck rebuilt in the cloud never
 // replaces the Mac's page, which can carry name repairs. Any failure keeps the cards the page has.
-const CLOUD_EVERY = 5 * 60 * 1000, PART_CALLS = 3, SLICE_MAX = 2000000;
+// desk_photo takes 1..2,000,000 bytes a call, and claude.ai refuses connector answers over a size it
+// does not publish (the cloud job slices parts at 1.5 MB for it), so a slice is read 1,000,000 bytes
+// at a time: about 1.34 MB of base64 an answer.
+const CLOUD_EVERY = 5 * 60 * 1000, PART_CALLS = 3, SLICE_MAX = 2000000, SLICE_CALL = 1000000;
 const RECONNECT = "Reconnect " + LINKS + " in claude.ai Settings → Connectors to load the newest cards";
 const ALLOW = "Allow " + LINKS + " for this page to load the newest cards";
 const cloudImg = new WeakMap();   // a swapped-in card's photo -> the build it belongs to
@@ -1505,8 +1508,9 @@ async function fetchParts(api, cloud) {
 }
 
 // A swapped-in build's photos are slices of its packs (images[].path is "img/<pack>"), read through
-// desk_photo, 2,000,000 bytes a call at most: a bigger slice comes in pieces. A photo kept whole (no
-// offset) is read only when it fits one call; otherwise it is unavailable.
+// desk_photo, SLICE_CALL bytes a call (a card photo is about 300-500 KB, so one call). A photo kept
+// whole (no offset) is read in one call, and only when it is 2,000,000 bytes or less; otherwise it
+// is unavailable.
 function cloudPhoto(im, id) {
   const name = im.path.slice(4), whole = im.offset == null;
   const at = whole ? 0 : im.offset, size = im.bytes;
@@ -1518,8 +1522,9 @@ function cloudPhoto(im, id) {
       const api = await linksApi();
       if (!api) return null;
       const pieces = [];
-      for (let from = at; from < at + size; from += SLICE_MAX) {
-        const want = Math.min(SLICE_MAX, at + size - from);
+      const step = whole ? size : SLICE_CALL;
+      for (let from = at; from < at + size; from += step) {
+        const want = Math.min(step, at + size - from);
         const r = ((await deskCall(api, "desk_photo", { build_id: id, name, offset: from, bytes: want })) || {}).payload;
         if (!r || r.build_id !== id || r.name !== name || r.offset !== from || r.bytes !== want || typeof r.data !== "string") return null;
         const bin = atob(r.data);
