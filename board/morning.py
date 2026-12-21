@@ -16,6 +16,10 @@ check says TOP-UP and prep adds only the cards the page does not have yet (refre
 card says "New since HH:MM". stamp records the fingerprint, so an unchanged deck is
 published once.
 
+Cloud desk (21 Dec 2026): `stamp` and a `names` that repaired something end by handing the page to
+the cloud desk (board/cloud_desk.py adopt), best effort, in one more line, so the cloud's next
+top-up starts from these rows and keeps the name repairs. It never changes their exit code.
+
 Why it exists: every morning run from 12 to 14 Nov stalled for hours. Each time
 the run improvised its own `python3 -c` to look inside desk-data.json, nobody
 was at the Mac to approve the new command, and the run sat on the permission
@@ -34,6 +38,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.parse
 import urllib.request
@@ -62,6 +67,8 @@ LP_API = "https://liquipedia.net/valorant/api.php"
 LP_GAP = 2.1          # Liquipedia asks for one request every 2 seconds
 LOOKUP_LIMIT = 300    # seconds for one lookup call, well inside the Bash tool's 600s
 FLAG = re.compile(r"[\U0001F1E6-\U0001F1FF]{2}")
+ADOPT_WAIT = 60       # seconds stamp and names wait for the cloud adopt's line; it carries on after
+ADOPT_LOG = Path.home() / "Library" / "Logs" / "quote-desk-adopt.log"
 
 
 def today() -> str:
@@ -543,7 +550,59 @@ def cmd_names(arg: str) -> int:
     print(f"\nRebuilt. Publish once more: get_artifact slug={SLUG} for base_version, then "
           f"publish_files with slug={SLUG}, that base_version and files =\n"
           f"{json.dumps([PAGE_FILE], separators=(',', ':'))}\nand no remove (the photos did not change).")
+    if published_today():
+        adopt_cloud()
     return 0
+
+
+def adopt_wanted() -> bool:
+    """Only the Mac's own desk adopts, never a test's or the cloud job's board home.
+    QUOTE_DESK_ADOPT=1 or 0 says otherwise."""
+    flag = os.environ.get("QUOTE_DESK_ADOPT", "").strip()
+    if flag in ("0", "1"):
+        return flag == "1"
+    return HOME.expanduser().resolve() == (Path.home() / "quote-board").resolve()
+
+
+def adopt_words(s: dict) -> str:
+    if s.get("result") == "adopted":
+        sent = s.get("sent") or {}
+        return (f"this page is now the cloud build {s.get('build_id')} ({s.get('cards')} cards; "
+                f"{sent.get('sent', 0)} photo pack(s) sent, {sent.get('copied', 0)} copied in the bucket).")
+    if s.get("result") == "skipped":
+        return f"nothing to adopt: {s.get('why')}."
+    return f"not adopted ({s.get('result') or 'failed'}: {s.get('error') or s.get('why') or 'no reason given'})."
+
+
+def adopt_cloud(wait: float = ADOPT_WAIT) -> None:
+    """Best effort, never this command's exit code or output contract: make the page just stamped or
+    repaired the cloud desk's live build (board/cloud_desk.py adopt --if-seeded). Without it the cloud's
+    next top-up rebuilds from its own rows and the page swaps away from the name repairs. adopt can
+    wait 10 minutes for a cloud run's lock, longer than a Bash call here may take, so it runs in its
+    own session and carries on after `wait` seconds. One line either way; the whole run is in ADOPT_LOG."""
+    if not adopt_wanted():
+        return
+    try:
+        ADOPT_LOG.parent.mkdir(parents=True, exist_ok=True)
+        if ADOPT_LOG.exists() and ADOPT_LOG.stat().st_size > 2_000_000:
+            ADOPT_LOG.replace(ADOPT_LOG.with_name(ADOPT_LOG.name + ".1"))
+        env = {**os.environ, "QUOTE_BOARD_HOME": str(HOME), "QUOTE_DESK_ADOPT_LOG": str(ADOPT_LOG)}
+        with tempfile.TemporaryFile("w+") as out, open(ADOPT_LOG, "a") as err:
+            proc = subprocess.Popen([str(PY), str(REPO / "board" / "cloud_desk.py"), "adopt", "--if-seeded"],
+                                    cwd=REPO, env=env, stdin=subprocess.DEVNULL, stdout=out, stderr=err,
+                                    start_new_session=True)
+            try:
+                proc.wait(timeout=wait)
+            except subprocess.TimeoutExpired:
+                print(f"Cloud desk: still sending this page; it carries on in the background (log {ADOPT_LOG}).")
+                return
+            out.seek(0)
+            lines = [x for x in out.read().splitlines() if x.startswith("{")]
+        s = json.loads(lines[-1]) if lines else {
+            "result": "failed", "error": f"adopt exited {proc.returncode} without a summary (log {ADOPT_LOG})"}
+        print("Cloud desk: " + adopt_words(s))
+    except Exception as exc:  # noqa: BLE001 - the stamp or repair is done; only the cloud's copy failed
+        print(f"Cloud desk: not adopted ({type(exc).__name__}: {exc})."[:400])
 
 
 def cmd_stamp() -> int:
@@ -568,6 +627,7 @@ def cmd_stamp() -> int:
     save_published({"date": today(), "at": now(), "fingerprint": latest.get("fingerprint", ""),
                     "cards": len(rows), "seen": []})
     print(f"Stamped {today()} at {now()}. Next: {CMD} candidates")
+    adopt_cloud()
     return 0
 
 

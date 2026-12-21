@@ -1,9 +1,11 @@
 """board/cloud_desk.py: the Quote Desk built in the cloud (Cloud Run job quote-desk-build, 21 Dec 2026)."""
 import base64
 import datetime as dt
+import fcntl
 import hashlib
 import importlib.util
 import json
+import os
 import sys
 import threading
 import types
@@ -585,3 +587,258 @@ def test_settings_refuse_the_macs_desk_a_used_folder_and_overlapping_prefixes(tm
     cfg = cloud.Config.from_env({"QUOTE_BOARD_HOME": str(tmp_path / "qb"), "QUOTE_DESK_STATE_PREFIX": STATE,
                                  "QUOTE_DESK_OUT_PREFIX": "/desk/test"})
     assert (cfg.state, cfg.out) == (STATE, OUT)
+
+
+# ---------------------------------------------------------------- adopt: the Mac's page becomes the cloud's build
+
+PACKS = {"p1221-00.jpg": b"0" * 20, "p1221-01.jpg": b"1" * 10}
+STATE_SHAPE = ["carry/abc.json", "carry/img/abc-0.jpg", "cloud-build.json", "deck_date.txt", "desk-data.json",
+               "latest.json", "manifest.json", "morning/status.json", "politics-data.json", "publish-plan.json",
+               "published-date.txt", "published-desk.json", "published-manifest.json", "published-state.json",
+               "static-desks.json", "vodcheck.json"]
+
+
+def repaired_rows():
+    rows = [card(1, "p1221-00.jpg"), card(2, "p1221-00.jpg", 10), card(3, "p1221-01.jpg")]
+    rows[1]["text"] = '"Karmine Corp are back"'          # `morning names` fixed "carmine c"
+    return rows
+
+
+def mac_home(base, m, rows, packs=PACKS, *, fp="dec21.html:1:aaa", at="07:05", status=None, stamped=True):
+    """George's ~/quote-board after `morning stamp` (and `morning names`): what adopt reads."""
+    h = base / "mac"
+    for d in ("pub/img", "morning", "carry/img", "transcripts"):
+        (h / d).mkdir(parents=True, exist_ok=True)
+    today = m.today()
+    names = sorted("img/" + n for n in packs)
+    files = {
+        "latest.json": json.dumps(deck(m, fp)), "deck_date.txt": "Monday 21 December 2026",
+        "deck.html": "<html>the whole deck</html>", "transcripts/a.json": "{}",
+        "pub/quote-desk.html": "<!doctype html><title>The Mac's page</title>", "pub/preview.html": "x",
+        "manifest.json": json.dumps(names), "published-manifest.json": json.dumps(names),
+        "desk-data.json": json.dumps(rows), "published-desk.json": json.dumps(rows),
+        "publish-plan.json": json.dumps({"batches": [names], "remove": []}), "vodcheck.json": "{}",
+        "politics-data.json": "[]", "static-desks.json": "[]", "carry/abc.json": "{}",
+        "morning/status.json": json.dumps(status or {"date": today, "state": "ready", "cards": len(rows)}),
+        f"morning/names-{today}.json": "[]", "morning/prep.lock": "", "published-date.txt.morning-0720": today,
+    }
+    if stamped:
+        files["published-date.txt"] = today + "\n"
+        files["published-state.json"] = json.dumps({"date": today, "at": at, "fingerprint": fp,
+                                                    "cards": len(rows), "seen": []})
+    for rel, text in files.items():
+        (h / rel).write_text(text)
+    (h / "carry" / "img" / "abc-0.jpg").write_bytes(b"jpg")
+    for name, data in packs.items():
+        (h / "pub" / "img" / name).write_bytes(data)
+    return h
+
+
+def files_of(home):
+    return {p.relative_to(home).as_posix(): (p.stat().st_mtime_ns, hashlib.md5(p.read_bytes()).hexdigest())
+            for p in sorted(home.rglob("*")) if p.is_file()}
+
+
+def adopt(store, mac, m, *, clock=None, args=("adopt",), sleep=None):
+    env = {"QUOTE_BOARD_HOME": str(mac), "QUOTE_DESK_STATE_PREFIX": STATE, "QUOTE_DESK_OUT_PREFIX": OUT}
+    return cloud.main(list(args), store=store, env=env, now=clock or (lambda: T0), today=m.today,
+                      sleep=sleep or (lambda s: None))
+
+
+def test_adopt_makes_the_macs_stamped_page_the_live_build_and_leaves_the_state_a_stamp_would(store, home,
+                                                                                            tmp_path, capsys):
+    m = morning(home)
+    rows = repaired_rows()
+    mac = mac_home(tmp_path, m, rows)
+    before = files_of(mac)
+    assert adopt(store, mac, m) == 0
+    out = summary(capsys)
+    bid = f"{m.today().replace('-', '')}-071503"
+    assert out["result"] == "adopted" and out["build_id"] == bid and out["mode"] == "adopt"
+    root = f"{OUT}builds/{bid}/"
+    build = store.json(OUT + "live.json")
+    assert build == store.json(root + "build.json")
+    latest = deck(m)
+    assert (build["date"], build["fingerprint"], build["built_at"]) == (m.today(), latest["fingerprint"],
+                                                                         latest["built_at"])
+    assert (build["kind"], build["since"], build["new"], build["cards"], build["parts"]) == ("morning", None, [], 3, 1)
+    assert build["deck_date"] == "Monday 21 December 2026" and build["made_at"] == "2026-12-21T07:15:03Z"
+    assert build["packs"] == [{"name": "p1221-00.jpg", "bytes": 20}, {"name": "p1221-01.jpg", "bytes": 10}]
+    assert json.loads(store.objs[root + "cards-0.json"][0]) == rows                 # the repaired rows
+    assert store.objs[root + "quote-desk.html"][0] == (mac / "pub" / "quote-desk.html").read_bytes()
+    assert store.objs[root + "img/p1221-01.jpg"][0] == b"1" * 10
+    # <state> is what this job's build and stamp leave, made from the stamped page.
+    assert sorted(n[len(STATE):] for n in store.objs if n.startswith(STATE)) == STATE_SHAPE
+    assert store.json(STATE + "published-desk.json") == rows == store.json(STATE + "desk-data.json")
+    assert store.json(STATE + "published-manifest.json") == ["img/p1221-00.jpg", "img/p1221-01.jpg"]
+    assert store.json(STATE + "manifest.json") == ["img/p1221-00.jpg", "img/p1221-01.jpg"]
+    assert store.json(STATE + "published-state.json")["at"] == "07:05"
+    made = store.json(STATE + "cloud-build.json")
+    assert (made["build_id"], made["out"], made["kind"], made["adopted"]) == (bid, OUT, "morning", True)
+    # The state comes before live.json, cloud-build.json last of it; live.json is the last write.
+    writes = [name for how, name in store.log if how in ("put", "copy")]
+    assert writes[-2:] == [STATE + "cloud-build.json", OUT + "live.json"]
+    assert STATE + ".lock" not in store.objs
+    assert files_of(mac) == before                                                   # the Mac's desk is only read
+
+
+def test_after_adopt_the_cloud_finds_nothing_new_and_tops_up_the_repaired_rows(store, home, tmp_path, capsys,
+                                                                                clock):
+    m = morning(home)
+    rows = repaired_rows()
+    assert adopt(store, mac_home(tmp_path, m, rows), m) == 0
+    adopted = summary(capsys)["build_id"]
+    # The same deck: the next cloud run stops at the check.
+    m.latest_deck = lambda: deck(m)
+    runner = fake_refresh(m, deck(m), [], {})
+    assert go(store, home, m, runner) == 0
+    assert summary(capsys)["result"] == "nothing new" and runner.calls == []
+    # A rebuilt deck: a top-up of the Mac's repaired rows, on the adopted build's packs.
+    home2 = tmp_path / "qb2"
+    m2 = morning(home2)
+    m2.now = lambda: "17:20"
+    later = deck(m2, fp="dec21.html:2:bbb", cards=4)
+    m2.latest_deck = lambda: later
+    inner = fake_refresh(m2, later, rows + [card(4, "p1221-02.jpg")], {"p1221-02.jpg": b"2" * 10}, new=[4])
+    seen = {}
+
+    def runner2(cmd, **kw):
+        if "--topup" in cmd:
+            seen["rows"] = json.loads((home2 / "published-desk.json").read_text())
+            seen["packs"] = sorted(p.name for p in (home2 / "pub" / "img").iterdir())
+            seen["since"] = cmd[-1]
+        return inner(cmd, **kw)
+
+    clock.t = T0 + dt.timedelta(hours=10)
+    assert cloud.main(store=store, env=env_for(home2), m=m2, runner=runner2, now=clock) == 0
+    out = summary(capsys)
+    assert out["result"] == "built" and out["kind"] == "topup"
+    assert seen == {"rows": rows, "packs": ["p1221-00.jpg", "p1221-01.jpg"], "since": "07:05"}
+    build = store.json(OUT + "live.json")
+    root = f"{OUT}builds/{build['build_id']}/"
+    assert (build["since"], build["new"]) == ("07:05", [4])
+    assert ("copy", root + "img/p1221-00.jpg") in store.log and ("copy", root + "img/p1221-01.jpg") in store.log
+    assert ("put", root + "img/p1221-02.jpg") in store.log                          # only the new pack is sent
+    assert store.objs[root + "img/p1221-01.jpg"][0] == store.objs[f"{OUT}builds/{adopted}/img/p1221-01.jpg"][0]
+    assert "adopted" not in store.json(STATE + "cloud-build.json")                  # the cloud's own now
+
+
+def test_adopt_waits_for_a_cloud_runs_lock_and_gives_up_after_ten_minutes(store, home, tmp_path, capsys, clock):
+    m = morning(home)
+    mac = mac_home(tmp_path, m, repaired_rows())
+    job = cloud.Lock(store, STATE + ".lock", now=clock)
+    assert job.take()
+    naps = []
+
+    def sleep(s):
+        naps.append(s)
+        clock.t += dt.timedelta(seconds=s)
+        if len(naps) == 3:
+            job.release()
+
+    assert adopt(store, mac, m, clock=clock, sleep=sleep) == 0
+    out = summary(capsys)
+    assert out["result"] == "adopted" and naps == [15, 15, 15] and out["lock"] == "taken after 45s"
+    other = FakeStore(clock)
+    assert cloud.Lock(other, STATE + ".lock", now=clock).take()
+    held, naps = dict(other.objs), []
+    assert adopt(other, mac, m, clock=clock, sleep=naps.append) == 1
+    out = summary(capsys)
+    assert out["result"] == "busy" and sum(naps) == 600 and out["held_by"]["who"] == "job"
+    assert other.objs == held                                                        # nothing written
+
+
+class LosingStore(FakeStore):
+    """Loses one photo pack on its way up without an error, as a fault might."""
+
+    def upload(self, name, *, path=None, data=None):
+        if not name.endswith("img/p1221-01.jpg"):
+            super().upload(name, path=path, data=data)
+
+
+def test_adopt_checks_every_photo_path_and_keeps_the_old_live_json_and_state(home, tmp_path, capsys, clock):
+    m = morning(home)
+    store = LosingStore(clock)
+    store.put(OUT + "live.json", json.dumps({"build_id": "20261221-060000", "date": m.today()}))
+    seed(store, m, published=m.today())
+    kept = {n: d for n, (d, _, _) in store.objs.items()}
+    assert adopt(store, mac_home(tmp_path, m, repaired_rows()), m) == 1
+    out = summary(capsys)
+    assert out["result"] == "failed" and "img/p1221-01.jpg" in out["error"]
+    assert {n: d for n, (d, _, _) in store.objs.items() if not n.startswith(OUT + "builds/")} == kept
+    assert STATE + ".lock" not in store.objs
+
+
+def test_adopt_refuses_a_page_whose_photo_pack_is_not_on_the_mac_and_writes_nothing(store, home, tmp_path, capsys):
+    m = morning(home)
+    mac = mac_home(tmp_path, m, repaired_rows())
+    (mac / "pub" / "img" / "p1221-01.jpg").unlink()
+    assert adopt(store, mac, m) == 1
+    out = summary(capsys)
+    assert out["result"] == "failed" and "p1221-01.jpg" in out["error"]
+    assert store.objs == {} and store.log == []
+
+
+def test_adopt_skips_what_is_not_todays_stamped_page_and_a_page_already_live(store, home, tmp_path, capsys, clock):
+    m = morning(home)
+    rows = repaired_rows()
+    assert adopt(store, mac_home(tmp_path / "a", m, rows, stamped=False), m) == 0
+    assert summary(capsys)["result"] == "skipped" and store.objs == {}
+    moved = mac_home(tmp_path / "b", m, rows)
+    (moved / "latest.json").write_text(json.dumps(deck(m, fp="dec21.html:3:ccc")))   # fetched, not published
+    assert adopt(store, moved, m) == 0
+    out = summary(capsys)
+    assert out["result"] == "skipped" and "does not show" in out["why"] and store.objs == {}
+
+    mac = mac_home(tmp_path / "c", m, rows)
+    assert adopt(store, mac, m) == 0 and summary(capsys)["result"] == "adopted"
+    live = store.objs[OUT + "live.json"]
+    clock.t = T0 + dt.timedelta(minutes=5)
+    assert adopt(store, mac, m, clock=clock) == 0
+    out = summary(capsys)
+    assert out["result"] == "skipped" and "already" in out["why"] and store.objs[OUT + "live.json"] == live
+    # `morning names` rewrote published-desk.json: that page goes live, its packs copied in the bucket.
+    repaired = [dict(r) for r in rows]
+    repaired[0]["text"] = '"Derke on Neon"'
+    path = mac / "published-desk.json"
+    path.write_text(json.dumps(repaired))
+    st = path.stat()
+    os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns + 10**9))
+    clock.t = T0 + dt.timedelta(minutes=10)
+    assert adopt(store, mac, m, clock=clock) == 0
+    out = summary(capsys)
+    assert out["result"] == "adopted" and (out["sent"]["sent"], out["sent"]["copied"]) == (0, 2)
+    assert store.json(STATE + "published-desk.json") == repaired == json.loads(
+        store.objs[f"{OUT}builds/{out['build_id']}/cards-0.json"][0])
+
+
+def test_adopt_waits_while_a_prep_runs_and_the_hooks_adopt_waits_for_the_first_by_hand(store, home, tmp_path,
+                                                                                         capsys):
+    m = morning(home)
+    mac = mac_home(tmp_path, m, repaired_rows())
+    with open(mac / "morning" / "prep.lock", "a") as running:
+        fcntl.flock(running, fcntl.LOCK_EX)
+        assert adopt(store, mac, m) == 0
+    out = summary(capsys)
+    assert out["result"] == "skipped" and "prep is running" in out["why"]
+    assert adopt(store, mac, m, args=("adopt", "--if-seeded")) == 0                 # desk/state/ not seeded yet
+    out = summary(capsys)
+    assert out["result"] == "skipped" and "first adopt is run by hand" in out["why"]
+    assert store.objs == {} and store.log == []
+
+
+def test_adopt_settings_and_the_clouds_own_stamp_never_adopts(store, home, tmp_path, capsys, monkeypatch):
+    assert cloud.main(["adopt"], store=store, env={"QUOTE_BOARD_HOME": str(tmp_path / "nothing")}) == 2
+    assert summary(capsys)["result"] == "refused"
+    assert cloud.main(["adopt", "--now"], store=store, env={}) == 2
+    assert summary(capsys)["result"] == "refused"
+    assert cloud.main(["publish"], store=store, env={}) == 2
+    assert summary(capsys)["result"] == "refused"
+    m = morning(home)
+    monkeypatch.setenv("QUOTE_DESK_ADOPT", "1")
+    monkeypatch.setattr(cloud.subprocess, "Popen", lambda *a, **k: pytest.fail("the cloud adopted"))
+    home.mkdir(parents=True)
+    m.save_status(state="ready")
+    assert m.cmd_stamp() == 0
+    lines = capsys.readouterr().out.strip().splitlines()
+    assert len(lines) == 1 and lines[0].startswith("Stamped ")                     # no "Cloud desk:" line

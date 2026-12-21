@@ -306,3 +306,96 @@ def test_a_top_up_that_only_takes_a_card_not_in_english_off_still_publishes_the_
     out = capsys.readouterr().out
     assert "TOP-UP OK" in out and "1 card(s) not in English come off the page" in out
     assert '"as":"index.html"' in out and "NOTHING NEW" not in out
+
+
+# ---------------------------------------------------------------- the cloud desk adopts the page
+
+def fake_adopt(monkeypatch, tmp_path, line=None, hang=False, boom=None, rc=0):
+    """Stands in for `board/cloud_desk.py adopt --if-seeded`, started in its own session."""
+    monkeypatch.setenv("QUOTE_DESK_ADOPT", "1")
+    monkeypatch.setattr(morning, "ADOPT_LOG", tmp_path / "logs" / "quote-desk-adopt.log")
+    calls = []
+
+    class Child:
+        def __init__(self, args, **kw):
+            if boom:
+                raise boom
+            calls.append((args, kw))
+            self.returncode = rc
+            if line is not None:
+                kw["stdout"].write(line + "\n")
+                kw["stdout"].flush()
+
+        def wait(self, timeout=None):
+            if hang:
+                raise morning.subprocess.TimeoutExpired("adopt", timeout)
+            return self.returncode
+
+    monkeypatch.setattr(morning.subprocess, "Popen", Child)
+    return calls
+
+
+ADOPTED = json.dumps({"mode": "adopt", "result": "adopted", "build_id": "20261222-071503", "cards": 251,
+                      "sent": {"sent": 0, "copied": 37}})
+
+
+def test_stamp_hands_the_page_to_the_cloud_desk_in_one_more_line(home, monkeypatch, tmp_path, capsys):
+    calls = fake_adopt(monkeypatch, tmp_path, line=ADOPTED)
+    morning.save_status(state="ready")
+    assert morning.cmd_stamp() == 0
+    lines = capsys.readouterr().out.strip().splitlines()
+    assert len(lines) == 2 and lines[0].startswith(f"Stamped {morning.today()} at ")
+    assert lines[1] == ("Cloud desk: this page is now the cloud build 20261222-071503 "
+                        "(251 cards; 0 photo pack(s) sent, 37 copied in the bucket).")
+    args, kw = calls[0]
+    assert args[1].endswith("board/cloud_desk.py") and args[2:] == ["adopt", "--if-seeded"]
+    assert kw["start_new_session"] and kw["stdin"] == morning.subprocess.DEVNULL
+    assert kw["env"]["QUOTE_BOARD_HOME"] == str(home)
+
+
+@pytest.mark.parametrize("how, says", [
+    ({"boom": OSError("no python")}, "Cloud desk: not adopted (OSError: no python)."),
+    ({"line": json.dumps({"result": "failed", "error": "RuntimeError: gcloud signed out"}), "rc": 1},
+     "Cloud desk: not adopted (failed: RuntimeError: gcloud signed out)."),
+    ({"rc": 1}, "Cloud desk: not adopted (failed: adopt exited 1 without a summary"),
+    ({"hang": True}, "Cloud desk: still sending this page; it carries on in the background"),
+])
+def test_stamp_still_succeeds_and_keeps_its_output_when_the_cloud_adopt_fails(home, monkeypatch, tmp_path,
+                                                                              capsys, how, says):
+    fake_adopt(monkeypatch, tmp_path, **how)
+    morning.save_status(state="ready")
+    assert morning.cmd_stamp() == 0
+    assert morning.published_today() and morning.PUBLISHED.exists()
+    lines = capsys.readouterr().out.strip().splitlines()
+    assert len(lines) == 2 and lines[0].startswith("Stamped ") and lines[1].startswith(says)
+
+
+def test_names_hands_the_repaired_page_over_only_after_a_repair(home, monkeypatch, tmp_path, capsys):
+    calls = fake_adopt(monkeypatch, tmp_path, line=ADOPTED)
+    monkeypatch.setattr(morning, "roster", lambda: {})
+    morning.MARKER.write_text(morning.today() + "\n")
+    (home / "desk-data.json").write_text("[]")
+    said = {"out": "#1: Terka -> Derke x1"}
+
+    class R:
+        returncode, stderr = 0, ""
+
+        @property
+        def stdout(self):
+            return said["out"]
+
+    monkeypatch.setattr(morning.subprocess, "run", lambda args, **kw: R())
+    assert morning.cmd_names('[{"n":1,"was":"Terka","now":"Derke","flag":""}]') == 0
+    assert len(calls) == 1 and capsys.readouterr().out.strip().splitlines()[-1].startswith("Cloud desk: ")
+    said["out"] = ""                                                    # no card text matched
+    assert morning.cmd_names('[{"n":1,"was":"Zzz","now":"Derke","flag":""}]') == 0
+    assert len(calls) == 1 and "Cloud desk" not in capsys.readouterr().out
+
+
+def test_only_the_macs_own_desk_adopts_unless_told(home, monkeypatch):
+    monkeypatch.delenv("QUOTE_DESK_ADOPT", raising=False)
+    assert not morning.adopt_wanted()                                   # a test's board home
+    monkeypatch.setattr(morning, "HOME", Path.home() / "quote-board")
+    assert morning.adopt_wanted()
+    monkeypatch.setenv("QUOTE_DESK_ADOPT", "0")
+    assert not morning.adopt_wanted()

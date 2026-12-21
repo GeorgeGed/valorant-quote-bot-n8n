@@ -22,6 +22,19 @@ One run:
     QUOTE_BOARD_HOME=/data/qb python board/cloud_desk.py
 
 QUOTE_DESK_STATE_PREFIX (desk/state/) and QUOTE_DESK_OUT_PREFIX (desk/) move both halves for a test.
+
+adopt, on the Mac (coordinator, 21 Dec 2026): the Mac's stamped page becomes the live cloud build.
+
+    .venv/bin/python board/cloud_desk.py adopt [--if-seeded]
+
+On days the Mac is awake its page carries George's name repairs (`morning names`, often ~28), and the
+cloud's own rows do not; the first cloud top-up would rebuild from those and the page would swap to
+it. adopt reads QUOTE_BOARD_HOME (default ~/quote-board) and never writes to it. Under the same GCS
+lock (waiting up to 10 minutes for a cloud run) it writes <out>builds/<id>/ from published-desk.json,
+the packs its rows point at, pub/quote-desk.html and build.json; then <state> in the shape this job's
+own build and stamp leave, so the next run says "nothing new" for the same deck and tops up these
+rows for a new one; then <out>live.json, last. `morning stamp` and `morning names` call it, best
+effort, with --if-seeded: until the first adopt by hand seeds <state>, theirs do nothing.
 """
 from __future__ import annotations
 
@@ -30,20 +43,25 @@ import concurrent.futures as cf
 import contextlib
 import dataclasses
 import datetime as dt
+import fcntl
 import hashlib
 import importlib.util
 import io
 import json
 import os
 import re
+import shutil
+import signal
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 import traceback
 import types
 import uuid
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 BOARD = Path(__file__).resolve().parent
 BUCKET = "polymarketval-quote-state"
@@ -65,6 +83,16 @@ NOT_STATE = {"deck.html", "pub", "transcripts", "build.json"}
 # What `morning check` reads: restored first, so a run with nothing to do ends in seconds.
 DECIDE = ("published-date.txt", "published-state.json", "latest.json", "morning/status.json")
 CLOUD_BUILD = "cloud-build.json"   # in the state: the build its published-* files describe
+# adopt: what a cloud build and stamp leave in <state> besides published-desk.json, desk-data.json, the
+# two manifests (all four written from the stamped page itself) and cloud-build.json. Nothing else of
+# the Mac's board home goes: not deck.html, pub/ or transcripts/ (as for the job), nor morning/'s
+# names files and lock, nor a stray backup.
+ADOPT_FILES = ("latest.json", "deck_date.txt", "publish-plan.json", "published-date.txt", "published-state.json",
+               "politics-data.json", "static-desks.json", "vodcheck.json", "topup.json", "morning/status.json")
+ADOPT_TREES = ("carry",)
+ADOPT_WAIT = 600            # seconds adopt waits for a cloud run to free the lock
+ADOPT_POLL = 15
+GCP_PROJECT = "valbot-desk"
 
 
 class Refused(Exception):
@@ -73,6 +101,10 @@ class Refused(Exception):
 
 class BuildFailed(Exception):
     pass
+
+
+class Skip(Exception):
+    """adopt: nothing to adopt now (not stamped, already adopted, a prep running); nothing was written."""
 
 
 # ---------------------------------------------------------------- settings
@@ -102,22 +134,31 @@ class Config:
     part_bytes: int = PART_BYTES
     keep_days: float = KEEP_DAYS
     lock_stale: float = LOCK_STALE
+    lock_wait: float = ADOPT_WAIT
 
     @classmethod
-    def from_env(cls, env=None) -> "Config":
+    def from_env(cls, env=None, adopt: bool = False) -> "Config":
         env = os.environ if env is None else env
         raw = env.get("QUOTE_BOARD_HOME", "").strip()
-        if not raw:
-            raise Refused("QUOTE_BOARD_HOME must name an empty folder for the build, e.g. /data/qb")
-        home = Path(raw).expanduser().resolve()
-        if home == (Path.home() / "quote-board").resolve():
-            raise Refused(f"{home} is the Mac's own desk; the cloud build needs a folder of its own")
-        if home.exists() and (not home.is_dir() or any(home.iterdir())):
-            raise Refused(f"{home} is not empty; the run restores the board from GCS into an empty folder")
+        if adopt:   # the Mac's own desk, which adopt only reads
+            home = Path(raw or str(Path.home() / "quote-board")).expanduser().resolve()
+            if not (home / "published-desk.json").is_file():
+                raise Refused(f"{home} has no published-desk.json: not a board home with a stamped page")
+        else:
+            if not raw:
+                raise Refused("QUOTE_BOARD_HOME must name an empty folder for the build, e.g. /data/qb")
+            home = Path(raw).expanduser().resolve()
+            if home == (Path.home() / "quote-board").resolve():
+                raise Refused(f"{home} is the Mac's own desk; the cloud build needs a folder of its own")
+            if home.exists() and (not home.is_dir() or any(home.iterdir())):
+                raise Refused(f"{home} is not empty; the run restores the board from GCS into an empty folder")
         cfg = cls(home=home, bucket=env.get("QUOTE_DESK_BUCKET", BUCKET).strip() or BUCKET,
                   state=folder(env.get("QUOTE_DESK_STATE_PREFIX", "desk/state/"), "QUOTE_DESK_STATE_PREFIX"),
                   out=folder(env.get("QUOTE_DESK_OUT_PREFIX", "desk/"), "QUOTE_DESK_OUT_PREFIX"),
-                  refresh_limit=seconds(env.get("QUOTE_DESK_REFRESH_LIMIT", REFRESH_LIMIT)))
+                  refresh_limit=seconds(env.get("QUOTE_DESK_REFRESH_LIMIT", REFRESH_LIMIT)),
+                  lock_wait=seconds(env.get("QUOTE_DESK_ADOPT_WAIT", ADOPT_WAIT)))
+        if not 0 <= cfg.lock_wait <= LOCK_STALE:
+            raise Refused(f"QUOTE_DESK_ADOPT_WAIT must be 0 to {LOCK_STALE} seconds")
         try:
             cfg.part_bytes = int(env.get("QUOTE_DESK_PART_BYTES", PART_BYTES))
         except ValueError:
@@ -245,15 +286,15 @@ class Lock:
     replaced only while it is still that same generation, so two runs cannot both take it over.
     Release deletes only our own generation."""
 
-    def __init__(self, store, name: str, stale: float = LOCK_STALE, now=utcnow):
-        self.store, self.name, self.stale, self.now = store, name, stale, now
+    def __init__(self, store, name: str, stale: float = LOCK_STALE, now=utcnow, who: str = "job"):
+        self.store, self.name, self.stale, self.now, self.who = store, name, stale, now, who
         self.token = uuid.uuid4().hex
         self.generation: int | None = None
         self.took_over = False
         self.held_by: dict = {}
 
     def _body(self) -> bytes:
-        return json.dumps({"token": self.token, "at": iso_z(self.now()),
+        return json.dumps({"token": self.token, "at": iso_z(self.now()), "who": self.who,
                            "run": os.environ.get("CLOUD_RUN_EXECUTION") or socket.gethostname()}).encode()
 
     def _holder(self) -> dict:
@@ -285,6 +326,11 @@ class Lock:
                 self.generation, self.took_over = gen, True
                 return True
         return False
+
+    def held(self) -> bool:
+        """Still ours: not taken over as a dead run's (a Mac that slept through an adopt)."""
+        cur = self.store.stat(self.name)
+        return self.generation is not None and cur is not None and cur.generation == self.generation
 
     def release(self) -> None:
         if self.generation is not None:
@@ -330,8 +376,16 @@ def save_state(store, prefix: str, home: Path) -> dict:
     send = [rel for rel, p in local.items()
             if rel not in remote or remote[rel].size != p.stat().st_size or remote[rel].md5 != md5_b64(p)]
     gone = [rel for rel in remote if rel not in local and state_name(rel)]
-    parallel(lambda rel: store.upload(prefix + rel, path=local[rel]), send)
+    # cloud-build.json names the build whose packs the published-* rows point into. A changed one is
+    # deleted first and sent last: a state only half sent never pairs new rows with an old build's
+    # packs of the same names (a top-up then builds the deck whole instead).
+    last = [rel for rel in send if rel == CLOUD_BUILD]
+    if last and CLOUD_BUILD in remote:
+        store.delete(prefix + CLOUD_BUILD)
+    parallel(lambda rel: store.upload(prefix + rel, path=local[rel]), [rel for rel in send if rel not in last])
     parallel(lambda rel: store.delete(prefix + rel), gone)
+    for rel in last:
+        store.upload(prefix + rel, path=local[rel])
     return {"sent": len(send), "deleted": len(gone), "files": len(local)}
 
 
@@ -351,6 +405,7 @@ def load_morning(home: Path, refresh_limit: int = REFRESH_LIMIT):
     spec.loader.exec_module(m)
     m.PY = Path(sys.executable)          # the image has no .venv: its one Python runs refresh.py
     m.REFRESH_LIMIT = refresh_limit
+    m.adopt_cloud = lambda *a, **k: None   # `morning stamp` adopts the Mac's page; the cloud's never does
     return m
 
 
@@ -454,28 +509,36 @@ def restore_page(store, cfg: Config, home: Path, today: str) -> dict | None:
     return {"build_id": base["build_id"], "md5": {n: have[n].md5 for n in want}}
 
 
+def build_record(build_id: str, made: dt.datetime, rows: list[dict], latest: dict, deck_date: str,
+                 status: dict, packs: list[dict], parts: int) -> dict:
+    """build.json and live.json (docs/cloud-desk.md), for a cloud build or an adopted Mac page."""
+    topping = bool(status.get("topup"))
+    return {
+        "build_id": build_id, "date": latest.get("date"), "deck_date": deck_date,
+        "fingerprint": latest.get("fingerprint", ""), "built_at": latest.get("built_at", ""),
+        "made_at": iso_z(made), "kind": "topup" if topping else "morning",
+        "since": status.get("since") if topping else None,
+        "new": list(status.get("new") or []) if topping else [],
+        "cards": len(rows), "youtube": sum(1 for x in rows if "youtube" in x.get("vod", "")),
+        "parts": parts, "packs": packs,
+    }
+
+
+def read_deck_date(home: Path) -> str:
+    try:
+        return (home / "deck_date.txt").read_text().strip()
+    except OSError:
+        return ""
+
+
 def make_build(home: Path, build_id: str, made: dt.datetime, status: dict,
                part_bytes: int = PART_BYTES) -> tuple[dict, list[bytes]]:
     rows = json.loads((home / "desk-data.json").read_text())
     deck = json.loads((home / "latest.json").read_text())
     names = json.loads((home / "manifest.json").read_text())   # plan(): every file in pub/img
-    topping = bool(status.get("topup"))
     parts = slice_parts(rows, part_bytes)
-    try:
-        deck_date = (home / "deck_date.txt").read_text().strip()
-    except OSError:
-        deck_date = ""
-    build = {
-        "build_id": build_id, "date": deck.get("date"), "deck_date": deck_date,
-        "fingerprint": deck.get("fingerprint", ""), "built_at": deck.get("built_at", ""),
-        "made_at": iso_z(made), "kind": "topup" if topping else "morning",
-        "since": status.get("since") if topping else None,
-        "new": list(status.get("new") or []) if topping else [],
-        "cards": len(rows), "youtube": sum(1 for x in rows if "youtube" in x.get("vod", "")),
-        "parts": len(parts),
-        "packs": [{"name": n.split("/", 1)[-1], "bytes": (home / "pub" / n).stat().st_size} for n in names],
-    }
-    return build, parts
+    packs = [{"name": n.split("/", 1)[-1], "bytes": (home / "pub" / n).stat().st_size} for n in names]
+    return build_record(build_id, made, rows, deck, read_deck_date(home), status, packs, len(parts)), parts
 
 
 def pointed_at(rows: list[dict]) -> set[str]:
@@ -494,57 +557,78 @@ def live_build(store, cfg: Config) -> str | None:
     return bid if isinstance(bid, str) and BUILD_ID.match(bid) else None
 
 
-def publish(store, cfg: Config, home: Path, build: dict, parts: list[bytes], base: dict | None,
-            rows: list[dict]) -> dict:
-    """<out>builds/<id>/ in full, then <out>live.json LAST: a reader never sees live.json name a build
-    that is still arriving, or a card whose photos are not in its build.
+def img_listing(store, cfg: Config, build_id: str) -> dict[str, Obj]:
+    root = f"{cfg.out}builds/{build_id}/img/"
+    return {o.name[len(root):]: o for o in store.list(root)}
 
-    A top-up's packs that are already in the build it tops up are copied inside the bucket instead
-    of sent again. A pack the rows point at that is not on this disk at all (a top-up's morning
-    cards keep pointing at the morning's packs) is copied in from the live build or the build the
-    state was stamped with. Then every images[].path must be in the build, or live.json stays as it was."""
-    root = f"{cfg.out}builds/{build['build_id']}/"
-    copied = []
+
+def send_build(store, cfg: Config, home: Path, build: dict, parts: list[bytes], rows: list[dict],
+               sources=(), by_name: bool = False) -> dict:
+    """<out>builds/<id>/ in full: img/<packs>, cards-<i>.json, quote-desk.html, build.json. Not live.json.
+
+    A pack is sent only when no build has its bytes: one the build folder already holds is left, and
+    one a source build holds (the build the state was stamped with, the live build) is copied inside
+    the bucket (objects.rewrite). With by_name (the cloud's own runs), a pack the rows point at that
+    is not on this disk at all (a top-up's morning cards keep pointing at the morning's packs) is
+    copied from the first source that has the name, and the first source is the build the rows were
+    stamped with. Then every images[].path, and every pack the build lists, must be in the build
+    folder, or BuildFailed: live.json and the state stay as they were."""
+    bid = build["build_id"]
+    root = f"{cfg.out}builds/{bid}/"
+    srcs = [b for b in dict.fromkeys(sources) if isinstance(b, str) and BUILD_ID.match(b) and b != bid]
+    have = {b: img_listing(store, cfg, b) for b in srcs}
+    target = img_listing(store, cfg, bid)
+    sent, copied, kept = [], [], []
 
     def pack(p):
         name, path = p["name"], home / "pub" / "img" / p["name"]
-        if base and base["md5"].get(name) and base["md5"][name] == md5_b64(path):
-            store.copy(f"{cfg.out}builds/{base['build_id']}/img/{name}", root + "img/" + name)
-            copied.append(name)
-        else:
-            store.upload(root + "img/" + name, path=path)
+        md5 = md5_b64(path)
+        if name in target and target[name].md5 == md5:
+            kept.append(name)
+            return
+        for b in srcs:
+            hit = have[b].get(name)
+            if hit is not None and hit.md5 == md5:
+                store.copy(hit.name, root + "img/" + name)
+                copied.append(name)
+                return
+        store.upload(root + "img/" + name, path=path)
+        sent.append(p)
 
     parallel(pack, build["packs"])
-    want = pointed_at(rows)
-    have = {p["name"] for p in build["packs"]}
-    sources = [b for b in dict.fromkeys((live_build(store, cfg), (base or {}).get("build_id")))
-               if b and BUILD_ID.match(str(b)) and b != build["build_id"]]
     brought = []
-    for path in sorted(want):
-        name = path[4:] if path.startswith("img/") else ""
-        if not name or name in have or "/" in name:
-            continue
-        for src in sources:
-            hit = store.stat(f"{cfg.out}builds/{src}/img/{name}")
-            if hit is not None:
-                store.copy(hit.name, root + "img/" + name)
-                build["packs"].append({"name": name, "bytes": hit.size})
-                have.add(name)
-                brought.append(name)
-                break
-    present = {"img/" + o.name[len(root) + 4:] for o in store.list(root + "img/")}
-    lost = sorted(want - present)
+    if by_name:
+        listed = {p["name"] for p in build["packs"]}
+        for path in sorted(pointed_at(rows)):
+            name = path[4:] if path.startswith("img/") else ""
+            if not name or name in listed or "/" in name:
+                continue
+            for b in srcs:
+                hit = have[b].get(name)
+                if hit is not None:
+                    store.copy(hit.name, root + "img/" + name)
+                    build["packs"].append({"name": name, "bytes": hit.size})
+                    listed.add(name)
+                    brought.append(name)
+                    break
+    present = {"img/" + n for n in img_listing(store, cfg, bid)}
+    lost = sorted((pointed_at(rows) | {"img/" + p["name"] for p in build["packs"]}) - present)
     if lost:
-        raise BuildFailed(f"{len(lost)} photo file(s) the cards point at are not in build {build['build_id']}: "
+        raise BuildFailed(f"{len(lost)} photo file(s) the cards point at are not in build {bid}: "
                           + ", ".join(lost[:8]) + "; live.json was left as it was")
     build["packs"].sort(key=lambda p: p["name"])
     parallel(lambda ip: store.upload(f"{root}cards-{ip[0]}.json", data=ip[1]), list(enumerate(parts)))
-    store.upload(root + "quote-desk.html", path=home / "pub" / "quote-desk.html")
-    body = json.dumps(build, separators=(",", ":")).encode()
-    store.upload(root + "build.json", data=body)
-    store.upload(cfg.out + "live.json", data=body)
-    return {"copied": len(copied) + len(brought), "sent": len(build["packs"]) - len(copied) - len(brought),
-            "brought_in": brought, "bytes": sum(p["bytes"] for p in build["packs"]) + sum(len(x) for x in parts)}
+    page = home / "pub" / "quote-desk.html"
+    store.upload(root + "quote-desk.html", path=page)
+    store.upload(root + "build.json", data=json.dumps(build, separators=(",", ":")).encode())
+    return {"copied": len(copied) + len(brought), "sent": len(sent), "kept": len(kept), "brought_in": brought,
+            "bytes_sent": sum(p["bytes"] for p in sent) + sum(len(x) for x in parts) + page.stat().st_size,
+            "bytes": sum(p["bytes"] for p in build["packs"]) + sum(len(x) for x in parts)}
+
+
+def go_live(store, cfg: Config, build: dict) -> None:
+    """<out>live.json: the build's build.json object, and always the last write of a build."""
+    store.upload(cfg.out + "live.json", data=json.dumps(build, separators=(",", ":")).encode())
 
 
 def prune(store, cfg: Config, keep: set, now: dt.datetime) -> list[str]:
@@ -636,7 +720,9 @@ def run(cfg: Config, store, summary: dict, clock: Clock, m=None, now=utcnow, run
                    fingerprint=build["fingerprint"][-12:])
     rows = json.loads((home / "desk-data.json").read_text())
     with clock("publish"):
-        summary["sent"] = publish(store, cfg, home, build, parts, base, rows)
+        summary["sent"] = send_build(store, cfg, home, build, parts, rows,
+                                     sources=((base or {}).get("build_id"), live_build(store, cfg)), by_name=True)
+        go_live(store, cfg, build)
     summary.update(live=True, packs=len(build["packs"]))
     if summary["sent"]["brought_in"]:
         # The stamp's published-manifest.json is every pack of this build, the ones copied in too.
@@ -656,7 +742,225 @@ def run(cfg: Config, store, summary: dict, clock: Clock, m=None, now=utcnow, run
     return 0
 
 
-def main(argv=None, *, store=None, env=None, now=utcnow, runner=None, m=None) -> int:
+# ---------------------------------------------------------------- adopt: the Mac's page becomes the cloud's build
+
+def london_today() -> str:
+    return dt.datetime.now(ZoneInfo("Europe/London")).date().isoformat()
+
+
+def read_json(path: Path, kind=dict):
+    try:
+        value = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+    return value if isinstance(value, kind) else None
+
+
+def snapshot(home: Path, dest: Path, today: str) -> dict:
+    """Copy what adopt sends out of the Mac's board home into `dest`; the home is only read. A prep
+    holds morning/prep.lock while it runs and rewrites photo packs in place, so the copy is made
+    under a shared hold of that lock, and not at all while a prep runs."""
+    fd = None
+    lockfile = home / "morning" / "prep.lock"
+    if lockfile.is_file():
+        fd = os.open(lockfile, os.O_RDONLY)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
+            os.close(fd)
+            raise Skip("a prep is running on the Mac; the stamp after it adopts its page") from None
+    try:
+        return _snapshot(home, dest, today)
+    finally:
+        if fd is not None:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+            os.close(fd)
+
+
+def _snapshot(home: Path, dest: Path, today: str) -> dict:
+    def copy(rel: str, to: str | None = None) -> None:
+        out = dest / (to or rel)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(home / rel, out)
+
+    page_ns = (home / "published-desk.json").stat().st_mtime_ns   # stamp and names rewrite it
+    for rel in ADOPT_FILES + ("published-desk.json", "published-manifest.json"):
+        if (home / rel).is_file():
+            copy(rel)
+    # Everything adopt decides on is read from the copy it sends.
+    marker = dest / "published-date.txt"
+    stamped = marker.read_text().strip() if marker.is_file() else ""
+    pub = read_json(dest / "published-state.json") or {}
+    if stamped != today or pub.get("date") != today:
+        raise Skip(f"today's page ({today}) is not stamped on the Mac")
+    latest = read_json(dest / "latest.json") or {}
+    shown = {pub.get("fingerprint")} | set(pub.get("seen") or [])
+    if latest.get("date") != today or not latest.get("fingerprint") or latest["fingerprint"] not in shown:
+        raise Skip("the Mac's latest.json is a deck its stamped page does not show")
+    rows = read_json(dest / "published-desk.json", list)
+    listed = read_json(dest / "published-manifest.json", list)
+    if rows is None or listed is None:
+        raise BuildFailed("the Mac's published-desk.json or published-manifest.json cannot be read")
+    packs = set()
+    for path in [str(x) for x in listed] + sorted(pointed_at(rows)):
+        name = path[4:] if path.startswith("img/") else ""
+        if not name or "/" in name or name.startswith("."):
+            raise BuildFailed(f"photo path {path!r} is not img/<file>")
+        packs.add(name)
+    lacking = [n for n in sorted(packs) if not (home / "pub" / "img" / n).is_file()]
+    if lacking:
+        raise BuildFailed(f"the Mac's pub/img lacks {len(lacking)} photo pack(s) its page points at: "
+                          + ", ".join(lacking[:8]))
+    if not (home / "pub" / "quote-desk.html").is_file():
+        raise BuildFailed("the Mac has no pub/quote-desk.html")
+    for tree in ADOPT_TREES:
+        for path in sorted((home / tree).rglob("*")) if (home / tree).is_dir() else []:
+            rel = path.relative_to(home).as_posix()
+            if path.is_file() and state_name(rel):
+                copy(rel)
+    # The state's rows and manifests are the stamped page, whatever desk-data.json and manifest.json
+    # hold now; the manifests list exactly the build's packs, which a top-up restores.
+    copy("published-desk.json", "desk-data.json")
+    manifest = json.dumps(["img/" + n for n in sorted(packs)])
+    (dest / "published-manifest.json").write_text(manifest)
+    (dest / "manifest.json").write_text(manifest)
+    copy("pub/quote-desk.html")
+    for name in sorted(packs):
+        copy(f"pub/img/{name}")
+    return {"rows": rows, "latest": latest, "status": read_json(dest / "morning" / "status.json") or {},
+            "packs": sorted(packs), "page_ns": page_ns}
+
+
+def gcloud_client(project: str = GCP_PROJECT):
+    """A storage client on the Mac, signed in as the gcloud CLI is (the job uses its service account).
+    The token is never printed."""
+    from google.cloud import storage
+    from google.oauth2.credentials import Credentials
+
+    r = subprocess.run(["gcloud", "auth", "print-access-token"], capture_output=True, text=True, timeout=60)
+    token = r.stdout.strip()
+    if r.returncode or not token:
+        raise RuntimeError("gcloud auth print-access-token failed: " + (r.stderr or "").strip()[-300:])
+    return storage.Client(project=project, credentials=Credentials(token))
+
+
+def adopt_run(cfg: Config, make_store, summary: dict, clock: Clock, *, now, today: str, sleep,
+              if_seeded: bool) -> int:
+    with tempfile.TemporaryDirectory(prefix="quote-desk-adopt-") as tmp:
+        snap = Path(tmp)
+        with clock("snapshot"):
+            info = snapshot(cfg.home, snap, today)
+        store = make_store()
+        if if_seeded and not seeded(store, cfg):
+            raise Skip(f"the cloud desk has no state yet (gs://{cfg.bucket}/{cfg.state}); "
+                       "its first adopt is run by hand")
+        lock = Lock(store, cfg.state + ".lock", cfg.lock_stale, now=now, who="adopt")
+        waited = 0
+        with clock("lock"):
+            while not lock.take():
+                if waited >= cfg.lock_wait:
+                    summary.update(result="busy", held_by=lock.held_by,
+                                   why=f"a cloud run still held the lock after {waited}s")
+                    return 1
+                sleep(ADOPT_POLL)
+                waited += ADOPT_POLL
+        summary["lock"] = ("taken over from a dead run" if lock.took_over else "taken") + \
+            (f" after {waited}s" if waited else "")
+        try:
+            return adopt_locked(cfg, store, summary, clock, snap, info, lock, now)
+        finally:
+            lock.release()
+
+
+def adopt_locked(cfg: Config, store, summary: dict, clock: Clock, snap: Path, info: dict, lock: Lock, now) -> int:
+    latest, rows = info["latest"], info["rows"]
+    date = latest["date"]
+    prev = {}
+    with contextlib.suppress(ValueError):
+        prev = json.loads(store.read(cfg.state + CLOUD_BUILD) or b"{}")
+    prev = prev if isinstance(prev, dict) else {}
+    live_id = live_build(store, cfg)
+    try:
+        page_seen = int(prev.get("mac_page_ns") or 0)
+    except (TypeError, ValueError):
+        page_seen = 0
+    if prev.get("date") == date and page_seen >= info["page_ns"] and live_id == prev.get("build_id"):
+        summary["build_id"] = live_id
+        raise Skip(f"this page is already the cloud's live build {live_id}")
+    live = {}
+    with contextlib.suppress(ValueError):
+        live = json.loads(store.read(cfg.out + "live.json") or b"{}")
+    if isinstance(live, dict) and str(live.get("date") or "") > date:
+        raise Skip(f"the cloud desk is on {live['date']}, a later day than this page ({date})")
+    made = now()
+    build_id = f"{date.replace('-', '')}-{made.astimezone(dt.timezone.utc):%H%M%S}"
+    if not BUILD_ID.match(build_id):
+        raise BuildFailed(f"latest.json date {date!r} makes no build id")
+    status = info["status"]
+    status = status if status.get("date") == date and status.get("state") == "ready" else {}   # as stamped
+    parts = slice_parts(rows, cfg.part_bytes)
+    packs = [{"name": n, "bytes": (snap / "pub" / "img" / n).stat().st_size} for n in info["packs"]]
+    build = build_record(build_id, made, rows, latest, read_deck_date(snap), status, packs, len(parts))
+    summary.update(build_id=build_id, kind=build["kind"], date=date, cards=build["cards"], youtube=build["youtube"],
+                   parts=build["parts"], packs=len(packs), fingerprint=build["fingerprint"][-12:])
+    with clock("publish"):
+        summary["sent"] = send_build(store, cfg, snap, build, parts, rows, sources=(live_id, prev.get("build_id")))
+    (snap / CLOUD_BUILD).write_text(json.dumps(
+        {k: build[k] for k in ("build_id", "date", "fingerprint", "made_at", "kind")}
+        | {"out": cfg.out, "adopted": True, "mac_page_ns": info["page_ns"]}))
+    if not lock.held():
+        raise BuildFailed("the lock was taken over while the build was sent; the state and live.json were left")
+    with clock("save"):
+        summary["state"] = save_state(store, cfg.state, snap)
+    if not lock.held():
+        raise BuildFailed("the lock was taken over while the state was sent; live.json was left")
+    go_live(store, cfg, build)
+    summary.update(result="adopted", live=True)
+    return 0
+
+
+def emit(summary: dict, env=None) -> None:
+    line = json.dumps(summary, separators=(",", ":"), default=str)
+    print(line, flush=True)
+    path = (os.environ if env is None else env).get("QUOTE_DESK_ADOPT_LOG", "").strip()
+    if path:   # `morning stamp` and `morning names` read the result here when adopt outlives them
+        with contextlib.suppress(OSError), open(path, "a") as f:
+            f.write(f"{iso_z(utcnow())} {line}\n")
+
+
+def adopt_main(args, *, store=None, env=None, now=utcnow, today=None, sleep=time.sleep) -> int:
+    clock = Clock()
+    summary: dict = {"mode": "adopt", "result": ""}
+    try:
+        if set(args) - {"--if-seeded"}:
+            raise Refused("usage: cloud_desk.py adopt [--if-seeded]")
+        cfg = Config.from_env(env, adopt=True)
+    except Refused as exc:
+        emit({"mode": "adopt", "result": "refused", "error": str(exc)}, env)
+        return 2
+    summary.update(home=str(cfg.home), state_prefix=cfg.state, out_prefix=cfg.out)
+    rc = 0
+    try:
+        rc = adopt_run(cfg, lambda: store or GcsStore(cfg.bucket, client=gcloud_client()), summary, clock,
+                       now=now, today=(today or london_today)(), sleep=sleep, if_seeded="--if-seeded" in args)
+    except Skip as exc:
+        summary.update(result="skipped", why=str(exc))
+    except Exception as exc:  # noqa: BLE001 - reported in the one line
+        log(traceback.format_exc())
+        summary.update(result="failed", error=f"{type(exc).__name__}: {exc}"[-1500:])
+        rc = 1
+    summary["seconds"] = clock.total()
+    emit(summary, env)
+    return rc
+
+
+def main(argv=None, *, store=None, env=None, now=utcnow, runner=None, m=None, **adopt_kw) -> int:
+    argv = list(argv or [])
+    if argv[:1] == ["adopt"]:
+        return adopt_main(argv[1:], store=store, env=env, now=now, **adopt_kw)
+    if argv:
+        print(json.dumps({"result": "refused", "error": "usage: cloud_desk.py [adopt [--if-seeded]]"}))
+        return 2
     clock = Clock()
     summary: dict = {"result": ""}
     try:
@@ -695,5 +999,10 @@ def main(argv=None, *, store=None, env=None, now=utcnow, runner=None, m=None) ->
     return rc
 
 
+def _stop(signum, frame):   # SIGTERM (Cloud Run's cancel, a Mac shutting down): finally blocks free the lock
+    raise SystemExit(128 + signum)
+
+
 if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, _stop)
     raise SystemExit(main(sys.argv[1:]))
