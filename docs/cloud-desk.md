@@ -90,3 +90,16 @@ Inputs are validated strictly. A path is never taken from the caller.
 - A swapped-in build's photos come from desk_photo slices (`images[].path` gives the name, plus
   offset and bytes). The embedded build keeps fetching its own files.
 - Used marks are keyed by card key (db `used/<key>`), so they survive the swap.
+- What the page says (one quiet line under the tallies):
+  - "Updated from the cloud · HH:MM" after a swap.
+  - A reconnect line on needs_reauth / server_not_connected.
+  - On not_in_manifest / approval_required: "Allow Quote Desk Links for this page to load the newest
+    cards", with a "Load newest cards" button that makes one desk_build call per click.
+  - When a newer build was found but did not load: "The newest cards (<date> · <HH:MM>) could not
+    load: <code>. Showing <BUILD.date>." Here <code> is the error code, "incomplete" or "bad_cards".
+
+## The Mac adopts its page
+
+When the Mac publishes (morning stamp, morning names), `cloud_desk.py adopt` makes the Mac's page
+the live cloud build. It also copies the Mac's state into desk/state/. The next cloud top-up then
+starts from the Mac's repaired rows, instead of rebuilding the deck without George's name repairs.
