@@ -335,6 +335,9 @@ article[data-used="true"] .quote{color:var(--ink-3)}
 /* ── the cloud desk's one status line (21 Dec 2026) ── */
 .cloudline{margin:10px 0 0;font-size:11.5px;font-weight:500;line-height:1.45;color:var(--ink-3)}
 .cloudline[hidden]{display:none}
+.cloudbar{display:flex;flex-wrap:wrap;align-items:center;column-gap:10px}
+.cloudbar .pt-btn{margin-top:10px;min-height:30px;padding:6px 10px}
+.cloudbar .pt-btn[hidden]{display:none}
 
 @media (max-width:1024px){
   .pt-sidebar{position:static;width:auto;height:auto;flex-direction:row;align-items:center;
@@ -397,7 +400,7 @@ BODY = """
           <li><b class="tnum" id="t-vod">0</b> <span id="t-vod-label">vods live</span></li>
           <li id="t-used-li"><button type="button" id="t-used-btn" aria-controls="used"><b class="tnum" id="t-used">0</b> used</button></li>
         </ul>
-        <p class="cloudline" id="cloudline" role="status" hidden></p>
+        <div class="cloudbar"><p class="cloudline" id="cloudline" role="status" hidden></p><button type="button" class="pt-btn pt-btn-outline" id="cloudask" hidden>Load newest cards</button></div>
       </div>
     </div>
 
@@ -1429,12 +1432,37 @@ try {
 const CLOUD_EVERY = 5 * 60 * 1000, PART_CALLS = 3, SLICE_MAX = 2000000, SLICE_CALL = 1000000;
 const RECONNECT = "Reconnect " + LINKS + " in claude.ai Settings → Connectors to load the newest cards";
 const ALLOW = "Allow " + LINKS + " for this page to load the newest cards";
+const LOADING = "Loading the newest cards from the cloud…";
 const cloudImg = new WeakMap();   // a swapped-in card's photo -> the build it belongs to
 const cloudCache = new Map();
-const refused = new Set();        // builds whose cards did not look right: not fetched again
+const refused = new Map();        // build_id -> the code for what was wrong with its cards: not fetched again
 let lastCheck = 0, checking = false, cloudSaid = "";
+// claude.ai answered approval_required: the viewer declined its consent ask, or never saw it. Until a
+// click on "Load newest cards" gets an answer, the page makes no call of its own.
+let askFirst = false;
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
-function cloudLine(msg) { const el = $("#cloudline"); el.textContent = msg || ""; el.hidden = !msg; }
+// The one quiet line under the tallies. It carries the button only for approval_required.
+function cloudLine(msg, ask = false) {
+  const el = $("#cloudline");
+  el.textContent = msg || ""; el.hidden = !msg;
+  $("#cloudask").hidden = !(msg && ask);
+}
+const codeOf = (e) => (e && typeof e.code === "string" && e.code)
+  || (e && typeof e.name === "string" && e.name !== "Error" && e.name) || "error";
+// The codes George can fix himself.
+function fixFor(code) {
+  if (code === "needs_reauth" || code === "server_not_connected") return RECONNECT;
+  if (code === "not_in_manifest" || code === "approval_required") return ALLOW;
+  return "";
+}
+function hhmm(iso) {
+  const d = new Date(iso);
+  return typeof iso === "string" && !isNaN(d) ? d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }) : "";
+}
+const buildName = (b) => b.date + (hhmm(b.made_at) ? " · " + hhmm(b.made_at) : "");
+// A newer build that did not load, said so George can pass it on. No button: nothing to retry by hand.
+const couldNot = (cloud, code) => "The newest cards (" + buildName(cloud) + ") could not load: " + code
+  + ". Showing " + deskBuild.date + ".";
 
 // One retry, and only for an error stamped retryable: after its retryAfterMs, else about 2s.
 async function deskCall(api, tool, args, opts) {
@@ -1473,22 +1501,25 @@ function cardLike(c) {
     && (c.images == null || (Array.isArray(c.images) && c.images.every(photoLike)))
     && httpsOr(c.vod) && httpsOr(c.link) && (c.market == null || (typeof c.market === "object" && httpsOr(c.market.url)));
 }
+// "incomplete": cards missing; "bad_cards": a row the page cannot show.
 function cardsProblem(rows, cloud) {
-  if (!rows.length) return "the build has no cards";
-  if (Number.isInteger(cloud.cards) && rows.length !== cloud.cards) return rows.length + " of " + cloud.cards + " cards arrived";
+  const no = (code, message) => ({ code, message });
+  if (!rows.length) return no("incomplete", "the build has no cards");
+  if (Number.isInteger(cloud.cards) && rows.length !== cloud.cards)
+    return no("incomplete", rows.length + " of " + cloud.cards + " cards arrived");
   const seen = new Set();
   for (let i = 0; i < rows.length; i++) {
-    if (!cardLike(rows[i])) return "row " + i + " does not look like a card";
-    if (seen.has(rows[i].n)) return "two cards are numbered " + rows[i].n;
+    if (!cardLike(rows[i])) return no("bad_cards", "row " + i + " does not look like a card");
+    if (seen.has(rows[i].n)) return no("bad_cards", "two cards are numbered " + rows[i].n);
     seen.add(rows[i].n);
   }
-  return "";
+  return null;
 }
 
 // Every part, at most PART_CALLS at a time, in order. One that does not arrive fails them all.
 async function fetchParts(api, cloud) {
   const n = cloud.parts;
-  if (!Number.isInteger(n) || n < 1 || n > 100) throw { code: "bad_build", message: "parts: " + n };
+  if (!Number.isInteger(n) || n < 1 || n > 100) throw { code: "incomplete", message: "parts: " + n };
   const got = new Array(n);
   let next = 0, failed = false;
   const lane = async () => {
@@ -1497,20 +1528,25 @@ async function fetchParts(api, cloud) {
       try {
         const p = ((await deskCall(api, "desk_part", { build_id: cloud.build_id, part: i })) || {}).payload;
         if (!p || p.build_id !== cloud.build_id || p.part !== i || !Array.isArray(p.cards))
-          throw { code: "bad_part", message: "part " + i + " is not part " + i + " of " + cloud.build_id };
+          throw { code: "incomplete", message: "part " + i + " is not part " + i + " of " + cloud.build_id };
         got[i] = p.cards;
       } catch (e) { failed = true; throw e; }
     }
   };
   await Promise.all(Array.from({ length: Math.min(PART_CALLS, n) }, lane));
-  if (got.some((x) => !Array.isArray(x))) throw { code: "bad_build", message: "a part is missing" };
+  if (got.some((x) => !Array.isArray(x))) throw { code: "incomplete", message: "a part is missing" };
   return [].concat(...got);
 }
 
 // A swapped-in build's photos are slices of its packs (images[].path is "img/<pack>"), read through
 // desk_photo, SLICE_CALL bytes a call (a card photo is about 300-500 KB, so one call). A photo kept
 // whole (no offset) is read in one call, and only when it is 2,000,000 bytes or less; otherwise it
-// is unavailable.
+// is unavailable. Photos load when George copies a card, after the swap, so a photo that does not
+// come through gets its own quiet line, with the code, while its build is the one on the page.
+function photoTrouble(id, code) {
+  if (id !== cloudId || askFirst) return;   // the "Load newest cards" line already says what to do
+  cloudLine(fixFor(code) || "A photo from the newest cards (" + buildName(deskBuild) + ") could not load: " + code + ".");
+}
 function cloudPhoto(im, id) {
   const name = im.path.slice(4), whole = im.offset == null;
   const at = whole ? 0 : im.offset, size = im.bytes;
@@ -1526,15 +1562,20 @@ function cloudPhoto(im, id) {
       for (let from = at; from < at + size; from += step) {
         const want = Math.min(step, at + size - from);
         const r = ((await deskCall(api, "desk_photo", { build_id: id, name, offset: from, bytes: want })) || {}).payload;
-        if (!r || r.build_id !== id || r.name !== name || r.offset !== from || r.bytes !== want || typeof r.data !== "string") return null;
+        if (!r || r.build_id !== id || r.name !== name || r.offset !== from || r.bytes !== want || typeof r.data !== "string")
+          throw { code: "incomplete", message: "desk_photo did not answer for " + name + " at " + from };
         const bin = atob(r.data);
-        if (bin.length !== want) return null;
+        if (bin.length !== want) throw { code: "incomplete", message: name + " at " + from + ": " + bin.length + " of " + want + " bytes" };
         const u8 = new Uint8Array(want);
         for (let i = 0; i < want; i++) u8[i] = bin.charCodeAt(i);
         pieces.push(u8);
       }
       return new Blob(pieces, { type: "image/jpeg" });
-    })().catch((e) => { console.warn("Quote Desk: photo " + name + " did not come through the cloud", e); return null; });
+    })().catch((e) => {
+      console.warn("Quote Desk: photo " + name + " did not come through the cloud", e);
+      photoTrouble(id, codeOf(e));
+      return null;
+    });
     cloudCache.set(k, p);
     p.then((b) => { if (!b) cloudCache.delete(k); });   // a later click asks again
   }
@@ -1596,7 +1637,7 @@ function swapIn(cloud, rows) {
     $("#synced").textContent = "Built " + DECK_DATE;
     tallies(); render();
   } catch (e) {
-    refused.add(cloud.build_id);
+    refused.set(cloud.build_id, codeOf(e));
     DESKS.valorant.cards = was.rows; CARDS = was.cards; DECK_DATE = was.date;
     deskBuild = was.build; cloudId = was.id; state.who = was.who;
     edits.clear(); for (const [k, v] of was.edits) edits.set(k, v);
@@ -1611,39 +1652,48 @@ function swapIn(cloud, rows) {
   cloudLine(cloudSaid);
 }
 
-async function checkCloud() {
-  if (checking) return;
+// byHand: George clicked "Load newest cards". That makes exactly one desk_build call, with no retry,
+// so claude.ai can put its consent ask up again; then the swap runs as it always does.
+async function checkCloud(byHand = false) {
+  if (checking || (askFirst && !byHand)) return;
   checking = true;
   lastCheck = Date.now();
+  if (byHand) cloudLine(LOADING);
+  let cloud = null;
   try {
     const api = await linksApi();
     if (!api) return;   // this view has no connector access: the page as published
-    const cloud = ((await deskCall(api, "desk_build", {}, { cache: false })) || {}).payload;
-    if (!cloud || typeof cloud !== "object" || cloud.build_id == null) return cloudLine(cloudSaid);
-    if (!/^\\d{8}-\\d{6}$/.test(String(cloud.build_id))) throw { code: "bad_build", message: "build_id " + cloud.build_id };
-    if (cloud.build_id === deskBuild.build_id || refused.has(cloud.build_id) || !newer(cloud, deskBuild))
-      return cloudLine(cloudSaid);
-    cloudLine("Loading the newest cards from the cloud…");
+    const res = byHand ? await api.callTool(LINKS, "desk_build", {}, { cache: false })
+      : await deskCall(api, "desk_build", {}, { cache: false });
+    askFirst = false;
+    const live = (res || {}).payload;
+    if (!live || typeof live !== "object" || live.build_id == null) return cloudLine(cloudSaid);
+    if (!/^\\d{8}-\\d{6}$/.test(String(live.build_id))) throw { code: "bad_build", message: "build_id " + live.build_id };
+    if (live.build_id === deskBuild.build_id || !newer(live, deskBuild)) return cloudLine(cloudSaid);
+    if (refused.has(live.build_id)) return cloudLine(couldNot(live, refused.get(live.build_id)));
+    cloud = live;
+    cloudLine(LOADING);
     const rows = await fetchParts(api, cloud);
     const why = cardsProblem(rows, cloud);
-    if (why) { refused.add(cloud.build_id); throw { code: "bad_build", message: why }; }
+    if (why) { refused.set(cloud.build_id, why.code); throw why; }
     while (busy()) await pause(1000);
     swapIn(cloud, rows);
   } catch (e) {
-    const code = (e && e.code) || "";
-    if (code === "needs_reauth" || code === "server_not_connected") cloudLine(RECONNECT);
-    else if (code === "not_in_manifest") cloudLine(ALLOW);
-    else {
-      cloudLine(cloudSaid);
-      console.warn("Quote Desk: kept the cards on the page (" + (code || "error") + ")", (e && e.message) || e);
-    }
+    const code = codeOf(e), fix = fixFor(code);
+    console.warn("Quote Desk: kept the cards on the page (" + code + ")", (e && e.message) || e);
+    if (fix) { askFirst = code === "approval_required"; cloudLine(fix, askFirst); }
+    else if (cloud) cloudLine(couldNot(cloud, code));
+    else cloudLine(askFirst ? ALLOW : cloudSaid, askFirst);   // a click that did not get through keeps its button
   } finally {
     checking = false;
+    if ($("#cloudline").textContent === LOADING) cloudLine(cloudSaid);   // never left saying it is loading
   }
 }
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible" && Date.now() - lastCheck >= CLOUD_EVERY) checkCloud();
 });
+// One call per click, and only while the button shows.
+$("#cloudask").addEventListener("click", () => { if (!$("#cloudask").hidden && !checking) checkCloud(true); });
 
 document.body.dataset.notes = "off";
 restoreLinks();

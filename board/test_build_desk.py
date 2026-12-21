@@ -92,6 +92,15 @@ def test_the_build_cannot_close_the_script_and_card_text_is_not_a_placeholder(ho
     assert '"__BUILD__ is a word here' in page.split("const DESKS = ", 1)[1].split("\n", 1)[0]
 
 
+def test_the_cloud_line_and_its_button_ship_hidden_and_take_text_only(home, monkeypatch):
+    page = built_page(home, monkeypatch)
+    assert ('<div class="cloudbar"><p class="cloudline" id="cloudline" role="status" hidden></p>'
+            '<button type="button" class="pt-btn pt-btn-outline" id="cloudask" hidden>Load newest cards</button></div>') in page
+    cloud = page.split("// ── the cloud desk", 1)[1].split('document.body.dataset.notes = "off";', 1)[0]
+    assert "cloudLine(" in cloud and "could not load: " in cloud
+    assert not re.search(r"innerHTML|outerHTML|insertAdjacentHTML|document\.write", cloud)
+
+
 @pytest.mark.skipif(not shutil.which("node"), reason="node is not installed")
 def test_the_page_script_parses(home, monkeypatch, tmp_path):
     (home / "build.json").write_text(json.dumps(CLOUD))
