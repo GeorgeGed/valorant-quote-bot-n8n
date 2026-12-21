@@ -47,7 +47,11 @@ from pathlib import Path
 
 BOARD = Path(__file__).resolve().parent
 BUCKET = "polymarketval-quote-state"
-PART_BYTES = 3_000_000      # docs/cloud-desk.md: each cards-<i>.json is at most this many bytes
+# docs/cloud-desk.md allows a cards-<i>.json of up to 3,000,000 bytes, but claude.ai refuses a connector
+# answer over a size it does not publish (response_too_large, desk-links lane, 21 Dec 2026), so parts
+# are cut at 1.5MB. QUOTE_DESK_PART_BYTES lowers it without a new image.
+PART_BYTES = 1_500_000
+PART_RANGE = (100_000, 3_000_000)
 KEEP_DAYS = 3               # builds older than this go, never the live one
 LOCK_STALE = 30 * 60        # seconds; the job's task timeout is 1800s, so an older lock is a dead run's
 REFRESH_LIMIT = 1200        # seconds for refresh.py; morning.py's 540 is the Mac's Bash-tool ceiling
@@ -81,6 +85,13 @@ def folder(raw: str, what: str) -> str:
     return p
 
 
+def seconds(raw) -> int:
+    try:
+        return int(raw)
+    except (TypeError, ValueError):
+        return -1
+
+
 @dataclasses.dataclass
 class Config:
     home: Path
@@ -88,6 +99,7 @@ class Config:
     state: str = "desk/state/"
     out: str = "desk/"
     refresh_limit: int = REFRESH_LIMIT
+    part_bytes: int = PART_BYTES
     keep_days: float = KEEP_DAYS
     lock_stale: float = LOCK_STALE
 
@@ -105,7 +117,15 @@ class Config:
         cfg = cls(home=home, bucket=env.get("QUOTE_DESK_BUCKET", BUCKET).strip() or BUCKET,
                   state=folder(env.get("QUOTE_DESK_STATE_PREFIX", "desk/state/"), "QUOTE_DESK_STATE_PREFIX"),
                   out=folder(env.get("QUOTE_DESK_OUT_PREFIX", "desk/"), "QUOTE_DESK_OUT_PREFIX"),
-                  refresh_limit=int(env.get("QUOTE_DESK_REFRESH_LIMIT", REFRESH_LIMIT)))
+                  refresh_limit=seconds(env.get("QUOTE_DESK_REFRESH_LIMIT", REFRESH_LIMIT)))
+        try:
+            cfg.part_bytes = int(env.get("QUOTE_DESK_PART_BYTES", PART_BYTES))
+        except ValueError:
+            cfg.part_bytes = -1
+        if cfg.refresh_limit < 60:
+            raise Refused("QUOTE_DESK_REFRESH_LIMIT must be at least 60 seconds")
+        if not PART_RANGE[0] <= cfg.part_bytes <= PART_RANGE[1]:
+            raise Refused(f"QUOTE_DESK_PART_BYTES must be a number of bytes from {PART_RANGE[0]:,} to {PART_RANGE[1]:,}")
         builds, live = cfg.out + "builds/", cfg.out + "live.json"
         if builds.startswith(cfg.state) or cfg.state.startswith(builds) or live.startswith(cfg.state):
             raise Refused(f"state {cfg.state} and output {cfg.out} overlap; the state sync would delete builds")
@@ -428,12 +448,13 @@ def restore_page(store, cfg: Config, home: Path, today: str) -> dict | None:
     return {"build_id": base["build_id"], "md5": {n: have[n].md5 for n in want}}
 
 
-def make_build(home: Path, build_id: str, made: dt.datetime, status: dict) -> tuple[dict, list[bytes]]:
+def make_build(home: Path, build_id: str, made: dt.datetime, status: dict,
+               part_bytes: int = PART_BYTES) -> tuple[dict, list[bytes]]:
     rows = json.loads((home / "desk-data.json").read_text())
     deck = json.loads((home / "latest.json").read_text())
     names = json.loads((home / "manifest.json").read_text())   # plan(): every file in pub/img
     topping = bool(status.get("topup"))
-    parts = slice_parts(rows)
+    parts = slice_parts(rows, part_bytes)
     try:
         deck_date = (home / "deck_date.txt").read_text().strip()
     except OSError:
@@ -561,7 +582,7 @@ def run(cfg: Config, store, summary: dict, clock: Clock, m=None, now=utcnow, run
         return 0
     if st.get("state") != "ready":
         raise BuildFailed(str(st.get("error") or said)[-1500:])
-    build, parts = make_build(home, build_id, made, st)
+    build, parts = make_build(home, build_id, made, st, cfg.part_bytes)
     if build["fingerprint"] != latest.get("fingerprint", "") or build["date"] != latest.get("date"):
         # refresh.py fetched a newer deck than the check saw: the page names the deck it was built from.
         write_page_build(home, build)

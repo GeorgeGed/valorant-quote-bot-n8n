@@ -274,16 +274,27 @@ def test_an_unseeded_state_builds_nothing_and_writes_nothing(store, home, capsys
 
 # ---------------------------------------------------------------- parts
 
-def test_parts_keep_the_rows_in_order_and_each_is_at_most_3mb():
-    rows = [{"n": i, "text": "x" * (150_000 + 7919 * i % 90_000), "thumbs": ["🎙️ é"]} for i in range(60)]
-    parts = cloud.slice_parts(rows)
+@pytest.mark.parametrize("limit", [cloud.PART_BYTES, 3_000_000, 400_000])
+def test_parts_keep_the_rows_in_order_and_none_is_over_the_limit(limit):
+    rows = [{"n": i, "text": "x" * (50_000 + 7919 * i % 90_000), "thumbs": ["🎙️ é"]} for i in range(120)]
+    parts = cloud.slice_parts(rows, limit)
     assert len(parts) > 1
-    assert all(len(p) <= cloud.PART_BYTES for p in parts)
+    assert all(len(p) <= limit for p in parts)
     assert [r for p in parts for r in json.loads(p)] == rows
     # A part is cut only when the next row would not fit.
     for p, nxt in zip(parts, parts[1:]):
         first = json.dumps(json.loads(nxt)[0], separators=(",", ":")).encode()
-        assert len(p) + 1 + len(first) > cloud.PART_BYTES
+        assert len(p) + 1 + len(first) > limit
+
+
+def test_parts_are_cut_at_1_5mb_unless_the_job_says_lower(tmp_path):
+    assert cloud.PART_BYTES == 1_500_000 and cloud.slice_parts.__defaults__ == (1_500_000,)
+    base = {"QUOTE_BOARD_HOME": str(tmp_path / "qb")}
+    assert cloud.Config.from_env(base).part_bytes == 1_500_000
+    assert cloud.Config.from_env({**base, "QUOTE_DESK_PART_BYTES": "750000"}).part_bytes == 750_000
+    for bad in ("3000001", "99999", "lots"):
+        with pytest.raises(cloud.Refused):
+            cloud.Config.from_env({**base, "QUOTE_DESK_PART_BYTES": bad})
 
 
 def test_a_part_exactly_at_the_limit_is_kept_whole():
