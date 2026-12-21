@@ -401,11 +401,13 @@ def stamp(m) -> str:
     return out.getvalue().strip()
 
 
+PAGE_FIELDS = ("build_id", "date", "fingerprint", "built_at", "made_at")   # build_desk.BUILD_FIELDS
+
+
 def write_page_build(home: Path, build: dict) -> None:
-    """HOME/build.json: the build being made, for build_desk.py to embed as BUILD (docs/cloud-desk.md).
-    A Mac build has none."""
-    keep = {k: build.get(k) for k in ("build_id", "date", "fingerprint", "made_at")}
-    (home / "build.json").write_text(json.dumps(keep))
+    """HOME/build.json: the build being made, which build_desk.py embeds as the page's BUILD
+    (build_desk.build_info, docs/cloud-desk.md). A Mac build has none."""
+    (home / "build.json").write_text(json.dumps({k: build.get(k) for k in PAGE_FIELDS}))
 
 
 def rebuild_page(home: Path, runner=None) -> None:
@@ -597,8 +599,8 @@ def run(cfg: Config, store, summary: dict, clock: Clock, m=None, now=utcnow, run
     build_id = f"{str(latest.get('date', '')).replace('-', '')}-{made.astimezone(dt.timezone.utc):%H%M%S}"
     if not BUILD_ID.match(build_id):
         raise BuildFailed(f"latest.json date {latest.get('date')!r} makes no build id")
-    write_page_build(home, {"build_id": build_id, "date": latest.get("date"),
-                            "fingerprint": latest.get("fingerprint", ""), "made_at": iso_z(made)})
+    write_page_build(home, {"build_id": build_id, "date": latest.get("date"), "fingerprint": latest.get("fingerprint", ""),
+                            "built_at": latest.get("built_at", ""), "made_at": iso_z(made)})
     with clock("build"):
         m.save_status(state="cloud")
         _, said = prep(m, runner)
@@ -615,7 +617,7 @@ def run(cfg: Config, store, summary: dict, clock: Clock, m=None, now=utcnow, run
     if st.get("state") != "ready":
         raise BuildFailed(str(st.get("error") or said)[-1500:])
     build, parts = make_build(home, build_id, made, st, cfg.part_bytes)
-    if build["fingerprint"] != latest.get("fingerprint", "") or build["date"] != latest.get("date"):
+    if any(build[k] != latest.get(k, "") for k in ("date", "fingerprint", "built_at")):
         # refresh.py fetched a newer deck than the check saw: the page names the deck it was built from.
         write_page_build(home, build)
         rebuild_page(home, runner)

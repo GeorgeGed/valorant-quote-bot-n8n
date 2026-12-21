@@ -148,6 +148,8 @@ def fake_refresh(m, latest, rows, packs, new=()):
     def runner(cmd, **kw):
         calls.append(list(map(str, cmd)))
         home = m.HOME
+        if (home / "build.json").exists():
+            runner.page_builds.append(json.loads((home / "build.json").read_text()))
         if str(cmd[-1]).endswith("build_desk.py"):
             calls[-1].append(json.loads((home / "build.json").read_text())["fingerprint"])
             return types.SimpleNamespace(returncode=0, stdout="page rebuilt\n", stderr="")
@@ -168,7 +170,7 @@ def fake_refresh(m, latest, rows, packs, new=()):
             (home / "deck_date.txt").write_text("Monday 21 December 2026")
         return types.SimpleNamespace(returncode=0, stdout="fake refresh: %d cards\n" % len(rows), stderr="")
 
-    runner.calls = calls
+    runner.calls, runner.page_builds = calls, []
     return runner
 
 
@@ -357,6 +359,12 @@ def test_a_new_days_deck_is_built_published_with_live_json_last_and_stamped(stor
     assert STATE + "carry/img/abc-0.jpg" in store.objs                         # restored and saved back
     assert STATE + ".lock" not in store.objs
     assert runner.calls[0][1].endswith("refresh.py") and len(runner.calls) == 1
+    # The page refresh.py builds embeds this build (build_desk.build_info reads HOME/build.json).
+    bd_spec = importlib.util.spec_from_file_location("build_desk_for_test", Path(__file__).with_name("build_desk.py"))
+    build_desk = importlib.util.module_from_spec(bd_spec)
+    bd_spec.loader.exec_module(build_desk)
+    assert runner.page_builds == [{k: build[k] for k in build_desk.BUILD_FIELDS}]
+    assert not (home / "build.json").exists()
 
 
 def test_a_build_names_the_deck_refresh_fetched_when_it_changed_after_the_check(store, home, capsys):
