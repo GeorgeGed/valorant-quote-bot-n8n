@@ -463,6 +463,18 @@ def test_a_card_whose_photos_are_nowhere_keeps_the_old_live_json_and_fails(store
     assert STATE + ".lock" not in store.objs
 
 
+def test_live_json_that_cannot_be_read_names_no_build_and_photo_less_rows_need_no_file(store):
+    cfg = types.SimpleNamespace(out=OUT)          # live_build reads only the output prefix
+    assert cloud.live_build(store, cfg) is None
+    for body in (b"{not json", b"[1, 2]", b'{"build_id": "../x"}', b'{"build_id": 7}'):
+        store.put(OUT + "live.json", body)
+        assert cloud.live_build(store, cfg) is None
+    store.put(OUT + "live.json", json.dumps({"build_id": "20261221-071503"}))
+    assert cloud.live_build(store, cfg) == "20261221-071503"
+    rows = [{"images": [{"path": "img/a.jpg"}, {"path": ""}, {}, "img/x.jpg"]}, {"images": None}, {}]
+    assert cloud.pointed_at(rows) == {"img/a.jpg"}
+
+
 def test_a_topup_with_nothing_new_is_marked_seen_and_publishes_nothing(store, home, tmp_path, capsys):
     m = morning(home)
     rows = [card(1, "p1221-00.jpg")]

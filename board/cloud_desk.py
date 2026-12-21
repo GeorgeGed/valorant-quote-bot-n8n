@@ -479,8 +479,19 @@ def make_build(home: Path, build_id: str, made: dt.datetime, status: dict,
 
 
 def pointed_at(rows: list[dict]) -> set[str]:
-    """Every file the rows' photos point at (images[].path), as names in the build's img/."""
-    return {str(im.get("path") or "") for r in rows for im in r.get("images") or []}
+    """Every file the rows' photos point at (images[].path, "img/<name>")."""
+    return {str(im["path"]) for r in rows for im in r.get("images") or []
+            if isinstance(im, dict) and im.get("path")}
+
+
+def live_build(store, cfg: Config) -> str | None:
+    """The build <out>live.json names, or None. A live.json nobody can read never stops a build."""
+    try:
+        live = json.loads(store.read(cfg.out + "live.json") or b"{}")
+    except ValueError:
+        return None
+    bid = live.get("build_id") if isinstance(live, dict) else None
+    return bid if isinstance(bid, str) and BUILD_ID.match(bid) else None
 
 
 def publish(store, cfg: Config, home: Path, build: dict, parts: list[bytes], base: dict | None,
@@ -506,8 +517,7 @@ def publish(store, cfg: Config, home: Path, build: dict, parts: list[bytes], bas
     parallel(pack, build["packs"])
     want = pointed_at(rows)
     have = {p["name"] for p in build["packs"]}
-    live = json.loads(store.read(cfg.out + "live.json") or b"{}").get("build_id")
-    sources = [b for b in dict.fromkeys((live, (base or {}).get("build_id")))
+    sources = [b for b in dict.fromkeys((live_build(store, cfg), (base or {}).get("build_id")))
                if b and BUILD_ID.match(str(b)) and b != build["build_id"]]
     brought = []
     for path in sorted(want):
@@ -640,8 +650,8 @@ def run(cfg: Config, store, summary: dict, clock: Clock, m=None, now=utcnow, run
                                                                            "made_at", "kind")} | {"out": cfg.out}))
         summary["state"] = save_state(store, cfg.state, home)
     with clock("prune"):
-        live = json.loads(store.read(cfg.out + "live.json") or b"{}").get("build_id")
-        summary["pruned"] = prune(store, cfg, {build_id, live, (base or {}).get("build_id")}, now())
+        keep = {build_id, live_build(store, cfg), (base or {}).get("build_id")} - {None}
+        summary["pruned"] = prune(store, cfg, keep, now())
     summary["result"] = "built"
     return 0
 
