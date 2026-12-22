@@ -1,0 +1,40 @@
+apiVersion: run.googleapis.com/v1
+kind: Job
+metadata:
+  annotations:
+    run.googleapis.com/creator: georgegeddes123@gmail.com
+    run.googleapis.com/lastModifier: georgegeddes123@gmail.com
+  labels:
+    cloud.googleapis.com/location: europe-west2
+    run.googleapis.com/lastUpdatedTime: '2026-12-21T14:40:04.602744Z'
+    run.googleapis.com/satisfiesPzs: 'true'
+  name: quote-x-inbox
+  namespace: '1073325624151'
+spec:
+  template:
+    metadata:
+      annotations:
+        run.googleapis.com/client-name: gcloud
+        run.googleapis.com/client-version: 585.0.0
+        run.googleapis.com/execution-environment: gen2
+      labels:
+        client.knative.dev/nonce: sew_qos_kot
+    spec:
+      parallelism: 1
+      taskCount: 1
+      template:
+        spec:
+          containers:
+          - args:
+            - worker/x_inbox.py
+            command:
+            - python
+            image: europe-west2-docker.pkg.dev/valbot-desk/valbot/quote-core@sha256:b4d0735ea93299914b3ac668f39d2b08349cd481ad84b15b2464d373e4d6ed52
+            resources:
+              limits:
+                cpu: '1'
+                memory: 512Mi
+          maxRetries: 0
+          sandboxes: {}
+          serviceAccountName: 1073325624151-compute@developer.gserviceaccount.com
+          timeoutSeconds: '300'

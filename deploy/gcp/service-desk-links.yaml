@@ -1,0 +1,75 @@
+apiVersion: serving.knative.dev/v1
+kind: Service
+metadata:
+  annotations:
+    run.googleapis.com/build-enable-automatic-updates: 'false'
+    run.googleapis.com/build-id: b13ecb2e-f662-4460-a315-7901545ad44c
+    run.googleapis.com/build-image-uri: europe-west2-docker.pkg.dev/valbot-desk/cloud-run-source-deploy/desk-links
+    run.googleapis.com/build-name: projects/1073325624151/locations/europe-west2/builds/b13ecb2e-f662-4460-a315-7901545ad44c
+    run.googleapis.com/build-source-location: gs://run-sources-valbot-desk-europe-west2/services/desk-links/1795483399.333302-5837cb9f8c4245bebce9ba4080692b60.zip#1795483399496183
+    run.googleapis.com/ingress: all
+    run.googleapis.com/ingress-status: all
+    run.googleapis.com/maxScale: '20'
+    run.googleapis.com/urls: '["https://desk-links-1073325624151.europe-west2.run.app","https://desk-links-dcivpolkoa-nw.a.run.app"]'
+  labels:
+    cloud.googleapis.com/location: europe-west2
+    run.googleapis.com/satisfiesPzs: 'true'
+  name: desk-links
+  namespace: '1073325624151'
+spec:
+  template:
+    metadata:
+      annotations:
+        autoscaling.knative.dev/maxScale: '2'
+        run.googleapis.com/client-name: gcloud
+        run.googleapis.com/client-version: 585.0.0
+        run.googleapis.com/startup-cpu-boost: 'true'
+      labels:
+        run.googleapis.com/startupProbeType: Default
+      name: desk-links-00016-loy
+    spec:
+      containerConcurrency: 80
+      containers:
+      - env:
+        - name: POLYLINKS_KEY
+          valueFrom:
+            secretKeyRef:
+              key: latest
+              name: polymarket-link-key
+        - name: OPENAI_API_KEY
+          valueFrom:
+            secretKeyRef:
+              key: latest
+              name: openai-api-key
+        - name: PATH_TOKEN
+          valueFrom:
+            secretKeyRef:
+              key: latest
+              name: desk-links-path
+        - name: OFFER_BUCKET
+          value: valbot-desk-link-offers
+        - name: DATABASE_URL
+          valueFrom:
+            secretKeyRef:
+              key: latest
+              name: desk-database-url
+        image: europe-west2-docker.pkg.dev/valbot-desk/cloud-run-source-deploy/desk-links@sha256:e1970a7a99ecdaa52178cedb8275acb7cf562be0507a3d312d62591e9c869e5f
+        ports:
+        - containerPort: 8080
+          name: http1
+        resources:
+          limits:
+            cpu: 1000m
+            memory: 512Mi
+        startupProbe:
+          failureThreshold: 1
+          periodSeconds: 240
+          tcpSocket:
+            port: 8080
+          timeoutSeconds: 240
+      sandboxes: {}
+      serviceAccountName: 1073325624151-compute@developer.gserviceaccount.com
+      timeoutSeconds: 120
+  traffic:
+  - latestRevision: true
+    percent: 100

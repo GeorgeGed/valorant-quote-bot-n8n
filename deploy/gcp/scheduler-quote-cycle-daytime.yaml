@@ -1,0 +1,22 @@
+attemptDeadline: 60s
+description: 'Daytime quote processing: finished VODs only, never builds or sends
+  a deck. The 05:30 run builds the deck.'
+httpTarget:
+  body: eyJvdmVycmlkZXMiOnsiY29udGFpbmVyT3ZlcnJpZGVzIjpbeyJhcmdzIjpbIi1tIiwid29ya2VyLm5pZ2h0bHkiLCItLWN5Y2xlIl19XX19
+  headers:
+    Content-Type: application/json
+    User-Agent: Google-Cloud-Scheduler
+  httpMethod: POST
+  oauthToken:
+    scope: https://www.googleapis.com/auth/cloud-platform
+    serviceAccountEmail: 1073325624151-compute@developer.gserviceaccount.com
+  uri: https://run.googleapis.com/v2/projects/valbot-desk/locations/europe-west2/jobs/quote-deck-nightly:run
+name: projects/valbot-desk/locations/europe-west2/jobs/quote-cycle-daytime
+retryConfig:
+  maxBackoffDuration: 3600s
+  maxDoublings: 5
+  maxRetryDuration: 0s
+  minBackoffDuration: 5s
+schedule: 0 2,14,17,20,23 * * *
+state: ENABLED
+timeZone: Europe/London

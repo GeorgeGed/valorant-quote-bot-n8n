@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Keep the Mac awake on the charger for the Quote Desk morning refresh (07:05-10:35 runs).
+     On 14 Nov the Mac slept through the 07:05 and 08:05 slots and only ran during a brief
+     background wake at 08:49. caffeinate -s holds off system sleep on AC only (nothing on battery),
+     the display still sleeps, and it lets go after 4h10m. If the Mac is asleep at 06:50, launchd
+     starts it at the next wake. Remove: launchctl bootout gui/$(id -u) this-file; rm this-file -->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.georgegeddes.vqd.morningawake</string>
+  <key>ProgramArguments</key>
+  <array><string>/usr/bin/caffeinate</string><string>-s</string><string>-t</string><string>15000</string></array>
+  <key>StartCalendarInterval</key>
+  <dict><key>Hour</key><integer>6</integer><key>Minute</key><integer>50</integer></dict>
+  <key>ProcessType</key><string>Background</string>
+</dict>
+</plist>

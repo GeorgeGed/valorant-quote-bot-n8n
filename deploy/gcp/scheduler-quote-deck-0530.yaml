@@ -1,0 +1,21 @@
+attemptDeadline: 60s
+description: Builds the overnight quote deck at 05:30 London
+httpTarget:
+  body: eyJvdmVycmlkZXMiOnsidGltZW91dCI6IjIxNjAwcyJ9fQ==
+  headers:
+    Content-Type: application/json
+    User-Agent: Google-Cloud-Scheduler
+  httpMethod: POST
+  oauthToken:
+    scope: https://www.googleapis.com/auth/cloud-platform
+    serviceAccountEmail: 1073325624151-compute@developer.gserviceaccount.com
+  uri: https://run.googleapis.com/v2/projects/valbot-desk/locations/europe-west2/jobs/quote-deck-nightly:run
+name: projects/valbot-desk/locations/europe-west2/jobs/quote-deck-0530
+retryConfig:
+  maxBackoffDuration: 3600s
+  maxDoublings: 5
+  maxRetryDuration: 0s
+  minBackoffDuration: 5s
+schedule: 30 5 * * *
+state: ENABLED
+timeZone: Europe/London
