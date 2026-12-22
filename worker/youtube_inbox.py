@@ -51,10 +51,14 @@ MAX_SECONDS = int(os.environ.get("VQD_MAX_CLIP_SECONDS", "5400"))
 # The window is "since this channel was last listed", not a fixed two days (18 Dec 2026). The Mac
 # sleeps with the lid shut, and a fixed window silently dropped whatever went up while it slept if the
 # sleep ran past the window. MAX_AGE_DAYS is the floor; the ceiling is the cloud's own window
-# (VQD_CLIP_MAX_AGE_DAYS=3 on the job, clip_channels.inbox_entries): an older upload would be fetched
-# only for the desk to ignore it, and the board drops YouTube cards three days after upload anyway.
-MAX_AGE_DAYS = int(os.environ.get("VQD_INBOX_MAX_AGE_DAYS", "2"))
-MAX_CATCHUP_DAYS = int(os.environ.get("VQD_INBOX_MAX_CATCHUP_DAYS", "3"))
+# (VQD_CLIP_MAX_AGE_DAYS on the job, clip_channels.inbox_entries): an older upload would be fetched
+# only for the desk to ignore it.
+# 22 Dec 2026, George: read videos up to 7 days old (was 2-3). In Christmas week only one of 22
+# channels had posted in two days, while about 25 videos from the past week sat unread. The job's
+# VQD_CLIP_MAX_AGE_DAYS went to 7 the same day. The deck ages a clip by when it was cut, so these
+# cards count as today's; the board still carries a YouTube card only QUOTE_BOARD_YT_DAYS from upload.
+MAX_AGE_DAYS = int(os.environ.get("VQD_INBOX_MAX_AGE_DAYS", "7"))
+MAX_CATCHUP_DAYS = int(os.environ.get("VQD_INBOX_MAX_CATCHUP_DAYS", "7"))
 STATE = Path(os.environ.get("VQD_INBOX_STATE", str(Path.home() / "vqd-data" / "youtube_inbox_state.json")))
 # Homebrew's yt-dlp fell behind YouTube and got 403s on 15 September. uvx runs the current release
 # with its bundled challenge solver, which Deno executes.
