@@ -6,7 +6,7 @@ metadata:
     run.googleapis.com/lastModifier: georgegeddes123@gmail.com
   labels:
     cloud.googleapis.com/location: europe-west2
-    run.googleapis.com/lastUpdatedTime: '2026-12-21T19:36:57.413811Z'
+    run.googleapis.com/lastUpdatedTime: '2026-12-26T14:23:43.716005Z'
     run.googleapis.com/satisfiesPzs: 'true'
   name: quote-desk-build
   namespace: '1073325624151'
@@ -18,7 +18,7 @@ spec:
         run.googleapis.com/client-version: 585.0.0
         run.googleapis.com/execution-environment: gen2
       labels:
-        client.knative.dev/nonce: yam_fod_joj
+        client.knative.dev/nonce: dij_taq_rig
     spec:
       parallelism: 1
       taskCount: 1
@@ -52,7 +52,7 @@ spec:
                 secretKeyRef:
                   key: latest
                   name: twitch-client-secret
-            image: europe-west2-docker.pkg.dev/valbot-desk/valbot/quote-desk@sha256:c962c7dfa504d53990dca539574ee15016e1f2c4d931f326cc3923b87699425d
+            image: europe-west2-docker.pkg.dev/valbot-desk/valbot/quote-desk@sha256:1565efa03ab54e3cb2888f5386ad74b3f07eebcd04f8ee9ceeb636ebf4c9cda3
             resources:
               limits:
                 cpu: '2'

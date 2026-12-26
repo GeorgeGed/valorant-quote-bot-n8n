@@ -6,7 +6,7 @@ metadata:
     run.googleapis.com/lastModifier: georgegeddes123@gmail.com
   labels:
     cloud.googleapis.com/location: europe-west2
-    run.googleapis.com/lastUpdatedTime: '2026-12-22T13:24:55.170329Z'
+    run.googleapis.com/lastUpdatedTime: '2026-12-26T14:23:05.810070Z'
     run.googleapis.com/satisfiesPzs: 'true'
   name: quote-deck-nightly
   namespace: '1073325624151'
@@ -18,7 +18,7 @@ spec:
         run.googleapis.com/client-version: 585.0.0
         run.googleapis.com/execution-environment: gen2
       labels:
-        client.knative.dev/nonce: lur_far_xix
+        client.knative.dev/nonce: jad_poc_xec
     spec:
       parallelism: 1
       taskCount: 1
@@ -139,7 +139,7 @@ spec:
               value: '30'
             - name: VQD_DECK_TOP_UP
               value: '1'
-            image: europe-west2-docker.pkg.dev/valbot-desk/valbot/quote-core@sha256:b4d0735ea93299914b3ac668f39d2b08349cd481ad84b15b2464d373e4d6ed52
+            image: europe-west2-docker.pkg.dev/valbot-desk/valbot/quote-core@sha256:628f211b057c26d6bb1bae16f46fb34011110767dc53195d88ce02ecb963b67b
             resources:
               limits:
                 cpu: '4'
