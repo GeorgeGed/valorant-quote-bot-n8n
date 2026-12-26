@@ -399,6 +399,23 @@ def test_the_next_box_reads_the_cloud_transcript_at_the_decks_time(board, monkey
     assert row["after"].startswith("Which two teams")
 
 
+def test_the_next_box_gets_the_same_name_repairs_as_the_quote(board, monkeypatch):
+    """"Add to quote" pastes the box into the post, and it comes straight from the transcript."""
+    said = ("They will not be a champ winning team this year. "
+            "but i think L0ud fans should be happy and i'm sure Teho gets nerfed soon anyway.")
+    words = [{"text": t, "start": 100 + i, "end": 100.5 + i} for i, t in enumerate(said.split())]
+    (board / "transcripts").mkdir()
+    (board / "transcripts" / "n-timotino07-123.json").write_text(json.dumps({"words": words}))
+    monkeypatch.setattr(refresh, "TRANSCRIPTS", board / "transcripts")
+    monkeypatch.setattr(refresh, "_transcript_paths", lambda: {"123": "gs://decks/n-timotino07-123.json"})
+    row = {"n": 1, "vod": "https://www.twitch.tv/videos/123", "at": 100,
+           "text": '🎙️ Timotino on LOUD:\n\n"They will not be a champ winning team this year."'}
+    assert refresh.follow_ups([row]) == 1
+    assert row["after"] == "but I think LOUD fans should be happy and I'm sure Tejo gets nerfed soon anyway."
+    monkeypatch.setattr(refresh, "editorial", None)     # a base image without the worker: the words as said
+    assert refresh.names_right("i think L0ud") == "i think L0ud"
+
+
 # ---------------------------------------------------------- used marks and top-ups (20 Dec 2026)
 
 TW = "https://www.twitch.tv/videos/"

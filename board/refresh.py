@@ -921,6 +921,16 @@ def _deck_at(row: dict) -> float:
     return float(row.get("deckAt") if row.get("deckAt") is not None else row.get("at") or 0)
 
 
+def names_right(text: str, context: str = "") -> str:
+    """repair_names' rules for the speech after a quote: "Add to quote" pastes that text into the post, and
+    it comes straight from the transcript, "L0ud" and small "i" included."""
+    if editorial is None:
+        return text
+    for repair in (editorial.repair_team_names, editorial.repair_vocabulary, editorial.repair_homophones):
+        text = repair(text)[0]
+    return editorial.capital_i(editorial.repair_agent_names(text, context)[0])
+
+
 def follow_ups(rows: list[dict]) -> int:
     """Attach row["after"]. Never fatal: a desk without it is the desk as it was."""
     try:
@@ -965,7 +975,7 @@ def follow_ups(rows: list[dict]) -> int:
         later = [t for t in starts.get(key, []) if t > at + 1]
         after = next_words(cache[key], row.get("text", ""), at, min(later) if later else None)
         if after:
-            row["after"] = after
+            row["after"] = names_right(after, row.get("text", ""))
             done += 1
     # Keep a week of transcripts at most; they are 1-3 MB each.
     for old in TRANSCRIPTS.glob("*.json"):
