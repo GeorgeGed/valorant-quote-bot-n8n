@@ -149,9 +149,16 @@ PERMANENT_FAILURES = {
 # starts a 30-minute one, and MIN_STREAM_MINUTES correctly skips the new VOD.
 # Retrying cannot help, and logging it as "pipeline failed" produced 24
 # consecutive "failures" that were mostly the system working as designed.
+#
+# "Nothing to fetch" is not always for good, though. On 26 December 2026 the 02:00 run picked up
+# canezerraa's stream one second before Twitch ended it, the download got nothing, and a 3.6-hour
+# stream was skipped for ever that downloaded fine the next day. So it is tried again on later runs,
+# FETCH_RETRY_MINUTES apart, and skipped only once MAX_ATTEMPTS looks have found nothing.
+NOTHING_TO_FETCH = "nothing to fetch — VOD too short or already gone"
 NOT_FAILURES = {
-    "no audio could be fetched": "nothing to fetch — VOD too short or already gone",
+    "no audio could be fetched": NOTHING_TO_FETCH,
 }
+FETCH_RETRY_MINUTES = 60
 
 # The budget cap is a deliberate stop, not a fault. It burned three retry
 # attempts tonight against a wall that does not move until midnight, and each
@@ -832,7 +839,10 @@ def process(vod_id: str, login: str, end: float | None = None) -> tuple[bool, st
     # inflating a "24 failures in a row" alarm.
     for phrase, reason in NOT_FAILURES.items():
         if phrase in output:
-            log.info("%s VOD %s skipped: %s", login, vod_id, reason)
+            # run_batch says why on its own line ("  SKIP canezerraa  yt-dlp failed ...").
+            said = re.findall(r"^\s*SKIP\s+\S+\s+(.+)$", output, re.M)
+            log.info("%s VOD %s: %s (the download said: %s)", login, vod_id, reason,
+                     said[-1].strip() if said else "nothing")
             return False, reason
 
     # The budget cap is a deliberate stop. Park the VOD until the cap resets
@@ -2270,6 +2280,10 @@ def catch_up(client: TwitchClient, state: dict) -> list[str]:
     seen = {entry.get("vod") for entry in state.get("processed", [])}
     seen |= {entry.get("vod") for entry in state.get("skipped", [])}
     seen |= {entry.get("vod") for entry in state.get("queue", [])}
+    # Looked at a moment ago and not there yet (NOTHING_TO_FETCH): not before its time, or a run that
+    # polls every few minutes would use up its three looks at once.
+    now = datetime.now(timezone.utc)
+    seen |= {entry.get("vod") for entry in state.get("failed", []) if _waits(entry, now)}
     pending: list[tuple[str, str, int]] = []
     live_vods: set[str] = set()
     live_read: list[str] = []
@@ -2435,7 +2449,8 @@ def record_outcome(vod_id: str, login: str, state: dict, ok: bool, reason: str,
         save_state(state)
         return True
 
-    if live_piece and reason == "transient":
+    # Nothing to fetch is no verdict on a stream still on air: skipped here, the whole VOD was lost for good.
+    if live_piece and reason in ("transient", NOTHING_TO_FETCH):
         log.warning("%s VOD %s: live piece failed; it is read again from the same second next time",
                     login, vod_id)
         save_state(state)
@@ -2482,6 +2497,21 @@ def record_outcome(vod_id: str, login: str, state: dict, ok: bool, reason: str,
         save_state(state)
         return False
 
+    if reason == NOTHING_TO_FETCH:
+        entry = next((f for f in state.get("failed", []) if f.get("vod") == vod_id), None)
+        tries = (entry or {}).get("attempts", 0) + 1
+        if tries < MAX_ATTEMPTS:
+            now = datetime.now(timezone.utc)
+            if entry is None:
+                entry = {"login": login, "vod": vod_id,
+                         **({"end": bounds["end"]} if "end" in bounds else {})}
+                state.setdefault("failed", []).append(entry)
+            entry.update(attempts=tries, codeVersion=CODE_VERSION, lastTried=now.isoformat(),
+                         retryAfter=(now + timedelta(minutes=FETCH_RETRY_MINUTES)).isoformat())
+            save_state(state)
+            log.info("%s VOD %s: looked at again on a later run (%d of %d)", login, vod_id, tries, MAX_ATTEMPTS)
+            return False
+
     if reason and reason != "transient":
         # Once per VOD. Catch-up re-examines the same subscriber-only stream on
         # every restart, and appending each time grew the list without bound
@@ -2517,6 +2547,15 @@ def record_outcome(vod_id: str, login: str, state: dict, ok: bool, reason: str,
     return False
 
 
+def _waits(entry: dict, now: datetime) -> bool:
+    """Whether a failed VOD's next look is not due yet (retryAfter)."""
+    try:
+        after = datetime.fromisoformat(entry["retryAfter"])
+    except (KeyError, TypeError, ValueError):
+        return False
+    return now < (after if after.tzinfo else after.replace(tzinfo=timezone.utc))
+
+
 def retry_failed(state: dict) -> list[str]:
     """Retry queued failures, newest first, giving up after MAX_ATTEMPTS."""
     storage_hold = state.get("storageHold") or {}
@@ -2548,6 +2587,8 @@ def retry_failed(state: dict) -> list[str]:
 
     done = []
     for entry in list(failures):
+        if _waits(entry, datetime.now(timezone.utc)):
+            continue
         if entry.get("attempts", 0) >= MAX_ATTEMPTS:
             # Attempts spent against a bug are not evidence the VOD is bad.
             # shahzam burned all three on the 20-minute download timeout, and

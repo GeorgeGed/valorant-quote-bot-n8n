@@ -169,6 +169,7 @@ def trusted_quote_repairs(
         normalize_scorelines,
         repair_homophones,
         repair_player_names,
+        repair_spoken_forms,
         repair_team_names,
         repair_vocabulary,
     )
@@ -190,6 +191,10 @@ def trusted_quote_repairs(
     body_notes.extend(notes)
     body, notes = normalize_scorelines(body)
     body_notes.extend(notes)
+    # "Luxio" is lukxo, whatever the card is about; "Cain" is keiko's team-mate only beside a word that
+    # says so (spoken_forms). The composer runs the rule and reports it as a note to check, not as a
+    # correction. The auditor did not run it, so every quote that named a player this way was refused.
+    body, _ = repair_spoken_forms(body, lead_in)
 
     lead = normalize_lead_in(lead_in)
     lead, lead_team_notes = repair_team_names(lead)
@@ -207,6 +212,56 @@ def trusted_quote_repairs(
         if pair is not None
     }
     return body, body_pairs, all_pairs
+
+
+def repaired_in_lead(pair: tuple[str, str], lead_in: str, full_transcript: str) -> bool:
+    """A declared repair the code made on the lead-in. The card stores its lead-in already repaired, so the
+    rule finds nothing left to do there; it is run on the word as it was."""
+    from editorial import repair_player_names, repair_team_names
+
+    wrong, right = pair
+    if right not in lead_in.casefold():
+        return False
+    notes = [*repair_team_names(wrong)[1], *repair_player_names(wrong, full_transcript)[1]]
+    return pair in {correction_pair(note) for note in notes}
+
+
+def joined_digits(text: str) -> str:
+    """Scores and decimals as one token, however either side spaced them: "13 .15ed", "13 5"."""
+    return re.sub(r"(?<=\d)\s+(?=[.\d])", "", text)
+
+
+def spoken_spans(span: list[dict], end: float) -> list[list[dict]]:
+    """The words of the card's seconds, then the same without the words that begin as the quote ends.
+
+    After a pause the transcriber gives a run of words no length at all and stamps each with the instant
+    the last one ended: "...go to the." ends at 35755.20 and the next line's "Yeah," is 35755.20 to
+    35755.20. They fall inside the card's seconds, and the auditor called the quote cut short. The quote's
+    own last words can be stamped the same way, so each shorter ending is tried in turn. A word with a
+    length of its own is always the quote's, so one dropped from the end is still caught.
+    """
+    own = [w for w in span if w["start"] < end - 0.01]
+    after = span[len(own):] if span[:len(own)] == own else []
+    return [span, *(own + after[:n] for n in range(len(after) - 1, -1, -1))]
+
+
+def repairs_still_owed(shown: str) -> tuple[str, set[tuple[str, str]]]:
+    """The card's quote with today's name rules run on it, and the repairs they made.
+
+    A card is audited by the rules of the day it reaches a deck, and it may have been cut the day before a
+    rule was written: "L0ud" (26 Dec 2026) is what the transcriber wrote and what the card says, and the new
+    rule makes LOUD of the transcript only. That card is not a changed quote, and refusing it cost the deck
+    the card, or a top-up its whole build. The same rules run on the card must make the very same repair;
+    board/refresh.repair_names puts the word right on the desk. Nothing is owed on a card cut since.
+    """
+    from editorial import repair_homophones, repair_team_names, repair_vocabulary
+
+    out = shown
+    notes: list[str] = []
+    for repair in (repair_team_names, repair_vocabulary, repair_homophones):
+        out, made = repair(out)
+        notes.extend(made)
+    return out, {pair for pair in (correction_pair(note) for note in notes) if pair is not None}
 
 
 def draft_parts(draft: str) -> tuple[str, str, list[str]] | None:
@@ -432,7 +487,6 @@ def main() -> int:
             if args.transcripts else words
         )
         span = [w for w in source if w["start"] >= start - 0.01 and w["end"] <= end + 0.01]
-        reconstructed = " ".join(w["text"] for w in span)
         shown = quote["verbatimQuote"]
 
         # Two things must hold:
@@ -446,11 +500,30 @@ def main() -> int:
         # Replay only deterministic, code-owned repair rules against the
         # authenticated transcript, then verify the declaration itself.
         full_transcript = " ".join(w["text"] for w in source)
-        repaired, required_body_repairs, trusted_repairs = trusted_quote_repairs(
-            reconstructed,
-            full_transcript,
-            str(quote.get("leadIn") or ""),
-        )
+        lead_in = str(quote.get("leadIn") or "")
+        owed_text, owed = repairs_still_owed(shown)
+        for words_said in spoken_spans(span, end):
+            reconstructed = " ".join(w["text"] for w in words_said)
+            repaired, required_body_repairs, trusted_repairs = trusted_quote_repairs(
+                reconstructed, full_transcript, lead_in)
+            card_tokens = meaningful(joined_digits(
+                owed_text if owed & required_body_repairs else shown))
+            # Scoreline notation is deterministic, but the transcript may space a
+            # decimal differently ("13 .15ed"). Normalise the same way the composer
+            # does so notation is not read as rewording. Both sides, or a card that
+            # says "13 5" as the transcript does is refused for saying "135".
+            span_tokens = meaningful(joined_digits(repaired))
+            if card_tokens == span_tokens:
+                span = words_said
+                break
+        else:
+            # Nothing fitted: report against everything said in the card's seconds.
+            reconstructed = " ".join(w["text"] for w in span)
+            repaired, required_body_repairs, trusted_repairs = trusted_quote_repairs(
+                reconstructed, full_transcript, lead_in)
+            card_tokens = meaningful(joined_digits(
+                owed_text if owed & required_body_repairs else shown))
+            span_tokens = meaningful(joined_digits(repaired))
         declared = quote.get("corrections", []) or []
         declared_pairs = (
             [correction_pair(note) for note in declared]
@@ -458,16 +531,10 @@ def main() -> int:
         )
         corrections_ok = (
             all(pair is not None for pair in declared_pairs)
-            and required_body_repairs.issubset(set(declared_pairs))
-            and set(declared_pairs).issubset(trusted_repairs)
+            and required_body_repairs.issubset(set(declared_pairs) | owed)
+            and all(pair in trusted_repairs or repaired_in_lead(pair, lead_in, full_transcript)
+                    for pair in declared_pairs)
         )
-        # Scoreline notation is deterministic, but the transcript may space a
-        # decimal differently ("13 .15ed"). Normalise the same way the composer
-        # does so notation is not read as rewording.
-        repaired = re.sub(r"(?<=\d)\s+(?=[.\d])", "", repaired)
-
-        card_tokens = meaningful(shown)
-        span_tokens = meaningful(repaired)
         in_order = bool(card_tokens) and is_subsequence(card_tokens, span_tokens)
         nothing_dropped = card_tokens == span_tokens
         exact = in_order and nothing_dropped

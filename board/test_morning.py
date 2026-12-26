@@ -1,6 +1,8 @@
 """board/morning.py: the one command the unattended morning refresh may run."""
 import importlib.util
 import json
+import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -399,3 +401,56 @@ def test_only_the_macs_own_desk_adopts_unless_told(home, monkeypatch):
     assert morning.adopt_wanted()
     monkeypatch.setenv("QUOTE_DESK_ADOPT", "0")
     assert not morning.adopt_wanted()
+
+
+# ---------------------------------------------------------- the cloud's kept cards (26 Dec 2026)
+
+def _morning_prep(home, monkeypatch, pull):
+    """A morning prep on a fake deck; `pull` answers the cloud_desk.py pull call."""
+    calls = []
+    latest = {"date": morning.today(), "cards": 7, "built_at": "x", "fingerprint": "deck.html:1:aaa"}
+    monkeypatch.setattr(morning, "latest_deck", lambda: latest)
+
+    def run(cmd, **kw):
+        calls.append((Path(cmd[1]).name, *cmd[2:]))
+        if "pull" in cmd:
+            return pull(cmd, kw)
+        calls[-1] += (float(kw["env"]["QUOTE_BOARD_REFRESH_DEADLINE"]), kw["timeout"])
+        (home / "desk-data.json").write_text("[]")
+        (home / "latest.json").write_text(json.dumps(latest))
+        (home / "publish-plan.json").write_text(json.dumps({"batches": [], "remove": []}))
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(morning.subprocess, "run", run)
+    assert morning.cmd_prep() == 0
+    return calls
+
+
+def test_a_morning_prep_fetches_the_clouds_kept_cards_first(home, monkeypatch, capsys):
+    monkeypatch.setenv("QUOTE_DESK_ADOPT", "1")
+    calls = _morning_prep(home, monkeypatch, lambda cmd, kw: subprocess.CompletedProcess(
+        cmd, 0, stdout='{"mode":"pull","result":"pulled","cards":2,"photos":4}\n', stderr=""))
+    assert [c[0] for c in calls] == ["cloud_desk.py", "refresh.py"]
+    assert "Cloud desk: 2 kept card(s) fetched from the cloud." in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("pull", [
+    lambda cmd, kw: subprocess.CompletedProcess(cmd, 1, stdout='{"result":"failed","error":"no network"}\n', stderr=""),
+    lambda cmd, kw: subprocess.CompletedProcess(cmd, 1, stdout="", stderr="Traceback: boom"),
+    lambda cmd, kw: (_ for _ in ()).throw(subprocess.TimeoutExpired(cmd, kw["timeout"])),
+])
+def test_a_pull_that_fails_is_said_and_never_stops_the_desk(home, monkeypatch, capsys, pull):
+    monkeypatch.setenv("QUOTE_DESK_ADOPT", "1")
+    began = time.time()
+    calls = _morning_prep(home, monkeypatch, pull)
+    assert [c[0] for c in calls] == ["cloud_desk.py", "refresh.py"]
+    out = capsys.readouterr().out
+    assert "its kept cards were not fetched" in out and "PREP OK" in out
+    _, deadline, timeout = calls[1]            # both steps share the one limit, under the Bash tool's ceiling
+    assert deadline <= began + morning.REFRESH_LIMIT + 5 and timeout <= morning.REFRESH_LIMIT
+
+
+def test_only_the_macs_own_desk_pulls(home, monkeypatch, capsys):
+    monkeypatch.delenv("QUOTE_DESK_ADOPT", raising=False)
+    calls = _morning_prep(home, monkeypatch, None)
+    assert [c[0] for c in calls] == ["refresh.py"]

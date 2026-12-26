@@ -103,3 +103,30 @@ Inputs are validated strictly. A path is never taken from the caller.
 When the Mac publishes (morning stamp, morning names), `cloud_desk.py adopt` makes the Mac's page
 the live cloud build. It also copies the Mac's state into desk/state/. The next cloud top-up then
 starts from the Mac's repaired rows, instead of rebuilding the deck without George's name repairs.
+
+The Mac fetches before it builds. `morning prep` first runs `cloud_desk.py pull`: the kept cards in
+desk/state/carry/ that the Mac lacks come down with their photos (best effort, 90 seconds at most).
+Evening top-ups are built only in the cloud, so without this the Mac's morning page dropped them, and
+its adopt then dropped them from the cloud too (23 Dec: 21 cards to 9; 25 Dec: 7 to 6; 26 Dec: 10 to 8).
+Adopt itself keeps a live card the Mac does not have (`state.kept` in its line).
+
+A week of photos is about 12 packs of 4MB, which took too long for one try over the home uplink on
+26 Dec. Each file now has 300 seconds, a round that fails sends only the missing packs again (three
+rounds), and an adopt that was cut short leaves its packs for the next one to copy.
+
+## Quotes George has not used yet
+
+George, 26 Dec 2026: "what happened to the rest of the quotes being added like they usually are as an
+option?" A deck never deals a card twice, and the desk used to carry only YouTube and X cards, so an
+unused Twitch quote was gone the next morning. A quiet night then left 8 cards.
+
+- refresh.py keeps the best cards of each deck in carry/ (`keep_best`: KEEP_PER_DECK 25, at most
+  KEEP_PER_SPEAKER 10 for one streamer, never a voice-held or voice-doubt card), every YouTube and X
+  card (`keep_youtube`) and the evening's top-up cards (`keep_topup`).
+- `with_carry` shows them for KEEP_DAYS (7, env QUOTE_BOARD_KEEP_DAYS) from the deck they were in, the
+  newest deck first and the best first, up to KEEP_SHOWN (80). A quote that only holds for "hours" or
+  "days" goes after 1 or 2 mornings (SHELF_MORNINGS). A card whose stream was deleted goes at once.
+- The page puts them under "Earlier days" and hides the ones marked used, on every deck. When a deck
+  brings fewer than QUIET (25) new cards the group stands open; one George shuts stays shut that day.
+- Names the transcriber got wrong ("L0ud", "Teho") are repaired on every card, kept ones included
+  (refresh.repair_names, worker/editorial.py).

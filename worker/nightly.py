@@ -708,18 +708,28 @@ def _new_since_last_deck(state: dict) -> int:
     return lw.raw_batch_quote_count(paths)
 
 
+# The hour (London) from which a daytime run may make the day's first deck. On 24 December 2026 the night's
+# one stream had no quote in it, the 05:30 run built no deck, and every run that day stopped at "no deck
+# yet": the afternoon's quotes waited for the 25th. Before noon a missing deck is still the morning's to make.
+FIRST_DECK_FROM_HOUR = 12
+
+
 def top_up_possible(state: dict, started: datetime) -> bool:
-    """Whether this cycle would top up today's deck: a morning deck stands and the cycle ends before midnight."""
+    """Whether this cycle would add to today's deck, or make it (FIRST_DECK_FROM_HOUR): only when the cycle
+    ends before midnight."""
     if not TOP_UP:
         return False
     london = ZoneInfo("Europe/London")
+    begin = started.astimezone(london)
+    today = begin.strftime("%Y-%m-%d")
     finish = (started + timedelta(minutes=CYCLE_END_MINUTES)).astimezone(london)
-    return (state.get("deliveryPeriodOn") == started.astimezone(london).strftime("%Y-%m-%d")
-            == finish.strftime("%Y-%m-%d"))
+    return ((state.get("deliveryPeriodOn") == today or begin.hour >= FIRST_DECK_FROM_HOUR)
+            and finish.strftime("%Y-%m-%d") == today)
 
 
 def top_up(started: datetime, deliver, now: datetime | None = None) -> dict:
-    """Rebuild today's deck with what this daytime run cut, keeping every card it already carries.
+    """Rebuild today's deck with what this daytime run cut, keeping every card it already carries. When
+    the morning made no deck, this makes the day's first one (FIRST_DECK_FROM_HOUR).
 
     `deliver` is live_watch.deliver itself (the cycle replaces the module's with a no-op).
     """
@@ -732,7 +742,7 @@ def top_up(started: datetime, deliver, now: datetime | None = None) -> dict:
     # yesterday's deck alone, and its cards open the morning's instead.
     clock = now.astimezone(ZoneInfo("Europe/London")).replace(tzinfo=None)
     day = clock.strftime("%Y-%m-%d")
-    if state.get("deliveryPeriodOn") != day:
+    if state.get("deliveryPeriodOn") != day and clock.hour < FIRST_DECK_FROM_HOUR:
         return {"skipped": f"no deck yet for {day}: the next one is the morning's"}
     new = _new_since_last_deck(state)
     if not new:

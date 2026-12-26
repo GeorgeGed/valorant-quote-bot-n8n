@@ -19,6 +19,8 @@ published once.
 Cloud desk (21 Dec 2026): `stamp` and a `names` that repaired something end by handing the page to
 the cloud desk (board/cloud_desk.py adopt), best effort, in one more line, so the cloud's next
 top-up starts from these rows and keeps the name repairs. It never changes their exit code.
+A morning `prep` starts by fetching the cards the cloud added while the Mac slept (cloud_desk.py
+pull, 26 Dec 2026), also best effort, so the Mac's page never shows fewer cards than the cloud's.
 
 Why it exists: every morning run from 12 to 14 Nov stalled for hours. Each time
 the run improvised its own `python3 -c` to look inside desk-data.json, nobody
@@ -69,6 +71,7 @@ LOOKUP_LIMIT = 300    # seconds for one lookup call, well inside the Bash tool's
 FLAG = re.compile(r"[\U0001F1E6-\U0001F1FF]{2}")
 ADOPT_WAIT = 60       # seconds stamp and names wait for the cloud adopt's line; it carries on after
 ADOPT_LOG = Path.home() / "Library" / "Logs" / "quote-desk-adopt.log"
+PULL_LIMIT = 90       # seconds a morning prep gives the cloud's kept cards, out of REFRESH_LIMIT
 
 
 def today() -> str:
@@ -181,10 +184,10 @@ def cmd_check() -> int:
 # Never a misheard person: VALORANT agents, maps and plain words the roster check trips on.
 NOT_NAMES = {w.lower() for w in """
 Astra Breach Brimstone Chamber Clove Cypher Deadlock Fade Gekko Harbor Iso Jett Kayo KAY/O Killjoy
-Neon Omen Phoenix Raze Reyna Sage Skye Sova Tejo Viper Vyse Waylay Yoru Abyss Ascent Bind Breeze
+Neon Omen Phoenix Raze Reyna Sage Skye Sova Tejo Veto Miks Viper Vyse Waylay Yoru Abyss Ascent Bind Breeze
 Corrode Fracture Haven Icebox Lotus Pearl Split Sunset Open Qualifier Qualifiers Coach Head Final
 Finals Champs Masters Kickoff Stage Playoffs Lowkey GOAT AWPer Vandal Phantom Operator Red Bull
-Radiant Immortal Ascendant Diamond Platinum Chat Bro Yo""".split()}
+Radiant Immortal Ascendant Diamond Platinum Chat Bro Yo Christmas""".split()}
 
 
 def candidates(rows: list[dict]) -> list[dict]:
@@ -317,6 +320,27 @@ def prep_topup(started: str) -> int:
     return 0
 
 
+def pull_cloud(limit: float = PULL_LIMIT) -> None:
+    """Best effort: the kept cards the cloud has and this Mac does not (board/cloud_desk.py pull). Only
+    the cloud builds in the evening, so without them the Mac's page loses the last evening's cards,
+    and until 26 Dec 2026 the cloud then lost them too."""
+    if not adopt_wanted():
+        return
+    try:
+        r = subprocess.run([str(PY), str(REPO / "board" / "cloud_desk.py"), "pull"], cwd=REPO,
+                           env={**os.environ, "QUOTE_BOARD_HOME": str(HOME)}, stdin=subprocess.DEVNULL,
+                           capture_output=True, text=True, timeout=limit)
+        lines = [x for x in r.stdout.splitlines() if x.startswith("{")]
+        s = json.loads(lines[-1]) if lines else {}
+        if s.get("result") == "pulled":
+            print(f"Cloud desk: {s.get('cards')} kept card(s) fetched from the cloud.")
+            return
+        why = s.get("error") or r.stderr.strip()[-200:] or f"exit {r.returncode}"
+    except Exception as exc:  # noqa: BLE001 - the page is built from what the Mac has
+        why = f"{type(exc).__name__}: {exc}"
+    print(f"Cloud desk: its kept cards were not fetched ({why[:300]}). The page is built without them.")
+
+
 def cmd_prep() -> int:
     topping = False
     if published_today():
@@ -350,10 +374,12 @@ def cmd_prep() -> int:
         print(f"DECK NOT READY (latest is {latest.get('date')}). " + not_ready(latest.get("date"), latest.get("built_at", "")))
         return 0
     try:
-        # refresh.py's VOD time check (board/vodcheck.py) fits itself inside this limit.
-        env = {**os.environ, "QUOTE_BOARD_REFRESH_DEADLINE": str(time.time() + REFRESH_LIMIT)}
+        # refresh.py's VOD time check (board/vodcheck.py) fits itself inside what the pull leaves of this limit.
+        deadline = time.time() + REFRESH_LIMIT
+        pull_cloud()
+        env = {**os.environ, "QUOTE_BOARD_REFRESH_DEADLINE": str(deadline)}
         r = subprocess.run([str(PY), str(REPO / "board" / "refresh.py")], cwd=REPO, env=env,
-                           capture_output=True, text=True, timeout=REFRESH_LIMIT)
+                           capture_output=True, text=True, timeout=max(60, deadline - time.time()))
     except subprocess.TimeoutExpired:
         save_status(state="failed", started=started, error=f"refresh.py ran over {REFRESH_LIMIT}s")
         print(f"PREP FAILED: refresh.py ran over {REFRESH_LIMIT // 60} minutes and was stopped. "

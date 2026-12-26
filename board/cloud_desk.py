@@ -35,6 +35,16 @@ the packs its rows point at, pub/quote-desk.html and build.json; then <state> in
 own build and stamp leave, so the next run says "nothing new" for the same deck and tops up these
 rows for a new one; then <out>live.json, last. `morning stamp` and `morning names` call it, best
 effort, with --if-seeded: until the first adopt by hand seeds <state>, theirs do nothing.
+
+pull, on the Mac (26 Dec 2026): the cards the cloud kept and the Mac never saw.
+
+    .venv/bin/python board/cloud_desk.py pull
+
+Only the cloud tops the desk up in the evening, so the cards of those top-ups were in <state>carry/ and
+not on the Mac. The Mac's next page came out without them, and adopt then made <state> match the Mac:
+on 23 Dec a desk of 21 cards became one of 9, and on 26 Dec tarik's two late cards of the night before
+went. `morning prep` now pulls first (cards that still show, with their photos; the Mac's own copy of a
+card is never touched), and adopt leaves such a card in <state> even when the pull did not get through.
 """
 from __future__ import annotations
 
@@ -74,6 +84,11 @@ KEEP_DAYS = 3               # builds older than this go, never the live one
 LOCK_STALE = 30 * 60        # seconds; the job's task timeout is 1800s, so an older lock is a dead run's
 REFRESH_LIMIT = 1200        # seconds for refresh.py; morning.py's 540 is the Mac's Bash-tool ceiling
 WORKERS = 8                 # parallel GCS transfers
+# 26 Dec 2026: a week of kept photos is 12 packs of 4MB, and eight at a time over George's home uplink each
+# took longer than the library's 60 seconds, so adopt failed and the cloud kept its smaller desk.
+UPLOAD_TIMEOUT = (10, 300)  # seconds to connect, and to wait for the answer to one file
+UPLOAD_RETRY = 900          # seconds one file may be tried for
+PACK_TRIES = 3              # rounds over the photo packs; a round sends only what the last one did not
 BUILD_ID = re.compile(r"^\d{8}-\d{6}$")
 PREFIX = re.compile(r"^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*/$")
 # docs/cloud-desk.md: the state holds everything refresh.py and morning.py keep in the board home
@@ -221,7 +236,8 @@ class GcsStore:
         if name.endswith((".json", ".html")):
             blob.cache_control = "no-cache"
         if path is not None:
-            blob.upload_from_filename(str(path), content_type=content_type(name), retry=self._retry)
+            blob.upload_from_filename(str(path), content_type=content_type(name), timeout=UPLOAD_TIMEOUT,
+                                      retry=self._retry.with_timeout(UPLOAD_RETRY))
         else:
             blob.upload_from_string(data, content_type=content_type(name), retry=self._retry)
 
@@ -364,9 +380,10 @@ def restore(store, prefix: str, home: Path, only=None, skip=()) -> list[str]:
     return [str(p.relative_to(home)) for _, p in todo]
 
 
-def save_state(store, prefix: str, home: Path) -> dict:
+def save_state(store, prefix: str, home: Path, keep=()) -> dict:
     """Mirror the board home back to <prefix>: changed files go up, files the run removed (an expired
-    carried card) are deleted there too. The lock and anything that is not a state file stay."""
+    carried card) are deleted there too. The lock and anything that is not a state file stay, and so
+    do the files named in `keep`."""
     local = {}
     for path in sorted(home.rglob("*")):
         rel = path.relative_to(home).as_posix()
@@ -375,7 +392,7 @@ def save_state(store, prefix: str, home: Path) -> dict:
     remote = {o.name[len(prefix):]: o for o in store.list(prefix)}
     send = [rel for rel, p in local.items()
             if rel not in remote or remote[rel].size != p.stat().st_size or remote[rel].md5 != md5_b64(p)]
-    gone = [rel for rel in remote if rel not in local and state_name(rel)]
+    gone = [rel for rel in remote if rel not in local and state_name(rel) and rel not in keep]
     # cloud-build.json names the build whose packs the published-* rows point into. A changed one is
     # deleted first and sent last: a state only half sent never pairs new rows with an old build's
     # packs of the same names (a top-up then builds the deck whole instead).
@@ -387,6 +404,53 @@ def save_state(store, prefix: str, home: Path) -> dict:
     for rel in last:
         store.upload(prefix + rel, path=local[rel])
     return {"sent": len(send), "deleted": len(gone), "files": len(local)}
+
+
+CARD_FILE = re.compile(r"^carry/[A-Za-z0-9_-]+\.json$")
+PHOTO_FILE = re.compile(r"^[A-Za-z0-9_-]+\.jpg$")
+
+
+def load_refresh(home: Path):
+    """board/refresh.py, for its rule on how long a kept card shows. It reads QUOTE_BOARD_HOME when it loads."""
+    os.environ["QUOTE_BOARD_HOME"] = str(home)
+    spec = importlib.util.spec_from_file_location("refresh_cloud", BOARD / "refresh.py")
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
+def missing_cards(store, prefix: str, home: Path, day: str) -> dict[str, tuple[bytes, list[str]]]:
+    """The kept cards of <prefix>carry/ that <home> lacks and that still show on `day`, as
+    {its json file: (the json, its photo files)}. A card with a photo missing there is left out."""
+    there = {o.name[len(prefix):] for o in store.list(prefix + "carry/")}
+    todo = sorted(rel for rel in there if CARD_FILE.match(rel) and not (home / rel).is_file())
+    if not todo:
+        return {}
+    alive = load_refresh(home).carry_alive
+    bodies = dict(zip(todo, parallel(lambda rel: store.read(prefix + rel), todo)))
+    out = {}
+    for rel in todo:
+        try:
+            row = json.loads(bodies[rel] or b"")
+            names = [im["path"] for im in row.get("images") or []]
+            shows = alive(row, dt.date.fromisoformat(day))
+        except (ValueError, TypeError, KeyError, AttributeError):
+            continue   # a damaged file; the next morning build in the cloud clears it
+        photos = ["carry/img/" + n for n in names if isinstance(n, str) and PHOTO_FILE.match(n)]
+        if shows and photos and len(photos) == len(names) and there.issuperset(photos):
+            out[rel] = (bodies[rel], photos)
+    return out
+
+
+def pull_carry(store, prefix: str, home: Path, day: str) -> dict:
+    """Copy missing_cards into the board home, each card's photos before the card itself."""
+    cards = missing_cards(store, prefix, home, day)
+    (home / "carry" / "img").mkdir(parents=True, exist_ok=True)
+    photos = sorted({p for _, ps in cards.values() for p in ps})
+    parallel(lambda rel: store.download(prefix + rel, home / rel), photos)
+    for rel, (body, _) in cards.items():
+        (home / rel).write_bytes(body)
+    return {"cards": len(cards), "photos": len(photos)}
 
 
 def seeded(store, cfg: Config) -> bool:
@@ -406,6 +470,7 @@ def load_morning(home: Path, refresh_limit: int = REFRESH_LIMIT):
     m.PY = Path(sys.executable)          # the image has no .venv: its one Python runs refresh.py
     m.REFRESH_LIMIT = refresh_limit
     m.adopt_cloud = lambda *a, **k: None   # `morning stamp` adopts the Mac's page; the cloud's never does
+    m.pull_cloud = lambda *a, **k: None    # ...and its own carry/ is already here (restore)
     return m
 
 
@@ -557,6 +622,14 @@ def live_build(store, cfg: Config) -> str | None:
     return bid if isinstance(bid, str) and BUILD_ID.match(bid) else None
 
 
+def builds_of(store, cfg: Config, date: str) -> list[str]:
+    """This day's build folders, newest first, one that never went live included: an adopt the network
+    cut short left photo packs there that the next one need not send again."""
+    root = f"{cfg.out}builds/"
+    ids = {o.name[len(root):].split("/", 1)[0] for o in store.list(root + date.replace("-", "") + "-")}
+    return sorted((b for b in ids if BUILD_ID.match(b)), reverse=True)
+
+
 def img_listing(store, cfg: Config, build_id: str) -> dict[str, Obj]:
     root = f"{cfg.out}builds/{build_id}/img/"
     return {o.name[len(root):]: o for o in store.list(root)}
@@ -578,9 +651,15 @@ def send_build(store, cfg: Config, home: Path, build: dict, parts: list[bytes], 
     srcs = [b for b in dict.fromkeys(sources) if isinstance(b, str) and BUILD_ID.match(b) and b != bid]
     have = {b: img_listing(store, cfg, b) for b in srcs}
     target = img_listing(store, cfg, bid)
-    sent, copied, kept = [], [], []
+    sent, copied, kept, done = [], [], [], set()
 
     def pack(p):
+        if p["name"] in done:
+            return
+        send_pack(p)
+        done.add(p["name"])
+
+    def send_pack(p):
         name, path = p["name"], home / "pub" / "img" / p["name"]
         md5 = md5_b64(path)
         if name in target and target[name].md5 == md5:
@@ -595,7 +674,15 @@ def send_build(store, cfg: Config, home: Path, build: dict, parts: list[bytes], 
         store.upload(root + "img/" + name, path=path)
         sent.append(p)
 
-    parallel(pack, build["packs"])
+    for round_ in range(1, PACK_TRIES + 1):
+        try:
+            parallel(pack, build["packs"])
+            break
+        except Exception as exc:  # noqa: BLE001 - the other packs of this round are in
+            if round_ == PACK_TRIES:
+                raise
+            log(f"{len(build['packs']) - len(done)} photo pack(s) not sent in round {round_} "
+                f"({type(exc).__name__}: {exc})"[:400])
     brought = []
     if by_name:
         listed = {p["name"] for p in build["packs"]}
@@ -904,14 +991,19 @@ def adopt_locked(cfg: Config, store, summary: dict, clock: Clock, snap: Path, in
     summary.update(build_id=build_id, kind=build["kind"], date=date, cards=build["cards"], youtube=build["youtube"],
                    parts=build["parts"], packs=len(packs), fingerprint=build["fingerprint"][-12:])
     with clock("publish"):
-        summary["sent"] = send_build(store, cfg, snap, build, parts, rows, sources=(live_id, prev.get("build_id")))
+        summary["sent"] = send_build(store, cfg, snap, build, parts, rows,
+                                     sources=(live_id, prev.get("build_id"), *builds_of(store, cfg, date)[:4]))
     (snap / CLOUD_BUILD).write_text(json.dumps(
         {k: build[k] for k in ("build_id", "date", "fingerprint", "made_at", "kind")}
         | {"out": cfg.out, "adopted": True, "mac_page_ns": info["page_ns"]}))
     if not lock.held():
         raise BuildFailed("the lock was taken over while the build was sent; the state and live.json were left")
     with clock("save"):
-        summary["state"] = save_state(store, cfg.state, snap)
+        # A card the cloud kept and the Mac never saw (its pull failed, or a top-up ran since) stays.
+        waiting = missing_cards(store, cfg.state, snap, date)
+        summary["state"] = save_state(store, cfg.state, snap,
+                                      keep={f for rel, (_, photos) in waiting.items() for f in (rel, *photos)})
+        summary["state"]["kept"] = len(waiting)
     if not lock.held():
         raise BuildFailed("the lock was taken over while the state was sent; live.json was left")
     go_live(store, cfg, build)
@@ -954,12 +1046,38 @@ def adopt_main(args, *, store=None, env=None, now=utcnow, today=None, sleep=time
     return rc
 
 
+def pull_main(*, store=None, env=None, today=None) -> int:
+    """`morning prep` runs this before it builds, best effort; it takes no lock and writes only to the Mac.
+    A card the cloud is still saving has a photo missing, so it is left for the next time."""
+    clock = Clock()
+    summary: dict = {"mode": "pull", "result": ""}
+    rc = 0
+    try:
+        cfg = Config.from_env(env, adopt=True)
+        with clock("pull"):
+            got = pull_carry(store or GcsStore(cfg.bucket, client=gcloud_client()), cfg.state, cfg.home,
+                             (today or london_today)())
+        summary.update(result="pulled", **got)
+    except Refused as exc:
+        summary.update(result="refused", error=str(exc))
+        rc = 2
+    except Exception as exc:  # noqa: BLE001 - reported in the one line
+        log(traceback.format_exc())
+        summary.update(result="failed", error=f"{type(exc).__name__}: {exc}"[-1500:])
+        rc = 1
+    summary["seconds"] = clock.total()
+    print(json.dumps(summary, separators=(",", ":"), default=str), flush=True)
+    return rc
+
+
 def main(argv=None, *, store=None, env=None, now=utcnow, runner=None, m=None, **adopt_kw) -> int:
     argv = list(argv or [])
     if argv[:1] == ["adopt"]:
         return adopt_main(argv[1:], store=store, env=env, now=now, **adopt_kw)
+    if argv == ["pull"]:
+        return pull_main(store=store, env=env, **adopt_kw)
     if argv:
-        print(json.dumps({"result": "refused", "error": "usage: cloud_desk.py [adopt [--if-seeded]]"}))
+        print(json.dumps({"result": "refused", "error": "usage: cloud_desk.py [adopt [--if-seeded] | pull]"}))
         return 2
     clock = Clock()
     summary: dict = {"result": ""}

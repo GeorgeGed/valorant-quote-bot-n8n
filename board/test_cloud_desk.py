@@ -682,6 +682,84 @@ def test_adopt_makes_the_macs_stamped_page_the_live_build_and_leaves_the_state_a
     assert files_of(mac) == before                                                   # the Mac's desk is only read
 
 
+def kept(cid, day, *, topup=True, photos=2, **extra):
+    """A kept card as refresh.py's keep_card writes it, with the names of its photo files."""
+    row = {"n": 3, "id": cid, "speaker": "tarik", "text": f'"{cid} is overtuned"', "notes": [], "thumbs": [],
+           "vod": "https://www.twitch.tv/videos/7", "carriedFrom": day,
+           "images": [{"path": f"{cid}-{i}.jpg", "bytes": 5} for i in range(photos)], **extra}
+    return {**row, "topupDay": day} if topup else row
+
+
+def put_kept(store, row, *, without=()):
+    store.put(STATE + f"carry/{row['id']}.json", json.dumps(row))
+    for im in row["images"]:
+        if im["path"] not in without:
+            store.put(STATE + "carry/img/" + im["path"], b"photo")
+
+
+def carried_in(store):
+    return sorted(n[len(STATE):] for n in store.objs if n.startswith(STATE + "carry/"))
+
+
+def days_before(m, days):
+    return (dt.date.fromisoformat(m.today()) - dt.timedelta(days=days)).isoformat()
+
+
+def test_adopt_keeps_the_evening_cards_the_mac_never_saw_and_clears_the_old_ones(store, home, tmp_path, capsys):
+    """25 Dec 2026, 23:20: the cloud added two of tarik's cards. The Mac slept, built its page the next day
+    without them, and adopt deleted them from the state, so they never came back."""
+    m = morning(home)
+    put_kept(store, kept("late", days_before(m, 1)))
+    put_kept(store, kept("ancient", days_before(m, 30)))
+    put_kept(store, kept("half", days_before(m, 1)), without=("half-1.jpg",))
+    store.put(STATE + "carry/broken.json", "{")
+    assert adopt(store, mac_home(tmp_path, m, repaired_rows()), m) == 0
+    out = summary(capsys)
+    assert out["result"] == "adopted" and out["state"]["kept"] == 1
+    assert carried_in(store) == ["carry/abc.json", "carry/img/abc-0.jpg", "carry/img/late-0.jpg",
+                                 "carry/img/late-1.jpg", "carry/late.json"]
+
+
+def pull(store, mac, m):
+    env = {"QUOTE_BOARD_HOME": str(mac), "QUOTE_DESK_STATE_PREFIX": STATE, "QUOTE_DESK_OUT_PREFIX": OUT}
+    return cloud.main(["pull"], store=store, env=env, today=m.today)
+
+
+def test_pull_fetches_the_cards_the_cloud_kept_and_never_touches_the_macs_own(store, home, tmp_path, capsys):
+    m = morning(home)
+    mac = mac_home(tmp_path, m, repaired_rows())
+    mine = kept("mine", days_before(m, 1), text='"Karmine Corp are back"')      # the Mac repaired its name
+    (mac / "carry" / "mine.json").write_text(json.dumps(mine))
+    put_kept(store, {**mine, "text": '"carmine c are back"'})
+    put_kept(store, kept("late", days_before(m, 1)))
+    put_kept(store, kept("saving", days_before(m, 1)), without=("saving-0.jpg",))   # the cloud is mid-save
+    put_kept(store, kept("ancient", days_before(m, 30)))
+    put_kept(store, kept("sneaky", days_before(m, 1), images=[{"path": "../../pub/quote-desk.html"}]))
+    before = files_of(mac)
+    wrote = list(store.log)
+    assert pull(store, mac, m) == 0
+    out = summary(capsys)
+    assert (out["mode"], out["result"], out["cards"], out["photos"]) == ("pull", "pulled", 1, 2)
+    after = files_of(mac)
+    assert set(after) - set(before) == {"carry/late.json", "carry/img/late-0.jpg", "carry/img/late-1.jpg"}
+    assert all(after[k] == v for k, v in before.items())
+    assert store.log == wrote                                                    # the cloud is only read
+
+
+def test_a_failed_pull_says_so_and_leaves_no_half_card(store, home, tmp_path, capsys):
+    m = morning(home)
+    mac = mac_home(tmp_path, m, repaired_rows())
+    put_kept(store, kept("late", days_before(m, 1)))
+
+    def gone(name, path):
+        raise OSError("connection reset")
+
+    store.download = gone
+    assert pull(store, mac, m) == 1
+    assert summary(capsys)["result"] == "failed"
+    assert not (mac / "carry" / "late.json").exists()
+
+
 def test_after_adopt_the_cloud_finds_nothing_new_and_tops_up_the_repaired_rows(store, home, tmp_path, capsys,
                                                                                 clock):
     m = morning(home)
@@ -754,6 +832,46 @@ class LosingStore(FakeStore):
     def upload(self, name, *, path=None, data=None):
         if not name.endswith("img/p1221-01.jpg"):
             super().upload(name, path=path, data=data)
+
+
+class SlowLine(FakeStore):
+    """A home uplink: the first `cuts` tries of one pack time out."""
+
+    def __init__(self, clock, cuts):
+        super().__init__(clock)
+        self.cuts = cuts
+
+    def upload(self, name, *, path=None, data=None):
+        if name.endswith("img/p1221-01.jpg") and self.cuts:
+            self.cuts -= 1
+            raise TimeoutError("read timed out")
+        super().upload(name, path=path, data=data)
+
+
+def test_a_photo_pack_that_times_out_is_sent_again_and_the_rest_are_not(home, tmp_path, capsys, clock):
+    """26 Dec 2026: one of twelve packs timed out, and the whole hand-over was dropped."""
+    m = morning(home)
+    store = SlowLine(clock, cuts=1)
+    seed(store, m, published=m.today())
+    assert adopt(store, mac_home(tmp_path, m, repaired_rows()), m) == 0
+    out = summary(capsys)
+    assert out["result"] == "adopted" and out["sent"]["sent"] == out["packs"]
+    puts = [n for how, n in store.log if how == "put" and "/img/p1221-" in n and "/builds/" in n]
+    assert len(puts) == len(set(puts)) == out["packs"]
+
+
+def test_an_adopt_that_was_cut_short_leaves_its_packs_for_the_next(home, tmp_path, capsys, clock):
+    m = morning(home)
+    store = SlowLine(clock, cuts=cloud.PACK_TRIES)
+    seed(store, m, published=m.today())
+    mac = mac_home(tmp_path, m, repaired_rows())
+    assert adopt(store, mac, m) == 1
+    assert summary(capsys)["result"] == "failed"
+    clock.t += dt.timedelta(minutes=1)
+    assert adopt(store, mac, m) == 0
+    out = summary(capsys)
+    assert out["result"] == "adopted" and out["sent"]["sent"] == 1          # only the one that never got there
+    assert out["sent"]["copied"] + out["sent"]["kept"] == out["packs"] - 1
 
 
 def test_adopt_checks_every_photo_path_and_keeps_the_old_live_json_and_state(home, tmp_path, capsys, clock):

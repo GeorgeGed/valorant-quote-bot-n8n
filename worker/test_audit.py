@@ -406,3 +406,137 @@ def test_audit_prints_a_verification_link_for_every_quote(tmp_path):
     assert "twitch.tv/videos/123456?t=" in proc.stdout
     # Link leads the quote slightly so the reviewer hears the run-up.
     assert "1h39m" in proc.stdout or "?t=0h" in proc.stdout
+
+
+def _spoken(text: str) -> list[dict]:
+    return [{"text": w, "start": 100.0 + i * 0.5, "end": 100.4 + i * 0.5} for i, w in enumerate(text.split())]
+
+
+def _cut(words: list[dict], lead: str, **overrides) -> dict:
+    """A batch holding the card compose_card makes of these words today."""
+    from editorial import compose_card
+    said = " ".join(w["text"] for w in words)
+    card = compose_card(speaker="tester", lead_in=lead, quote=said, source_name="", full_transcript=said)
+    return build_result({"startSeconds": words[0]["start"], "endSeconds": words[-1]["end"],
+                         "verbatimQuote": card.quote, "leadIn": card.lead_in, "tweetDraft": card.text,
+                         "corrections": card.corrections, **overrides}, words=words)
+
+
+def test_a_card_with_its_pronoun_capitalised_still_verifies(tmp_path):
+    """26 Dec 2026: the card said "I" and its stored quote "i", and the audit wants the two exact."""
+    words = _spoken("like honestly i dont know how prepared they were and i'm fine with that")
+    result = _cut(words, "the match")
+    assert "honestly I dont know" in result["quotes"][0]["tweetDraft"].replace("\n\n", " ")
+    proc = run_audit(tmp_path, result)
+    assert proc.returncode == 0, proc.stdout
+
+
+def test_a_card_cut_today_with_a_repaired_name_verifies(tmp_path):
+    words = _spoken("I thought this new L0ud roster looks very promising and they should buff Mix")
+    result = _cut(words, "the new L0ud roster")
+    assert "LOUD" in result["quotes"][0]["verbatimQuote"] and "Miks" in result["quotes"][0]["verbatimQuote"]
+    proc = run_audit(tmp_path, result)
+    assert proc.returncode == 0, proc.stdout
+
+
+@pytest.mark.parametrize("said, lead", [
+    ("I thought this new L0ud roster looks very promising", "the new L0ud roster"),
+    ("They should buff Mix chat because I never see it in ranked", "Riot needing to buff Mix"),
+    ("Who's roster we should look to after roster mania", "roster mania"),
+])
+def test_a_card_cut_before_a_name_rule_is_not_refused(tmp_path, said, lead):
+    """Cut by yesterday's code: it still carries the transcriber's own word, and declares nothing."""
+    result = build_result({
+        "startSeconds": 100.0, "endSeconds": 100.4 + 0.5 * (len(said.split()) - 1),
+        "verbatimQuote": said, "leadIn": lead, "corrections": [],
+        "tweetDraft": f'🎙️ tester on {lead}:\n\n"{said}"'}, words=_spoken(said))
+    proc = run_audit(tmp_path, result)
+    assert proc.returncode == 0, proc.stdout
+
+
+def test_a_changed_word_beside_an_old_name_is_still_caught(tmp_path):
+    said = "I thought this new L0ud roster looks very promising"
+    shown = "I thought this new L0ud roster looks very bad"
+    result = build_result({
+        "startSeconds": 100.0, "endSeconds": 100.4 + 0.5 * (len(said.split()) - 1),
+        "verbatimQuote": shown, "leadIn": "the roster", "corrections": [],
+        "tweetDraft": f'🎙️ tester on the roster:\n\n"{shown}"'}, words=_spoken(said))
+    proc = run_audit(tmp_path, result)
+    assert proc.returncode == 1
+
+
+def test_a_team_the_speaker_never_named_is_still_caught(tmp_path):
+    said = "I thought this new roster looks very promising"
+    shown = "I thought this new L0ud roster looks very promising"
+    result = build_result({
+        "startSeconds": 100.0, "endSeconds": 100.4 + 0.5 * (len(said.split()) - 1),
+        "verbatimQuote": shown, "leadIn": "the roster", "corrections": [],
+        "tweetDraft": f'🎙️ tester on the roster:\n\n"{shown}"'}, words=_spoken(said))
+    proc = run_audit(tmp_path, result)
+    assert proc.returncode == 1
+
+
+def _card(said_words: list[dict], shown: str, lead: str, end: float, corrections=()) -> dict:
+    return build_result({
+        "startSeconds": said_words[0]["start"], "endSeconds": end, "verbatimQuote": shown, "leadIn": lead,
+        "corrections": list(corrections), "tweetDraft": f'🎙️ tester on {lead}:\n\n"{shown}"'}, words=said_words)
+
+
+def test_a_score_said_as_two_numbers_is_not_a_changed_quote(tmp_path):
+    """tarik, 23 Dec 2026: refused because only the transcript's side was read as "135"."""
+    said = "Chat, T1 is beating 100 Thieves in a scrim 13 5. Let's not jump the gun here, though."
+    proc = run_audit(tmp_path, _cut(_spoken(said), "T1 beating 100 Thieves in scrims"))
+    assert proc.returncode == 0, proc.stdout
+
+
+def test_a_lost_digit_is_still_caught(tmp_path):
+    words = _spoken("I did say 6 .6 half and I meant it")
+    proc = run_audit(tmp_path, _card(words, "I did say 6 half and I meant it", "the half", words[-1]["end"]))
+    assert proc.returncode == 1
+
+
+def test_a_player_the_transcriber_misspells_does_not_cost_the_card(tmp_path):
+    """Timotino, 25 Dec 2026: "Luxio" is lukxo, the composer says so, and the auditor refused the card."""
+    said = "Do you think Luxio is up on Chamber in the range or is he just aura farming"
+    result = _cut(_spoken(said), "lukxo training Chamber aim")
+    assert "lukxo" in result["quotes"][0]["verbatimQuote"]
+    proc = run_audit(tmp_path, result)
+    assert proc.returncode == 0, proc.stdout
+
+
+def test_words_stamped_with_the_instant_the_quote_ends_are_not_part_of_it(tmp_path):
+    """Shanks, 21 Dec 2026: the next line's words, each with no length, at the quote's last instant."""
+    words = _spoken("100 Thieves will dominate them on Bind if it goes to Bind.")
+    end = words[-1]["end"]
+    after = [{"text": t, "start": end, "end": end} for t in "100 Thieves will dominate them".split()]
+    shown = "100 Thieves will dominate them on Bind if it goes to Bind."
+    proc = run_audit(tmp_path, _card(words + after, shown, "the series", end))
+    assert proc.returncode == 0, proc.stdout
+
+
+def test_the_quotes_own_last_words_may_have_no_length_either(tmp_path):
+    """Sideshow, 22 Dec 2026: "you absolutely could do that. With", the last three all at one instant."""
+    words = _spoken("if you are playing Sova you absolutely could")
+    end = words[-1]["end"]
+    after = [{"text": t, "start": end, "end": end} for t in ("do", "that.", "With")]
+    shown = "if you are playing Sova you absolutely could do that."
+    proc = run_audit(tmp_path, _card(words + after, shown, "the meta", end))
+    assert proc.returncode == 0, proc.stdout
+
+
+def test_a_word_with_a_length_dropped_from_the_end_is_still_caught(tmp_path):
+    words = _spoken("we are definitely winning this one not")
+    proc = run_audit(tmp_path, _card(words, "we are definitely winning this one", "the match", words[-1]["end"]))
+    assert proc.returncode == 1
+
+
+def test_a_name_repaired_only_in_the_lead_in_does_not_cost_the_card(tmp_path):
+    """The quote never says the team; the desk's own sentence did, as "L0ud"."""
+    result = _cut(_spoken("Being a champ winning team is impossibly hard to do again"), "L0ud matching their title team")
+    card = result["quotes"][0]
+    assert card["leadIn"].startswith("LOUD") and card["corrections"] == ["L0ud → LOUD"]
+    proc = run_audit(tmp_path, result)
+    assert proc.returncode == 0, proc.stdout
+    card["corrections"] = ["Sentinels → LOUD"]
+    assert run_audit(tmp_path, result).returncode == 1
+

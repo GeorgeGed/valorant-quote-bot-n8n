@@ -196,6 +196,11 @@ def test_a_top_up_is_possible_only_on_the_decks_own_day(monkeypatch):
     assert not nightly.top_up_possible(state, datetime(2026, 12, 20, 21, 30, tzinfo=timezone.utc))
     assert not nightly.top_up_possible(state, datetime(2026, 12, 20, 23, 0, tzinfo=timezone.utc))
     assert not nightly.top_up_possible(state, datetime(2026, 12, 21, 2, 0, tzinfo=timezone.utc))
+    # 24 Dec 2026: the morning made no deck, so an afternoon run may; the 02:00 one leaves it to the morning.
+    empty = {"deliveryPeriodOn": "2026-12-19"}
+    assert nightly.top_up_possible(empty, datetime(2026, 12, 20, 14, 0, tzinfo=timezone.utc))
+    assert not nightly.top_up_possible(empty, datetime(2026, 12, 20, 2, 0, tzinfo=timezone.utc))
+    assert not nightly.top_up_possible(empty, datetime(2026, 12, 20, 23, 0, tzinfo=timezone.utc))
     monkeypatch.setattr(nightly, "TOP_UP", False)
     assert not nightly.top_up_possible(state, datetime(2026, 12, 20, 14, 0, tzinfo=timezone.utc))
 
@@ -284,6 +289,26 @@ def test_a_top_up_publishes_when_every_published_card_comes_back(tmp_path, monke
         monkeypatch, tmp_path, published={"a": "one"}, built={"a": "one", "c": "new"}, state=MORNING)
     late = nightly.top_up(started, deliver, now=started + timedelta(minutes=180))
     assert late["skipped"] == "no time" and seen["published"] == []
+
+
+def test_an_afternoon_run_makes_the_days_deck_when_the_morning_made_none(tmp_path, monkeypatch):
+    """24 Dec 2026: no quote passed overnight, and the day's four runs all stopped at "no deck yet"."""
+    deliver, seen, state, _ = top_up_desk(monkeypatch, tmp_path, published={}, built={"a": "one", "b": "two"},
+                                          state={**MORNING, "deliveryPeriodOn": "2026-12-19",
+                                                 "deliveredOn": "2026-12-19"})
+    started = datetime(2026, 12, 20, 14, 0, tzinfo=timezone.utc)
+    result = nightly.top_up(started, deliver, now=started + timedelta(minutes=95))
+    assert result["published"] and (result["cards"], result["added"]) == (2, 2)
+    assert seen["published"] == ["2026-12-20"] and state["deliveryPeriodOn"] == "2026-12-20"
+
+
+def test_a_first_deck_that_does_not_get_built_leaves_the_day_as_it_was(tmp_path, monkeypatch):
+    _, seen, state, _ = top_up_desk(monkeypatch, tmp_path, published={}, built={},
+                                    state={**MORNING, "deliveryPeriodOn": "2026-12-19"})
+    started = datetime(2026, 12, 20, 14, 0, tzinfo=timezone.utc)
+    result = nightly.top_up(started, lambda s, force=False, now=None: None, now=started + timedelta(minutes=95))
+    assert "no deck" in result["skipped"] and seen["published"] == []
+    assert state["deliveryPeriodOn"] == "2026-12-19" and state["lastDeckAt"] == MORNING["lastDeckAt"]
 
 
 def test_a_top_up_that_would_change_a_published_card_is_not_published(tmp_path, monkeypatch):

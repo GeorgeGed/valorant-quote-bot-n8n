@@ -750,7 +750,8 @@ async function mintLink(n) {
 // hold up was the rest of the page: carried YouTube cards took turns with today's streamers, so
 // 36 of them landed in a day's top 20 (25 in the 13-19 Dec decks alone), and he posted carried
 // cards at under half the rate of today's. So:
-//   - today's cards first; carried cards in a closed "Earlier days" group, never on the first screen
+//   - today's cards first; carried cards in an "Earlier days" group under them, closed unless the
+//     day is a quiet one (QUIET)
 //   - stands alone, then needs setup, then voice doubt; held cards last (he posted no voice doubt
 //     or held card in five weeks, and 7.3% of standalone cards against 1.7% needing setup)
 //   - within that, a card the deck says lasts hours or days goes after the rest (0 of 925 posted)
@@ -761,10 +762,13 @@ async function mintLink(n) {
 //     order's top 40, against 148 in the old one; 19 would have been inside a closed group.
 // A streamer picked on the left, a search, or "By streamer" shows every card in the same order.
 const CAP = 10;
+// George, 26 Dec 2026: "what happened to the rest of the quotes being added like they usually are as an
+// option? ... why are there only 8 quotes?" With fewer new cards than this, Earlier days stands open.
+const QUIET = 25;
 const state = { who: "", sort: "best", group: "none", size: 340, q: "" };
 const tier = (c) => (c.voiceHold ? 3 : c.standalone === "stands_alone" ? 0 : c.standalone === "voice_doubt" ? 2 : 1);
 const soon = (c) => (c.shelf === "days" || c.shelf === "hours" ? 1 : 0);
-const isCarried = (c) => !!c.carried || (c.notes || []).some((n) => /^(YouTube|Top-up) card kept from/.test(String(n)));
+const isCarried = (c) => !!c.carried || (c.notes || []).some((n) => /^(YouTube card|Top-up card|Card) kept from/.test(String(n)));
 const rank = (a, b) => tier(a) - tier(b) || soon(a) - soon(b) || (a.pos ?? a.n) - (b.pos ?? b.n) || a.n - b.n;
 
 function bestOrder(rows, folded) {
@@ -782,8 +786,9 @@ function bestOrder(rows, folded) {
   // Groups in the order of their best waiting card, which is the order they filled up.
   const folds = [...over.entries()].map(([who, cs]) => ({ id: "more:" + who, title: "More from " + who,
     why: `${who} has more than ${CAP} cards today; these are the rest, best first`, cards: cs }));
-  if (earlier.length) folds.push({ id: "earlier", title: "Earlier days",
-    why: "Kept from earlier decks: YouTube cards for a few days from upload, a top-up's cards for one more morning", cards: earlier });
+  const quiet = CARDS.filter((c) => !isCarried(c) && !c.voiceHold).length < QUIET;
+  if (earlier.length) folds.push({ id: "earlier", title: "Earlier days", open: quiet,
+    why: "Quotes from the last 7 days that you have not used yet, best first", cards: earlier });
   if (held.length) folds.push({ id: "held", title: "Voice held",
     why: "The desk could not prove who is speaking. Check the VOD before posting", cards: held });
   return { main, folds };
@@ -860,15 +865,17 @@ function takeTurns(rows) {
   return [...turns(rows.filter((c) => !doubt(c))), ...turns(rows.filter(doubt))];
 }
 
-// A closed group keeps its open state across re-renders (a copy re-renders the page).
-const openFolds = new Set();
+// A group stays as he left it across re-renders (a copy re-renders the page).
+const openFolds = new Set(), shutFolds = new Set();
 document.addEventListener("toggle", (e) => {
   const d = e.target;
   if (!(d instanceof HTMLDetailsElement) || !d.classList.contains("fold")) return;
-  if (d.open) openFolds.add(d.dataset.fold); else openFolds.delete(d.dataset.fold);
+  const [to, from] = d.open ? [openFolds, shutFolds] : [shutFolds, openFolds];
+  to.add(d.dataset.fold); from.delete(d.dataset.fold);
 }, true);
 function fold(f, inner) {
-  return `<details class="fold" data-fold="${esc(f.id)}" ${openFolds.has(f.id) ? "open" : ""}>
+  const open = openFolds.has(f.id) || (f.open && !shutFolds.has(f.id));
+  return `<details class="fold" data-fold="${esc(f.id)}" ${open ? "open" : ""}>
     <summary><span class="pt-subhead">${esc(f.title)}</span><span class="pt-count tnum">${f.count ?? f.cards.length}</span>
       <span class="why">${esc(f.why)}</span></summary>
     <div class="pmb-col"><div class="grid">${inner ?? f.cards.map((c) => card(c)).join("")}</div></div></details>`;

@@ -176,3 +176,77 @@ def test_the_catch_up_window_is_configurable(monkeypatch):
     monkeypatch.delenv("VQD_CATCH_UP_HOURS")
     importlib.reload(live_watch)
     assert live_watch.CATCH_UP_HOURS == 30
+
+
+# ---------------------------------------------------------------- a stream that ended a moment ago
+#
+# 26 Dec 2026, 02:03:13: canezerraa's 3.6-hour stream was queued one second before Twitch ended it, the
+# download got nothing, and the VOD was skipped for good. It downloaded fine later that day.
+
+class _Batch:
+    """run_batch.py, for one VOD whose audio could not be fetched."""
+
+    def __init__(self, *args, **kwargs):
+        self.returncode = 1
+
+    def communicate(self):
+        return ("1 VOD(s) — downloads in parallel, transcription one at a time:\n"
+                "  SKIP canezerraa         yt-dlp failed (exit 1): HTTP Error 404: Not Found\n"
+                "no audio could be fetched\n", "")
+
+
+def test_nothing_to_fetch_is_looked_at_again_on_later_runs(state, monkeypatch, caplog):
+    monkeypatch.setattr(live_watch.subprocess, "Popen", _Batch)
+    monkeypatch.setattr(live_watch, "org_relay", lambda vod, login: "")
+    monkeypatch.setattr(live_watch, "already_processed", lambda vod: False)
+    with caplog.at_level("INFO"):
+        assert process_with_retry("2968800651", "canezerraa", state, end=13111) is False
+    assert "HTTP Error 404: Not Found" in caplog.text                  # the download's own reason
+    assert state.get("skipped", []) == []
+    entry, = state["failed"]
+    assert entry["attempts"] == 1 and entry["end"] == 13111
+
+    # The same run's own retries leave it alone: a minute later is too soon.
+    retry_failed(state)
+    assert state["failed"][0]["attempts"] == 1
+
+    # A later run looks again; the third look that finds nothing is the last.
+    for tries in (2, 3):
+        state["failed"][0]["retryAfter"] = "2026-12-26T00:00:00+00:00"
+        retry_failed(state)
+        assert [f["attempts"] for f in state["failed"]] == ([2] if tries == 2 else [])
+    assert [(x["vod"], x["reason"]) for x in state["skipped"]] == [("2968800651", live_watch.NOTHING_TO_FETCH)]
+
+
+def test_a_stream_that_was_not_ready_is_read_on_the_next_run(state, monkeypatch):
+    monkeypatch.setattr(live_watch, "already_processed", lambda vod: False)
+    monkeypatch.setattr(live_watch, "process", lambda *a: (False, live_watch.NOTHING_TO_FETCH))
+    process_with_retry("2968800651", "canezerraa", state)
+    state["failed"][0]["retryAfter"] = "2026-12-26T00:00:00+00:00"
+    monkeypatch.setattr(live_watch, "process", lambda *a: (True, ""))
+    assert retry_failed(state) == ["canezerraa"]
+    assert state["failed"] == [] and [p["vod"] for p in state["processed"]] == ["2968800651"]
+
+
+def test_a_live_piece_with_nothing_to_fetch_does_not_cost_the_stream(state, monkeypatch):
+    """Skipped, the first piece's key is the VOD's own id, and catch-up never looks at that VOD again."""
+    monkeypatch.setattr(live_watch, "process", lambda *a: (False, live_watch.NOTHING_TO_FETCH))
+    piece = {"login": "tarik", "vod": "2968694966", "end": 7200, "live": True}
+    assert live_watch.record_outcome("2968694966", "tarik", state, False, live_watch.NOTHING_TO_FETCH, piece) is False
+    assert state.get("skipped", []) == [] and state.get("failed", []) == []
+
+
+def test_catch_up_waits_before_it_looks_again(state, monkeypatch):
+    monkeypatch.setattr(live_watch, "watched_logins", lambda: ["canezerraa"])
+    monkeypatch.setattr(live_watch, "poll_live", lambda client, logins: {})
+    monkeypatch.setattr(live_watch, "already_processed", lambda vod: False)
+    created = (live_watch.datetime.now(live_watch.timezone.utc) - live_watch.timedelta(hours=4)).isoformat()
+    monkeypatch.setattr(live_watch, "recent_vods", lambda c, l, limit=6: [{
+        "id": "2968800651", "created_at": created, "duration": "3h38m"}])
+    monkeypatch.setattr(live_watch, "process", lambda *a: (False, live_watch.NOTHING_TO_FETCH))
+    process_with_retry("2968800651", "canezerraa", state)
+    assert live_watch.catch_up(object(), state) == [] and not state.get("queue")
+    state["failed"][0]["retryAfter"] = "2026-12-26T00:00:00+00:00"
+    assert live_watch.catch_up(object(), state) == ["canezerraa"]
+    assert [q["vod"] for q in state["queue"]] == ["2968800651"]
+

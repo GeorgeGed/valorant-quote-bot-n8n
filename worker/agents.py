@@ -30,11 +30,11 @@ AGENTS: tuple[str, ...] = (
     # duelists
     "jett", "raze", "neon", "yoru", "phoenix", "reyna", "iso", "waylay",
     # controllers
-    "omen", "brimstone", "astra", "harbor", "clove", "viper",
+    "omen", "brimstone", "astra", "harbor", "clove", "viper", "miks",
     # initiators
     "sova", "breach", "skye", "kayo", "fade", "gekko", "tejo", "hush",
     # sentinels
-    "killjoy", "cypher", "sage", "chamber", "deadlock", "vyse",
+    "killjoy", "cypher", "sage", "chamber", "deadlock", "vyse", "veto",
 )
 
 # Spellings that appear in real copy but are not the canonical handle.

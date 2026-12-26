@@ -395,7 +395,12 @@ VOCAB_MANGLINGS = {
 # sense: "lost to some bums" (weak teams) is never "lost to some bombs".
 # Every substitution is declared as a correction and replayed by the auditor.
 HOMOPHONE_FIXES = [
-    (re.compile(r"\b(lost\s+(?:like\s+)?(?:in|to)\s+some\s+)bombs\b", re.I), r"\1bums"),
+    (re.compile(r"\b(lost\s+(?:like\s+)?(?:in|to)\s+some\s+)bombs\b", re.I), r"\1bums",
+     "bombs → bums"),
+    # "Who's roster we should look to after roster mania?" (26 Dec 2026). "Who is" never stands
+    # straight in front of one of these nouns, so only the possessive fits.
+    (re.compile(r"\b([Ww])ho['’]s(?=\s+(?:roster|team|fault|idea|turn|job|aim|crosshair|comp|lineup|"
+                r"contract|playstyle)\b)"), r"\1hose", "who's → whose"),
 ]
 
 
@@ -408,10 +413,65 @@ def repair_homophones(text: str) -> tuple[str, list[str]]:
     """
     corrections: list[str] = []
     out = text
-    for pattern, replacement in HOMOPHONE_FIXES:
+    for pattern, replacement, note in HOMOPHONE_FIXES:
         new = pattern.sub(replacement, out)
         if new != out:
-            corrections.append("bombs → bums")
+            corrections.append(note)
+            out = new
+    return out, corrections
+
+
+# Agents the speech-to-text writes as another word. The newer the agent, the worse it hears the
+# name: in the streams of 20-25 December 2026 it never once wrote "Miks" or "Tejo", and cards went
+# out reading "They should buff Mix", "Remember when Teho had brim ult" and "Gecko is better than Teo".
+#
+# Three tiers, by how likely the written word is to mean something else (none is a player's handle):
+#   no word at all        always the agent
+#   a name, or an animal  the agent when the text is about agents
+#   an ordinary word      the agent only where the transcriber gave it a capital inside a sentence AND
+#                         an agent's verb or noun stands right beside it: "buff Mix", "Vice ult", never
+#                         "a bit of a mix up", "Miami Vice" or "vice versa"
+AGENT_NONWORDS = {"teho": "Tejo", "tayho": "Tejo"}
+AGENT_NAMELIKE = {"Teo": "Tejo", "Gecko": "Gekko"}
+AGENT_WORDS = {"Mix": "Miks", "Vice": "Vyse"}
+_AGENT_TALK = re.compile(
+    r"\b(?:agents?|meta|buff\w*|nerf\w*|rework\w*|ults?|ultimates?|abilit(?:y|ies)|comps?|"
+    r"initiators?|controllers?|duelists?|smokers?|instalock\w*|one[- ]trick\w*|"
+    r"jett|raze|yoru|phoenix|reyna|waylay|omen|brim(?:stone)?|astra|clove|viper|sova|breach|skye|"
+    r"kay/?o|gekko|tejo|killjoy|cypher|deadlock|vyse|miks)\b", re.I)
+_AGENT_BEFORE = (r"(?:buff|nerf|rework|play|pick|main|lock|instalock|one[- ]trick)"
+                 r"(?:s|ed|ing)?(?:\s+(?:more|some|a|the))?\s+")
+_AGENT_AFTER = (r"(?:['’]s)?\s+(?:ults?|ultimate|mains?|players?|flash(?:es)?|smokes?|wall|kit|util\w*|"
+                r"buffs?|nerfs?|comps?|meta|in\s+ranked|(?:first\s+)?came\s+out)\b")
+
+
+def repair_agent_names(text: str, context: str = "") -> tuple[str, list[str]]:
+    """Put right an agent's name the transcriber wrote as another word.
+
+    `context` is more of the same card (the quote, already repaired, for its lead-in): it can show
+    the text is about agents, and is never changed.
+    """
+    corrections: list[str] = []
+    out = text
+    around = f"{text}\n{context}"
+    for wrong, right in AGENT_NONWORDS.items():
+        new = re.sub(rf"(?<![\w-]){wrong}(?![\w-])", right, out, flags=re.I)
+        if new != out:
+            corrections.append(f"{wrong} → {right}")
+            out = new
+    if _AGENT_TALK.search(around):
+        for wrong, right in AGENT_NAMELIKE.items():
+            new = re.sub(rf"(?<![\w-]){wrong}(?![\w-])", right, out)
+            if new != out:
+                corrections.append(f"{wrong} → {right}")
+                out = new
+    for wrong, right in AGENT_WORDS.items():
+        beside = re.compile(rf"\b{_AGENT_BEFORE}{wrong}\b|(?<=[a-z,] ){wrong}{_AGENT_AFTER}")
+        if not beside.search(around) and not re.search(rf"\b{right}\b", context):
+            continue
+        new = re.sub(rf"(?<![\w-])(?<!Miami ){wrong}(?![\w-])(?!\s+(?:up|it|of|versa|City|President)\b)", right, out)
+        if new != out:
+            corrections.append(f"{wrong} → {right}")
             out = new
     return out, corrections
 
@@ -438,6 +498,8 @@ def repair_vocabulary(text: str) -> tuple[str, list[str]]:
             if new.lower() != out.lower():
                 corrections.append(f"{wrong} → {right}")
             out = new
+    out, agent_notes = repair_agent_names(out)
+    corrections.extend(agent_notes)
     return out, corrections
 
 
@@ -1494,6 +1556,48 @@ def repair_nrg(text: str, evidence: str) -> tuple[str, list[str]]:
     return out, corrections
 
 
+# The transcriber styles a team's name the way players style a handle: "L0ud" five times and "Loud"
+# never in one Timotino stream, and three cards of 26 December 2026 read "L0ud's ceiling after
+# losses". A digit inside a team's name is never how the team spells it, so any one-word team name of
+# four letters or more is read back through its digits. A real player's handle (L0udly) and a team
+# with a digit of its own (100T, G2, T1, Cloud9) are left alone.
+_DIGIT_WORD = re.compile(r"(?<![\w-])(?=[A-Za-z]*\d)(?=\d*[A-Za-z])[A-Za-z0-9]{4,}(?![\w-])")
+_DIGIT_LETTERS = {"0": "o", "3": "e", "4": "a", "5": "s", "7": "t", "8": "b"}
+
+
+@lru_cache(maxsize=1)
+def _plain_team_words() -> dict[str, str]:
+    """{letters only, lowercase: published spelling} for the one-word team names."""
+    return {form: spelling for form, spelling in _team_self_spellings().items()
+            if len(form) >= 4 and form.isalpha() and form.isascii()}
+
+
+@lru_cache(maxsize=1)
+def _known_handles() -> frozenset[str]:
+    return frozenset(str(p.get("handle") or "").lower() for p in load_roster().get("players", []))
+
+
+def repair_digit_teams(text: str) -> tuple[str, list[str]]:
+    """L0ud → LOUD, S3ntinels → Sentinels."""
+    corrections: list[str] = []
+
+    def right(match: "re.Match[str]") -> str:
+        word = match.group(0)
+        if word.lower() in _known_handles() or word.lower() in _team_self_spellings():
+            return word
+        plain = "".join(_DIGIT_LETTERS.get(ch, ch) for ch in word.lower())
+        for one in ("i", "l"):
+            team = _plain_team_words().get(plain.replace("1", one))
+            if team:
+                note = f"{word} → {team}"
+                if note not in corrections:
+                    corrections.append(note)
+                return team
+        return word
+
+    return _DIGIT_WORD.sub(right, text), corrections
+
+
 def repair_team_names(text: str, full_transcript: str = "") -> tuple[str, list[str]]:
     """Restore team names the captions destroyed.
 
@@ -1505,8 +1609,7 @@ def repair_team_names(text: str, full_transcript: str = "") -> tuple[str, list[s
     English, so it is only read as VARREL when the stream demonstrably talked
     about VARREL. Without that evidence the speaker's word stands.
     """
-    corrections: list[str] = []
-    out = text
+    out, corrections = repair_digit_teams(text)
     evidence = f"{text}\n{full_transcript}"
     for wrong, right in sorted(TEAM_MANGLINGS.items(), key=lambda kv: -len(kv[0])):
         if wrong in AMBIGUOUS_MANGLINGS and not _team_context(evidence, right):
@@ -1656,6 +1759,18 @@ def _capitalize_sentences(text: str) -> str:
 
     out = re.sub(r"(^|[.!?]\s+)([a-z])", fix, text)
     return out
+
+
+# "i", "i'm", "i've", never "i.e." or a letter inside a handle, a link or an "A-i" list.
+_LONE_I = re.compile(r"(?<![\w.@/'’-])i(?=(?:['’](?:m|ll|ve|d|ma)\b)?(?![\w@/'’-]|\.\w))")
+
+
+def capital_i(text: str) -> str:
+    """The pronoun as a capital. The transcriber sometimes returns a stretch of speech with no capitals at
+    all, and "i don't know how prepared they were" reached the desk that way (Timotino, 26 Dec 2026).
+    Only on the finished quote: the rules before it read a capital as the transcriber's own
+    (casing_is_dead)."""
+    return _LONE_I.sub("I", text or "")
 
 
 # Player handles that are also ordinary English words. Casing one of these on
@@ -3303,6 +3418,9 @@ def compose_card(
     # Repair mangled team names in the lead-in too, then flag each team.
     lead, lead_fixes = repair_team_names(lead)
     corrections.extend(lead_fixes)
+    # The desk's own sentence, not the speaker's words, so an agent put right here is not declared:
+    # the auditor holds the declared list to the quote's own repairs.
+    lead, _ = repair_agent_names(lead, body)
     lead, lead_player_fixes = repair_player_names(lead, full_transcript)
     corrections.extend(lead_player_fixes)
 
@@ -3414,7 +3532,7 @@ def compose_card(
     # paragraph holding three or four sentences, which reads as a wall. The
     # budget now grows with the quote so a stitched or full-context card breaks
     # where the speaker breathed.
-    beats = split_into_beats(body, max_beats=beat_budget(body))
+    beats = [capital_i(beat) for beat in split_into_beats(body, max_beats=beat_budget(body))]
     quoted = "\n\n".join(beats)
 
     header = f"🎙️ {display} {flag} on {lead}:".replace("  ", " ")
@@ -3530,7 +3648,8 @@ def compose_card(
         speaker=display,
         flag=flag,
         lead_in=lead,
-        quote=body,
+        # As the card prints it: audit.py wants the stored quote and the card's quote to match exactly.
+        quote=capital_i(body),
         beats=beats,
         credit=credit,
         corrections=corrections,

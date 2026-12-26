@@ -110,3 +110,40 @@ def test_the_page_script_parses(home, monkeypatch, tmp_path):
     js.write_text(scripts[0])
     run = subprocess.run([shutil.which("node"), "--check", str(js)], capture_output=True, text=True, timeout=60)
     assert run.returncode == 0, run.stderr
+
+
+# George, 26 Dec 2026: "what happened to the rest of the quotes being added like they usually are as an
+# option? ... why are there only 8 quotes?"
+FOLDS = r"""
+const listeners = {};
+globalThis.HTMLDetailsElement = class {};
+globalThis.document = { addEventListener: (k, f) => { listeners[k] = f; } };
+const esc = (x) => String(x), card = (c) => "#" + c.n;
+let CARDS = [];
+%s
+const kept = (n, note) => ({ n, speaker: "tarik", standalone: "stands_alone", notes: [note] });
+const page = (today) => [...Array(today).keys()].map((i) => ({ n: i + 1, speaker: "s" + i, standalone: "stands_alone", notes: [] }))
+  .concat([kept(901, "YouTube card kept from the 2026-12-20 deck"), kept(902, "Top-up card kept from the 2026-12-25 top-up"),
+           kept(903, "Card kept from the 2026-12-21 deck: a card you have not used stays"), { ...kept(904, "a note"), carried: "2026-12-21" }]);
+const earlier = (today) => { CARDS = page(today); return bestOrder(CARDS, true).folds.find((f) => f.id === "earlier"); };
+const isOpen = (f) => /^<details class="fold" data-fold="earlier" open>/.test(fold(f));
+const click = (open) => { const d = new HTMLDetailsElement(); Object.assign(d, { open, classList: { contains: () => true }, dataset: { fold: "earlier" } });
+  listeners.toggle({ target: d }); };
+const out = { quiet: isOpen(earlier(7)), ids: earlier(7).cards.map((c) => c.n), busy: isOpen(earlier(25)), main: bestOrder(CARDS, true).main.length };
+click(false); out.closedByHim = isOpen(earlier(7));
+click(true); out.openedByHim = isOpen(earlier(25));
+console.log(JSON.stringify(out));
+"""
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node is not installed")
+def test_earlier_days_stands_open_on_a_quiet_day_and_stays_as_he_leaves_it(home, monkeypatch, tmp_path):
+    page = built_page(home, monkeypatch)
+    order = page[page.index("const CAP = 10;"):page.index("function view(usedNow)")]
+    folds = page[page.index("const openFolds = "):page.index("function render() {")]
+    js = tmp_path / "folds.js"
+    js.write_text(FOLDS % (order + folds))
+    run = subprocess.run([shutil.which("node"), str(js)], capture_output=True, text=True, timeout=60)
+    assert run.returncode == 0, run.stderr
+    assert json.loads(run.stdout) == {"quiet": True, "ids": [901, 902, 903, 904], "busy": False, "main": 25,
+                                      "closedByHim": False, "openedByHim": True}

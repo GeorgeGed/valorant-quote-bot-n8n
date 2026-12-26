@@ -394,7 +394,7 @@ def desk_order(rows: list[dict]) -> dict[int, int]:
     11th-20th cards while 8 of the 34 main-list cards went unchecked."""
     def carried(r: dict) -> bool:
         return bool(r.get("carried")) or any(
-            re.match(r"(?:YouTube|Top-up) card kept from", str(n)) for n in r.get("notes") or [])
+            re.match(r"(?:YouTube card|Top-up card|Card) kept from", str(n)) for n in r.get("notes") or [])
 
     def rank(r: dict) -> tuple:
         tier = 3 if r.get("voiceHold") else {"stands_alone": 0, "voice_doubt": 2}.get(r.get("standalone"), 1)

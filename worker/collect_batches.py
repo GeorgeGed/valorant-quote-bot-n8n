@@ -288,7 +288,7 @@ S0M_DURABLE_GAME_STATE = re.compile(
 S0M_NAMED_AGENT = re.compile(
     r"\b(?:Brimstone|Viper|Omen|Killjoy|Cypher|Sova|Sage|Phoenix|Jett|"
     r"Reyna|Raze|Breach|Skye|Yoru|Astra|Kay/?O|Chamber|Neon|Fade|"
-    r"Harbor|Gekko|Deadlock|Iso|Clove|Vyse|Tejo|Waylay|Veto)\b",
+    r"Harbor|Gekko|Deadlock|Iso|Clove|Vyse|Tejo|Waylay|Veto|Miks)\b",
     re.I,
 )
 S0M_ANALYTICAL_STANCE = re.compile(

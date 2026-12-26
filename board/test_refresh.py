@@ -1,4 +1,4 @@
-"""board/refresh.py and board/apply_names.py: the three-day YouTube carry on the Quote Desk."""
+"""board/refresh.py and board/apply_names.py: the desk's build, and the cards it keeps for later mornings."""
 import datetime as dt
 import importlib.util
 import json
@@ -24,7 +24,7 @@ def board(tmp_path, monkeypatch):
     monkeypatch.setattr(refresh, "PUB", tmp_path / "pub")
     monkeypatch.setattr(refresh, "IMG", tmp_path / "pub" / "img")
     monkeypatch.setattr(refresh, "CARRY", tmp_path / "carry")
-    monkeypatch.setattr(refresh, "YT_DAYS", 3)
+    monkeypatch.setattr(refresh, "KEEP_DAYS", 3)
     monkeypatch.setattr(refresh, "live_twitch", lambda vods: set())
     monkeypatch.setattr(refresh, "check_vod_times", lambda rows: None)
     (tmp_path / "pub" / "img").mkdir(parents=True)
@@ -71,8 +71,8 @@ def test_the_closing_date_line_still_wins(board):
 
 # ---------------------------------------------------------- the window
 
-def test_a_youtube_card_stays_up_three_days_from_its_upload(board):
-    # Uploaded Nov 12, first on the Nov 13 deck: shown Nov 13 and 14, gone Nov 15.
+def test_a_youtube_card_stays_up_for_keep_days_from_its_deck(board):
+    # Uploaded Nov 12, first on the Nov 13 deck: shown Nov 13, 14 and 15 (KEEP_DAYS is 3 here), gone Nov 16.
     first = refresh.with_carry([row(board, 1, "v1", "2026-11-12")], NOV(13))
     assert len(first) == 1
     assert (board / "carry" / "id-v1.json").is_file()
@@ -87,8 +87,9 @@ def test_a_youtube_card_stays_up_three_days_from_its_upload(board):
     assert all((board / "pub" / im["path"]).is_file() for im in carried[0]["images"])
 
     clear_img(board)
-    third = refresh.with_carry([], NOV(15))
-    assert [r["id"] for r in third] == ["id-other"]
+    assert [r["id"] for r in refresh.with_carry([], NOV(15))] == ["id-other", "id-v1"]   # newest deck first
+    clear_img(board)
+    assert [r["id"] for r in refresh.with_carry([], NOV(16))] == ["id-other"]
     assert not (board / "carry" / "id-v1.json").exists()
     assert not list((board / "carry" / "img").glob("id-v1-*"))
 
@@ -132,15 +133,17 @@ def test_a_card_outside_the_window_is_not_written(board):
 # ---------------------------------------------------------- the Artifact caps
 
 def test_carried_cards_that_do_not_fit_are_left_off_not_fatal(board, monkeypatch, capsys):
+    refresh.with_carry([row(board, 1, "a", "2026-11-12")], NOV(12))
+    clear_img(board)
+    second = row(board, 2, "b", "2026-11-13")
+    second["standalone"] = "stands_alone"
+    refresh.with_carry([row(board, 1, "c", "2026-11-13"), second], NOV(13))
+    clear_img(board)
     # Room for today's 2 photos + 4 carried photos (30 bytes each) beside the page.
     monkeypatch.setattr(refresh, "MAX_VERSION_BYTES", refresh.MAX_PAGE_BYTES + 180)
-    refresh.with_carry([row(board, 1, "a", "2026-11-12", fit=9),
-                        row(board, 2, "b", "2026-11-13", fit=1),
-                        row(board, 3, "c", "2026-11-13", fit=5)], NOV(13))
-    clear_img(board)
     rows = refresh.with_carry([row(board, 1, "today", "2026-11-14")], NOV(14))
-    # Newest upload first, then best fit: c (Nov 13, fit 5), b (Nov 13, fit 1); a is left off.
-    assert [r["id"] for r in rows] == ["id-today", "id-c", "id-b"]
+    # Newest deck first, each deck's best first: b stands alone, then c; a is left off.
+    assert [r["id"] for r in rows] == ["id-today", "id-b", "id-c"]
     assert sum(im["bytes"] for r in rows for im in r["images"]) <= 180
     assert (board / "carry" / "id-a.json").is_file()   # still in window: tried again tomorrow
     assert "left 1 carried card(s) off" in capsys.readouterr().out
@@ -535,7 +538,7 @@ def test_an_x_card_is_carried_like_a_youtube_card(board):
     second = refresh.with_carry([row(board, 1, "other", "2026-11-14")], NOV(14))
     carried, = [r for r in second if r["id"] == "id-v1"]
     assert carried["vod"] == X + "2133696984221643218"
-    assert any("X cards stay up" in n for n in carried["notes"])
+    assert carried["notes"][-1].startswith("YouTube card kept from the 2026-11-13 deck (uploaded 2026-11-12)")
 
 
 def test_a_twitch_or_other_link_is_not_an_x_post():
@@ -544,7 +547,7 @@ def test_a_twitch_or_other_link_is_not_an_x_post():
     assert refresh.source_id("https://www.twitch.tv/videos/123") == "123"
 
 
-# ---------------------------------------------------------- a top-up's cards, one more morning (21 Dec 2026)
+# ---------------------------------------------------------- a top-up's cards (21 Dec 2026)
 
 DEC = lambda d: dt.date(2026, 12, d)  # noqa: E731
 
@@ -559,13 +562,13 @@ def _evening_topup(board, monkeypatch, extra):
     return refresh.topup(cards, DEC(20), None, "07:48")
 
 
-def test_a_topup_card_comes_back_the_next_morning_only(board, monkeypatch, capsys):
+def test_a_topup_card_comes_back_on_later_mornings(board, monkeypatch, capsys):
     rows, new = _evening_topup(board, monkeypatch, [
         _deck_card(2, "late", '"we were never going to win that map and everybody knew it"', TW + "222")])
     assert [r["id"] for r in new] == ["late"]
     kept = json.loads((board / "carry" / "late.json").read_text())
     assert kept["topupDay"] == "2026-12-20" and kept["topupSince"] == "07:48" and "added" not in kept
-    assert not (board / "carry" / "a.json").exists()   # the morning's own card is not kept
+    assert not (board / "carry" / "a.json").exists()   # the morning build keeps its own cards, not the top-up
     # 21 Dec, 07:05: the morning build starts from a clean photo folder and a deck without the card.
     clear_img(board)
     today = [row(board, 1, "mornaaaaaaa", "2026-12-21")]
@@ -577,21 +580,113 @@ def test_a_topup_card_comes_back_the_next_morning_only(board, monkeypatch, capsy
     assert late["notes"][-1].startswith("Top-up card kept from the 2026-12-20 top-up (new since 07:48 that day)")
     assert [im["path"] for im in late["images"]] == ["img/yt-late-0.jpg"]
     assert (board / "pub" / "img" / "yt-late-0.jpg").is_file()
-    assert "and 1 card(s) a top-up added yesterday" in capsys.readouterr().out
-    # 22 Dec: gone, photos and all (the 21 Dec morning's own YouTube card stays: its window).
+    assert "1 from last evening's top-up" in capsys.readouterr().out
+    # 22 Dec: still there, after the 21 Dec deck's card (KEEP_DAYS is 3 here). 23 Dec: gone, photos and all.
     clear_img(board)
-    assert [r["id"] for r in refresh.with_carry([], DEC(22))] == ["id-mornaaaaaaa"]
+    assert [r["id"] for r in refresh.with_carry([], DEC(22))] == ["id-mornaaaaaaa", "late"]
+    clear_img(board)
+    assert [r["id"] for r in refresh.with_carry([], DEC(23))] == ["id-mornaaaaaaa"]
     assert not (board / "carry" / "late.json").exists()
     assert not (board / "carry" / "img" / "late-0.jpg").exists()
 
 
-def test_the_mornings_own_twitch_cards_are_not_kept(board):
-    twitch = row(board, 1, "x", "2026-12-20")
-    twitch["vod"] = TW + "333"
-    refresh.with_carry([twitch], DEC(20))
-    assert not list((board / "carry").glob("*.json"))
+# ---------------------------------------------------------- every deck's unused cards, for a week (26 Dec 2026)
+#
+# George, 26 Dec 2026: "what happened to the rest of the quotes being added like they usually are as an
+# option? ... why are there only 8 quotes?"
+
+def twitch(board, n, vid, speaker="tarik", standalone="stands_alone", **extra):
+    r = row(board, n, vid)
+    r.update({"vod": TW + str(1000 + n), "text": f'🎙️ X on {vid}:\n\n"{vid} says something nobody else said {n}"',
+              "speaker": speaker, "standalone": standalone, "date": "2026-12-20", "pos": n, **extra})
+    return r
+
+
+def carry_ids(board):
+    return sorted(p.stem for p in (board / "carry").glob("*.json"))
+
+
+def test_a_decks_own_twitch_cards_stay_as_an_option(board, capsys):
+    refresh.with_carry([twitch(board, 1, "x")], DEC(20))
+    assert carry_ids(board) == ["id-x"]
+    for day in (21, 22):                      # KEEP_DAYS is 3 here: its own day and two more
+        clear_img(board)
+        card, = refresh.with_carry([], DEC(day))
+        assert card["id"] == "id-x" and card["carried"] == "2026-12-20"
+        assert card["notes"] == ["Card kept from the 2026-12-20 deck: a card you have not used stays in Earlier days for 3 days."]
+        assert [im["path"] for im in card["images"]] == ["img/yt-id-x-0.jpg", "img/yt-id-x-1.jpg"]
+        assert not {"carriedFrom", "deckPos"} & set(card)
+    assert "carried 1 unused card(s) from the last 3 days' decks" in capsys.readouterr().out
+    clear_img(board)
+    assert refresh.with_carry([], DEC(23)) == []
+    assert not list((board / "carry" / "img").iterdir())
+
+
+def test_the_best_of_a_deck_is_kept_and_no_more(board, monkeypatch):
+    monkeypatch.setattr(refresh, "KEEP_PER_DECK", 4)
+    monkeypatch.setattr(refresh, "KEEP_PER_SPEAKER", 2)
+    rows = [twitch(board, 1, "held", voiceHold=True), twitch(board, 2, "doubt", standalone="voice_doubt"),
+            twitch(board, 3, "setup", standalone="needs_setup"), twitch(board, 4, "one"), twitch(board, 5, "two"),
+            twitch(board, 6, "three"), twitch(board, 7, "other", speaker="fns"),
+            twitch(board, 8, "soon", speaker="fns", shelf="days"), twitch(board, 9, "last", speaker="tenz")]
+    assert refresh.keep_best(rows, DEC(20)) == 4
+    # tarik's best two, FNS's best, then TenZ: "soon" goes stale, so it ranks after every lasting card.
+    assert carry_ids(board) == ["id-last", "id-one", "id-other", "id-two"]
+
+
+def test_a_quote_that_goes_stale_is_shown_for_fewer_mornings(board, monkeypatch):
+    monkeypatch.setattr(refresh, "KEEP_DAYS", 7)
+    refresh.with_carry([twitch(board, 1, "lasting"), twitch(board, 2, "tonight", shelf="hours"),
+                        twitch(board, 3, "saturday", shelf="days")], DEC(20))
+    shown = {}
+    for day in range(21, 28):
+        clear_img(board)
+        shown[day] = [r["id"][3:] for r in refresh.with_carry([], DEC(day))]
+    assert shown == {21: ["lasting", "tonight", "saturday"], 22: ["lasting", "saturday"], 23: ["lasting"],
+                     24: ["lasting"], 25: ["lasting"], 26: ["lasting"], 27: []}
+
+
+def test_earlier_days_is_full_not_endless_and_the_newest_deck_comes_first(board, monkeypatch, capsys):
+    monkeypatch.setattr(refresh, "KEEP_SHOWN", 3)
+    refresh.with_carry([twitch(board, i, f"old{i}") for i in (1, 2)], DEC(19))
+    clear_img(board)
+    video = row(board, 4, "video", "2026-12-19")
+    refresh.with_carry([video, *[twitch(board, i, f"new{i}", speaker="fns") for i in (5, 6)]], DEC(20))
+    clear_img(board)
+    rows = refresh.with_carry([twitch(board, 1, "today", speaker="tenz")], DEC(21))
+    # The YouTube card always has a place; today's cards come first and are numbered first.
+    assert [(r["n"], r["id"]) for r in rows] == [(1, "id-today"), (2, "id-new5"), (3, "id-new6"), (4, "id-video")]
+    assert "(2 more wait in carry/)" in capsys.readouterr().out
+    assert {"id-old1", "id-old2"} <= set(carry_ids(board))
+
+
+def test_a_kept_card_of_a_speaker_he_took_off_is_not_shown(board, monkeypatch):
+    refresh.with_carry([twitch(board, 1, "x", speaker="gone")], DEC(20))
+    monkeypatch.setattr(refresh, "removed_speaker", lambda r: r.get("speaker") == "gone")
     clear_img(board)
     assert refresh.with_carry([], DEC(21)) == []
+
+
+def test_a_kept_cards_link_is_looked_at_again_and_its_time_checked_once(board, monkeypatch):
+    refresh.with_carry([twitch(board, 1, "x", at=100), twitch(board, 2, "y", at=50, atCheck="ok")], DEC(20))
+    asked = []
+
+    def check(rows):
+        asked.append([r["id"] for r in rows])
+        for r in rows:
+            r.update(at=280, deckAt=100, atCheck="moved", notes=[*r["notes"], "VOD time moved +3:00"])
+
+    monkeypatch.setattr(refresh, "check_vod_times", check)
+    monkeypatch.setattr(refresh, "live_twitch", lambda vods: {"1002"})   # the first card's stream is gone
+    clear_img(board)
+    first, second = refresh.with_carry([], DEC(21))
+    assert (first["alive"], second["alive"]) == (False, True)
+    assert first["at"] == 280 and asked == [["id-x"]]
+    kept = json.loads((board / "carry" / "id-x.json").read_text())
+    assert (kept["at"], kept["deckAt"], kept["atCheck"]) == (280, 100, "moved")
+    assert kept["notes"] == ["VOD time moved +3:00"]          # not the kept-from note
+    clear_img(board)
+    assert refresh.with_carry([], DEC(22))[0]["at"] == 280 and len(asked) == 1
 
 
 def test_a_kept_topup_card_not_in_english_is_left_off(board, capsys):
@@ -654,21 +749,18 @@ def test_kept_cards_previews_shrink_before_any_is_left_off(board, monkeypatch, c
     assert "shrank 6 thumbnails of carried cards" in capsys.readouterr().out
 
 
-def test_a_topup_youtube_or_x_card_keeps_its_upload_window(board, monkeypatch):
-    # The top-up's own morning is one day; a YouTube or X card it added still has its days from upload.
+def test_a_topup_youtube_or_x_card_is_kept_as_one(board, monkeypatch):
     post = _deck_card(2, "xpost", '"we were never going to win that map and everybody knew it"', X + "2133696984221643218")
     post["uploaded"] = "2026-12-20"
     _evening_topup(board, monkeypatch, [post])
     assert json.loads((board / "carry" / "xpost.json").read_text())["topupDay"] == "2026-12-20"
-    last = 20 + refresh.YT_DAYS - 1          # beyond the top-up's one morning
-    assert last > 21
-    for day in range(21, last + 1):
+    for day in (21, 22):
         clear_img(board)
         carried = refresh.with_carry([], DEC(day))
         assert [r["id"] for r in carried] == ["xpost"], day
-        assert "X cards stay up" in carried[0]["notes"][-1]
+        assert carried[0]["notes"][-1].startswith("YouTube card kept from the 2026-12-20 deck (uploaded 2026-12-20)")
     clear_img(board)
-    assert refresh.with_carry([], DEC(last + 1)) == []
+    assert refresh.with_carry([], DEC(23)) == []
 
 
 # ---------------------------------------------------------- the cloud desk job (board/cloud_desk.py, 21 Dec 2026)
